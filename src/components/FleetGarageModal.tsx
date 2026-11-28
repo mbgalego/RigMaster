@@ -55,7 +55,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
 
   if (!open) return null;
 
-  const isStopped = Math.abs(speedKmh) <= 3;
+  const isStopped = Math.abs(speedKmh) <= 5;
 
   return (
     <div

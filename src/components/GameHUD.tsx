@@ -17,6 +17,9 @@ import {
   Flag,
   Navigation,
   X,
+  ClipboardList,
+  GraduationCap,
+  Truck,
 } from 'lucide-react';
 import type { TimePeriod } from '../systems/TimeOfDaySystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
@@ -155,6 +158,7 @@ export const TopDrivingBar: React.FC<TopDrivingBarProps> = React.memo(({ telemet
 export interface DrivingOverlaysProps {
   isEditorMode: boolean;
   modalOpen: boolean;
+  showTouchControls: boolean;
   telemetry: GameTelemetry;
   activeExam: ExamStatus | null;
   toasts: Array<{ id: number; text: string; kind: string }>;
@@ -166,6 +170,7 @@ export interface DrivingOverlaysProps {
   onResumeAutoGps: () => void;
   onSwapTruck: (truckId: string, teleport: boolean) => void;
   onOpenDrivingSchool: () => void;
+  onOpenHubDispatch: (hubId: string) => void;
 }
 
 /**
@@ -176,6 +181,7 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
   ({
     isEditorMode,
     modalOpen,
+    showTouchControls,
     telemetry,
     activeExam,
     toasts,
@@ -187,6 +193,7 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
     onResumeAutoGps,
     onSwapTruck,
     onOpenDrivingSchool,
+    onOpenHubDispatch,
   }) => {
     const am = telemetry.activeMission;
     const nav = telemetry.missionNavTarget;
@@ -564,54 +571,149 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
           </div>
         )}
 
-        {/* PHYSICAL TRUCK SWAP PROMPT (when stopped/approaching an unlocked parked truck <= 160 px) */}
-        {!isEditorMode && telemetry.nearbySwapTruck && !modalOpen && (
-          <div
-            data-testid="swap-truck-prompt"
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 bg-slate-950/95 border border-emerald-500/60 px-4 py-2 rounded-lg shadow-xl flex items-center gap-3"
-          >
-            <div className="text-xs">
-              <div className="font-semibold text-white">{telemetry.nearbySwapTruck.name}</div>
-              <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-                {Math.round(telemetry.nearbySwapTruck.dist)} px · {Math.abs(telemetry.speedKmh) <= 3 ? 'Pronto para trocar (T)' : 'Pare totalmente'}
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={Math.abs(telemetry.speedKmh) > 3}
-              onClick={() => onSwapTruck(telemetry.nearbySwapTruck!.id, false)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                Math.abs(telemetry.speedKmh) <= 3
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-              }`}
-            >
-              Assumir Controlo (T)
-            </button>
-          </div>
-        )}
+        {/* Shared responsive anchor for contextual proximity cards: stays clear of TouchControls on small screens */}
+        {(() => {
+          const promptAnchorClass = showTouchControls
+            ? 'fixed left-1/2 -translate-x-1/2 z-40 bottom-[228px] sm:bottom-[256px] lg:bottom-6 [@media(max-height:520px)]:bottom-3 w-[min(calc(100vw-1.5rem),25rem)] sm:w-auto sm:min-w-[330px] sm:max-w-[440px]'
+            : 'fixed left-1/2 -translate-x-1/2 z-40 bottom-6 w-[min(calc(100vw-1.5rem),25rem)] sm:w-auto sm:min-w-[330px] sm:max-w-[440px]';
 
-        {/* DRIVING SCHOOL RECEPTION PROMPT (when in the school reception bay) */}
-        {!isEditorMode && !modalOpen && !examActive && telemetry.nearbyDrivingSchool && !telemetry.nearbySwapTruck && (
-          <div
-            data-testid="driving-school-prompt"
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 bg-slate-950/95 border border-amber-400/70 px-4 py-2 rounded-lg shadow-xl flex items-center gap-3"
-          >
-            <div className="text-xs">
-              <div className="font-bold text-amber-300">Escola de Camionagem</div>
-              <div className="text-[11px] text-slate-300">
-                Zona de Receção · Exames práticos de cartas
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenDrivingSchool}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap"
-            >
-              Abrir Exames (E)
-            </button>
-          </div>
-        )}
+          return (
+            <>
+              {/* PHYSICAL TRUCK SWAP PROMPT (when stopped/approaching an unlocked parked truck <= 160 px) */}
+              {!isEditorMode && telemetry.nearbySwapTruck && !modalOpen && (
+                <div
+                  data-testid="swap-truck-prompt"
+                  className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border border-emerald-500/65 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden flex items-stretch`}
+                >
+                  <div className="w-1 shrink-0 bg-emerald-400" />
+                  <div className="flex-1 min-w-0 px-3 py-2.5 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0">
+                      <Truck className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300 leading-none">
+                        Trocar Camião · {Math.round(telemetry.nearbySwapTruck.dist)} px
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5 leading-tight">
+                        {telemetry.nearbySwapTruck.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight">
+                        {Math.abs(telemetry.speedKmh) <= 5 ? 'Pronto para assumir controlo' : 'Pare totalmente para trocar'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Math.abs(telemetry.speedKmh) > 5}
+                      onClick={() => onSwapTruck(telemetry.nearbySwapTruck!.id, false)}
+                      className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-extrabold transition active:scale-95 flex items-center gap-1.5 whitespace-nowrap ${
+                        Math.abs(telemetry.speedKmh) <= 5
+                          ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-md shadow-emerald-500/25'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <span>Assumir</span>
+                      <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                        T
+                      </kbd>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* DRIVING SCHOOL RECEPTION PROMPT (when in the school reception bay) */}
+              {!isEditorMode && !modalOpen && !examActive && telemetry.nearbyDrivingSchool && !telemetry.nearbySwapTruck && (
+                <div
+                  data-testid="driving-school-prompt"
+                  className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border border-amber-400/70 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden flex items-stretch`}
+                >
+                  <div className="w-1 shrink-0 bg-amber-400" />
+                  <div className="flex-1 min-w-0 px-3 py-2.5 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+                      <GraduationCap className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 leading-none">
+                        Zona de Receção
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5 leading-tight">
+                        Escola de Camionagem
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight">
+                        Exames práticos de cartas
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenDrivingSchool}
+                      className="shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md shadow-amber-500/25 transition active:scale-95 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <span>Exames</span>
+                      <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                        E
+                      </kbd>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* HUB DISPATCH HQ PROMPT (when parked in a regional HUB's dispatch reception bay) */}
+              {!isEditorMode &&
+                !modalOpen &&
+                !examActive &&
+                telemetry.nearbyHubDispatch &&
+                !telemetry.nearbyDrivingSchool &&
+                !telemetry.nearbySwapTruck && (
+                  <div
+                    data-testid="hub-dispatch-prompt"
+                    className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden flex items-stretch`}
+                    style={{ borderColor: `${telemetry.nearbyHubDispatch.hubColor}b3` }}
+                  >
+                    <div
+                      className="w-1 shrink-0"
+                      style={{ backgroundColor: telemetry.nearbyHubDispatch.hubColor }}
+                    />
+                    <div className="flex-1 min-w-0 px-3 py-2.5 flex items-center gap-3">
+                      <div
+                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: `${telemetry.nearbyHubDispatch.hubColor}22`,
+                          borderColor: `${telemetry.nearbyHubDispatch.hubColor}66`,
+                          color: telemetry.nearbyHubDispatch.hubColor,
+                        }}
+                      >
+                        <ClipboardList className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="text-[10px] font-mono font-bold uppercase tracking-wider leading-none truncate"
+                          style={{ color: telemetry.nearbyHubDispatch.hubColor }}
+                        >
+                          Balcão de Despacho
+                        </div>
+                        <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5 leading-tight">
+                          {telemetry.nearbyHubDispatch.hubName}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight">
+                          Atrelados prontos no pátio
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenHubDispatch(telemetry.nearbyHubDispatch!.hubId)}
+                        className="shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-extrabold text-slate-950 shadow-md transition hover:opacity-90 active:scale-95 flex items-center gap-1.5 whitespace-nowrap"
+                        style={{ backgroundColor: telemetry.nearbyHubDispatch.hubColor }}
+                      >
+                        <span>Missões</span>
+                        <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                          E
+                        </kbd>
+                      </button>
+                    </div>
+                  </div>
+                )}
+            </>
+          );
+        })()}
 
         {/* TOASTS (coupling/mission feedback + persistent <=20% low-fuel reserve toaster; kept clear of Minimap, GPS & Mission Banners) */}
         {!isEditorMode && (

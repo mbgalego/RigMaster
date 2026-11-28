@@ -330,6 +330,11 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
     icon: Fuel,
     items: [
       { spec: { type: 'hub_sign', w: 68, h: 68, label: 'Sinal de HUB' }, icon: MapPin },
+      { spec: { type: 'building', w: 370, h: 215, variant: 'hub_hq_harbor', params: { hubId: 'harbor' }, label: 'Despacho Porto' }, icon: Anchor },
+      { spec: { type: 'building', w: 350, h: 230, variant: 'hub_hq_shipyard', params: { hubId: 'shipyard' }, label: 'Despacho Estaleiro' }, icon: Factory },
+      { spec: { type: 'building', w: 370, h: 220, variant: 'hub_hq_industrial', params: { hubId: 'industrial' }, label: 'Despacho Industrial' }, icon: Flame },
+      { spec: { type: 'building', w: 340, h: 235, variant: 'hub_hq_historic', params: { hubId: 'historic' }, label: 'Despacho Histórico' }, icon: Landmark },
+      { spec: { type: 'building', w: 330, h: 225, variant: 'hub_hq_serra', params: { hubId: 'serra' }, label: 'Despacho Serra' }, icon: Mountain },
       { spec: { type: 'gas_pump', w: 48, h: 116, label: 'Bomba Combustível' }, icon: Fuel },
       {
         spec: {

@@ -294,6 +294,7 @@ export class MinimapScene extends Phaser.Scene {
       if (o.type === 'dock' || o.type === 'exam_dock') { color = '#eab308'; sz = px + 1; }
       else if (o.type === 'parking_pad') color = '#94a3b8';
       else if (o.type === 'building' && o.variant === 'driving_school') { color = '#facc15'; sz = px + 3; }
+      else if (o.type === 'building' && o.variant?.startsWith('hub_hq_')) { color = '#f8fafc'; sz = px + 3; }
       else if (o.type === 'building' || o.type === 'silo') color = '#475569';
       else if (o.type === 'gas_pump') { color = '#34d058'; sz = px + 1; }
       else if (o.type === 'wind_turbine') { color = '#e0f2fe'; sz = px + 2; }
@@ -663,6 +664,17 @@ export class MinimapScene extends Phaser.Scene {
       g.lineStyle(1.4, 0x0284c7, 1);
       g.fillCircle(sx, sy, 4.2);
       g.strokeCircle(sx, sy, 4.2);
+    }
+
+    // HUB Mission Dispatch HQ beacons inside local radar window
+    for (const hq of mainScene.world.hubDispatchZones) {
+      const hx = toMapX(hq.x);
+      const hy = toMapY(hq.y);
+      if (!isInside(hx, hy, 5)) continue;
+      g.fillStyle(hq.hubColorHex, 0.95);
+      g.lineStyle(1.4, 0x0f172a, 1);
+      g.fillRoundedRect(hx - 4, hy - 4, 8, 8, 2);
+      g.strokeRoundedRect(hx - 4, hy - 4, 8, 8, 2);
     }
 
     // Active mission objective marker (suppressed while an exam is active so only exam GPS shows)

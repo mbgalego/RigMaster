@@ -8,7 +8,7 @@ import {
 } from './main';
 import { MainScene, VehicleConfigType } from './scenes/MainScene';
 import { LicenseSystem, LicenseInfo, ExamStatus, LicenseId } from './systems/LicenseSystem';
-import { GarageSystem, HubData, WeatherModifier } from './systems/GarageSystem';
+import { GarageSystem, HubData, HubId, WeatherModifier } from './systems/GarageSystem';
 import { TimeOfDaySystem, TimePeriod } from './systems/TimeOfDaySystem';
 import { WeatherSystem } from './systems/WeatherSystem';
 import { TRAILER_TYPE_TO_LICENSE } from './systems/TrailerManager';
@@ -125,6 +125,7 @@ export default function App() {
   const [showLicenseModal, setShowLicenseModal] = useState<boolean>(false);
   const [showGarageModal, setShowGarageModal] = useState<boolean>(false);
   const [showMissionsModal, setShowMissionsModal] = useState<boolean>(false);
+  const [missionsDispatchHubId, setMissionsDispatchHubId] = useState<HubId | null>(null);
   const [showMissionEditorModal, setShowMissionEditorModal] = useState<boolean>(false);
   const [missionEditorHubId, setMissionEditorHubId] = useState<string | null>(null);
   const [customMissionCount, setCustomMissionCount] = useState<number>(0);
@@ -211,6 +212,7 @@ export default function App() {
   const prevNearbyPump = useRef(telemetry.nearbyPump);
   const prevNearbyRepairBay = useRef(telemetry.nearbyRepairBay);
   const prevNearbyDrivingSchool = useRef(telemetry.nearbyDrivingSchool);
+  const prevNearbyHubDispatch = useRef(telemetry.nearbyHubDispatch);
   const prevJackknifed = useRef(telemetry.isJackknifed);
   const prevCargoHealth = useRef(telemetry.cargoHealth);
   const prevEngineHealth = useRef(telemetry.truckDamage.engine);
@@ -266,6 +268,16 @@ export default function App() {
     prevNearbyDrivingSchool.current = telemetry.nearbyDrivingSchool;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [telemetry.nearbyDrivingSchool]);
+
+  // Nearby HUB mission dispatch HQ → toast
+  useEffect(() => {
+    const cur = telemetry.nearbyHubDispatch;
+    if (cur && prevNearbyHubDispatch.current?.hubId !== cur.hubId) {
+      addToast(`Despacho · ${cur.hubName} — prima E ou toque no edifício para missões`, 'info', 3600);
+    }
+    prevNearbyHubDispatch.current = cur;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telemetry.nearbyHubDispatch]);
 
   // Jackknife → toast
   useEffect(() => {
@@ -412,13 +424,20 @@ export default function App() {
       setIsMenuOpen(false);
       setShowLicenseModal(true);
     };
+    const onOpenHubMissions = (hubId: HubId) => {
+      setIsMenuOpen(false);
+      setMissionsDispatchHubId(hubId);
+      setShowMissionsModal(true);
+    };
     const interval = setInterval(() => {
       const scene = getMainScene();
       const edScene = getEditorScene();
       if (scene) {
         if (attachedSchoolScene !== scene) {
           attachedSchoolScene?.events.off('open-driving-school', onOpenDrivingSchool);
+          attachedSchoolScene?.events.off('open-hub-missions', onOpenHubMissions);
           scene.events.on('open-driving-school', onOpenDrivingSchool);
+          scene.events.on('open-hub-missions', onOpenHubMissions);
           attachedSchoolScene = scene;
         }
         if (scene.world?.restoredFromDraft) {
@@ -452,6 +471,7 @@ export default function App() {
     return () => {
       clearInterval(interval);
       attachedSchoolScene?.events.off('open-driving-school', onOpenDrivingSchool);
+      attachedSchoolScene?.events.off('open-hub-missions', onOpenHubMissions);
       attachedSchoolScene = null;
       for (const timerId of toastTimersRef.current) {
         window.clearTimeout(timerId);
@@ -1105,18 +1125,21 @@ export default function App() {
                     Progressão, Frota & Oficina
                   </div>
                   <div className="flex flex-col gap-0.5 mt-1">
-                    <button
-                      type="button"
-                      data-testid="btn-open-missions"
-                      onClick={() => {
-                        setShowMissionsModal(true);
-                        setIsMenuOpen(false);
-                      }}
-                      className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
-                    >
-                      <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Missões & Certificados</span>
-                    </button>
+                    {telemetry.gameMode === 'sandbox' && (
+                      <button
+                        type="button"
+                        data-testid="btn-open-missions"
+                        onClick={() => {
+                          setMissionsDispatchHubId(null);
+                          setShowMissionsModal(true);
+                          setIsMenuOpen(false);
+                        }}
+                        className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
+                      >
+                        <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>Missões & Certificados</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="btn-open-fleet"
@@ -1154,16 +1177,18 @@ export default function App() {
                       <MapIcon className="w-4 h-4 text-sky-400 shrink-0" />
                       <span>Mapa Estratégico &amp; GPS (M)</span>
                     </button>
-                    <button
-                      onClick={() => {
-                        setShowLicenseModal(true);
-                        setIsMenuOpen(false);
-                      }}
-                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                    >
-                      <Award className="w-4 h-4 text-cyan-400 shrink-0" />
-                      <span>Exames de Licença (C, C+E, H, X)</span>
-                    </button>
+                    {telemetry.gameMode === 'sandbox' && (
+                      <button
+                        onClick={() => {
+                          setShowLicenseModal(true);
+                          setIsMenuOpen(false);
+                        }}
+                        className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                      >
+                        <Award className="w-4 h-4 text-cyan-400 shrink-0" />
+                        <span>Exames de Licença (C, C+E, H, X)</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setShowGarageModal(true);
@@ -1479,6 +1504,7 @@ export default function App() {
       <DrivingOverlays
         isEditorMode={isEditorMode}
         modalOpen={modalOpen}
+        showTouchControls={showTouchControls}
         telemetry={telemetry}
         activeExam={activeExam}
         toasts={toasts}
@@ -1497,6 +1523,11 @@ export default function App() {
         onOpenDrivingSchool={() => {
           setIsMenuOpen(false);
           setShowLicenseModal(true);
+        }}
+        onOpenHubDispatch={(hubId) => {
+          setIsMenuOpen(false);
+          setMissionsDispatchHubId(hubId as HubId);
+          setShowMissionsModal(true);
         }}
       />
 
@@ -2733,8 +2764,12 @@ export default function App() {
       {/* PHASE 3 PROGRESSION MODALS */}
       <MissionsModal
         open={showMissionsModal}
-        onClose={() => setShowMissionsModal(false)}
+        onClose={() => {
+          setShowMissionsModal(false);
+          setMissionsDispatchHubId(null);
+        }}
         currentHubId={telemetry.currentHubId}
+        dispatchHubId={missionsDispatchHubId}
         activeTruckType={telemetry.activeTruckType}
         gameMode={telemetry.gameMode}
         activeMission={telemetry.activeMission}

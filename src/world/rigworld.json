@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 9,
   "name": "RigWorld",
   "worldW": 13824,
   "worldH": 10240,
@@ -6627,6 +6627,357 @@
       "w": 22,
       "h": 22,
       "variant": "yield"
+    },
+    {
+      "id": "wo_hq_shipyard_pad",
+      "type": "pad_asphalt",
+      "x": 11080,
+      "y": 1690,
+      "angle": 0,
+      "w": 1260,
+      "h": 1080
+    },
+    {
+      "id": "wo_hq_shipyard_pad_bitrem",
+      "type": "parking_pad",
+      "x": 10720,
+      "y": 1850,
+      "angle": 0,
+      "w": 140,
+      "h": 460,
+      "variant": "hazard"
+    },
+    {
+      "id": "wo_hq_industrial_pad",
+      "type": "pad_asphalt",
+      "x": 10920,
+      "y": 8680,
+      "angle": 0,
+      "w": 980,
+      "h": 740
+    },
+    {
+      "id": "wo_hq_industrial_pad_timber",
+      "type": "parking_pad",
+      "x": 10620,
+      "y": 8740,
+      "angle": 0,
+      "w": 140,
+      "h": 440,
+      "variant": "asphalt"
+    },
+    {
+      "id": "wo_hq_industrial_pad_hazmat",
+      "type": "parking_pad",
+      "x": 10780,
+      "y": 8740,
+      "angle": 0,
+      "w": 140,
+      "h": 440,
+      "variant": "hazard"
+    },
+    {
+      "id": "wo_hq_historic_pad",
+      "type": "pad_asphalt",
+      "x": 1860,
+      "y": 8440,
+      "angle": 0,
+      "w": 980,
+      "h": 1060
+    },
+    {
+      "id": "wo_hq_historic_pad_glass",
+      "type": "parking_pad",
+      "x": 1960,
+      "y": 8480,
+      "angle": 0,
+      "w": 140,
+      "h": 420,
+      "variant": "clean"
+    },
+    {
+      "id": "wo_hq_historic_pad_timber",
+      "type": "parking_pad",
+      "x": 2110,
+      "y": 8480,
+      "angle": 0,
+      "w": 140,
+      "h": 420,
+      "variant": "asphalt"
+    },
+    {
+      "id": "wo_hq_historic_pad_btk",
+      "type": "parking_pad",
+      "x": 1800,
+      "y": 8740,
+      "angle": 0,
+      "w": 140,
+      "h": 440,
+      "variant": "hazard"
+    },
+    {
+      "id": "wo_hq_serra_pad",
+      "type": "pad_asphalt",
+      "x": -3220,
+      "y": -340,
+      "angle": 0,
+      "w": 560,
+      "h": 520
+    },
+    {
+      "id": "wo_hq_serra_pad_flatbed",
+      "type": "parking_pad",
+      "x": -2860,
+      "y": -110,
+      "angle": 0,
+      "w": 140,
+      "h": 460,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_hq_harbor_bldg",
+      "type": "building",
+      "x": 2050,
+      "y": 1255,
+      "angle": 0,
+      "w": 370,
+      "h": 215,
+      "variant": "hub_hq_harbor",
+      "params": {
+        "hubId": "harbor"
+      }
+    },
+    {
+      "id": "wo_hq_harbor_tr_standard",
+      "type": "trailer",
+      "x": 1906,
+      "y": 1637,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "standard"
+      }
+    },
+    {
+      "id": "wo_hq_harbor_tr_milk",
+      "type": "trailer",
+      "x": 2637,
+      "y": 1753,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "tanker_milk"
+      }
+    },
+    {
+      "id": "wo_hq_shipyard_bldg",
+      "type": "building",
+      "x": 10720,
+      "y": 1270,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_shipyard",
+      "params": {
+        "hubId": "shipyard"
+      }
+    },
+    {
+      "id": "wo_hq_shipyard_tr_long",
+      "type": "trailer",
+      "x": 11260,
+      "y": 1680,
+      "angle": 180,
+      "w": 46,
+      "h": 310,
+      "params": {
+        "trailer": "long_cargo"
+      }
+    },
+    {
+      "id": "wo_hq_shipyard_tr_bitrem_lead",
+      "type": "trailer",
+      "x": 10720,
+      "y": 1933,
+      "angle": 180,
+      "w": 46,
+      "h": 155,
+      "params": {
+        "trailer": "bitrem_lead"
+      }
+    },
+    {
+      "id": "wo_hq_shipyard_tr_bitrem_pup",
+      "type": "trailer",
+      "x": 10720,
+      "y": 1766,
+      "angle": 180,
+      "w": 46,
+      "h": 155,
+      "params": {
+        "trailer": "bitrem_pup"
+      }
+    },
+    {
+      "id": "wo_hq_industrial_bldg",
+      "type": "building",
+      "x": 11100,
+      "y": 8460,
+      "angle": 0,
+      "w": 370,
+      "h": 220,
+      "variant": "hub_hq_industrial",
+      "params": {
+        "hubId": "industrial"
+      }
+    },
+    {
+      "id": "wo_hq_industrial_tr_fuel",
+      "type": "trailer",
+      "x": 12050,
+      "y": 7680,
+      "angle": 180,
+      "w": 46,
+      "h": 248,
+      "params": {
+        "trailer": "tanker_fuel"
+      }
+    },
+    {
+      "id": "wo_hq_industrial_tr_timber",
+      "type": "trailer",
+      "x": 10620,
+      "y": 8740,
+      "angle": 180,
+      "w": 46,
+      "h": 255,
+      "params": {
+        "trailer": "timber"
+      }
+    },
+    {
+      "id": "wo_hq_industrial_tr_hazmat",
+      "type": "trailer",
+      "x": 10780,
+      "y": 8740,
+      "angle": 180,
+      "w": 46,
+      "h": 225,
+      "params": {
+        "trailer": "tanker_hazmat"
+      }
+    },
+    {
+      "id": "wo_hq_historic_bldg",
+      "type": "building",
+      "x": 2020,
+      "y": 7940,
+      "angle": 0,
+      "w": 340,
+      "h": 235,
+      "variant": "hub_hq_historic",
+      "params": {
+        "hubId": "historic"
+      }
+    },
+    {
+      "id": "wo_hq_historic_tr_standard",
+      "type": "trailer",
+      "x": 1500,
+      "y": 8300,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "standard"
+      }
+    },
+    {
+      "id": "wo_hq_historic_tr_glass",
+      "type": "trailer",
+      "x": 1960,
+      "y": 8480,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "fragile_glass"
+      }
+    },
+    {
+      "id": "wo_hq_historic_tr_timber",
+      "type": "trailer",
+      "x": 2110,
+      "y": 8480,
+      "angle": 180,
+      "w": 46,
+      "h": 255,
+      "params": {
+        "trailer": "timber"
+      }
+    },
+    {
+      "id": "wo_hq_historic_tr_btk_lead",
+      "type": "trailer",
+      "x": 1800,
+      "y": 8820,
+      "angle": 180,
+      "w": 46,
+      "h": 155,
+      "params": {
+        "trailer": "bitrem_tanker_lead"
+      }
+    },
+    {
+      "id": "wo_hq_historic_tr_btk_pup",
+      "type": "trailer",
+      "x": 1800,
+      "y": 8653,
+      "angle": 180,
+      "w": 46,
+      "h": 155,
+      "params": {
+        "trailer": "bitrem_tanker_pup"
+      }
+    },
+    {
+      "id": "wo_hq_serra_bldg",
+      "type": "building",
+      "x": -3380,
+      "y": -400,
+      "angle": -90,
+      "w": 330,
+      "h": 225,
+      "variant": "hub_hq_serra",
+      "params": {
+        "hubId": "serra"
+      }
+    },
+    {
+      "id": "wo_hq_serra_tr_long",
+      "type": "trailer",
+      "x": -2320,
+      "y": -110,
+      "angle": 0,
+      "w": 46,
+      "h": 310,
+      "params": {
+        "trailer": "long_cargo"
+      }
+    },
+    {
+      "id": "wo_hq_serra_tr_flatbed",
+      "type": "trailer",
+      "x": -2860,
+      "y": -110,
+      "angle": 0,
+      "w": 48,
+      "h": 275,
+      "params": {
+        "trailer": "flatbed_heavy"
+      }
     }
   ],
   "worldMinX": -6144,

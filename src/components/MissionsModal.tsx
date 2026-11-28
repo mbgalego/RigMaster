@@ -21,6 +21,8 @@ interface MissionsModalProps {
   open: boolean;
   onClose: () => void;
   currentHubId: HubId;
+  /** When opened physically at a HUB Dispatch HQ building in Career mode, locks offers to that HUB. */
+  dispatchHubId?: HubId | null;
   activeTruckType: TruckType;
   gameMode: GameMode;
   activeMission: ActiveMissionState | null;
@@ -34,6 +36,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   open,
   onClose,
   currentHubId,
+  dispatchHubId = null,
   activeTruckType,
   gameMode,
   activeMission,
@@ -43,15 +46,15 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   onOpenWorldMap,
 }) => {
   const [section, setSection] = useState<'missions' | 'certificates'>('missions');
-  const [selectedHub, setSelectedHub] = useState<HubId>(currentHubId);
+  const [selectedHub, setSelectedHub] = useState<HubId>(dispatchHubId ?? currentHubId);
   const [showLocked, setShowLocked] = useState<boolean>(false);
 
-  // M6: Always open on the player's current hub
+  // M6: Always open on the physical dispatch HUB (if present) or player's current hub
   useEffect(() => {
     if (open) {
-      setSelectedHub(currentHubId);
+      setSelectedHub(dispatchHubId ?? currentHubId);
     }
-  }, [open, currentHubId]);
+  }, [open, dispatchHubId, currentHubId]);
 
   const [hubsVersion, setHubsVersion] = useState(0);
   const [missionsVersion, setMissionsVersion] = useState(0);
@@ -190,31 +193,46 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
         {section === 'missions' ? (
           <div className="flex flex-col flex-1 min-h-0">
-            {/* Hub Filter Bar — horizontal scroll strip on mobile (1 compact row instead of 4 stacked rows) */}
+            {/* Hub Filter Bar — in Career mode at a physical HUB Dispatch HQ, locks to that HUB; in Sandbox allows switching */}
             <div className="px-3.5 sm:px-6 py-2 sm:py-3 border-b border-slate-800/80 bg-slate-900/40 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 shrink-0">
-              <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {hubs.map((hub) => {
-                  const active = hub.id === selectedHub;
-                  const rep = hubReputation[hub.id] ?? 0;
-                  return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      onClick={() => setSelectedHub(hub.id)}
-                      className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 sm:gap-2 ${
-                        active
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800'
-                      }`}
-                    >
-                      <span>{hub.name}</span>
-                      <span className={`font-mono tabular-nums text-[10px] sm:text-[11px] ${active ? 'text-slate-700' : 'text-slate-400'}`}>
-                        {rep.toLocaleString('pt-PT')}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {!isSandbox && dispatchHubId && selectedHubObj ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: selectedHubObj.color }}
+                  />
+                  <span className="font-bold text-white">
+                    Balcão de Despacho · {selectedHubObj.name}
+                  </span>
+                  <span className="text-slate-400 hidden sm:inline">
+                    · Atrelados disponíveis no pátio deste HUB
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {hubs.map((hub) => {
+                    const active = hub.id === selectedHub;
+                    const rep = hubReputation[hub.id] ?? 0;
+                    return (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        onClick={() => setSelectedHub(hub.id)}
+                        className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 sm:gap-2 ${
+                          active
+                            ? 'bg-slate-100 text-slate-950'
+                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800'
+                        }`}
+                      >
+                        <span>{hub.name}</span>
+                        <span className={`font-mono tabular-nums text-[10px] sm:text-[11px] ${active ? 'text-slate-700' : 'text-slate-400'}`}>
+                          {rep.toLocaleString('pt-PT')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {!isSandbox && lockedCount > 0 && (
                 <button

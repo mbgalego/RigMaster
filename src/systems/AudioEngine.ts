@@ -210,7 +210,7 @@ export class AudioEngine {
     this.engineGain.gain.setTargetAtTime(0.04, this.ctx.currentTime, 0.06);
 
     // Engine RPM pitch based on speed & throttle (+ sputter when engine is heavily worn)
-    const speedRatio = Math.min(state.speedKmh / 65, 1.0);
+    const speedRatio = Math.min(state.speedKmh / 90, 1.0);
     const engineSputter =
       state.engineHealth < 35
         ? Math.sin(state.timeMs * 0.025) * (1 - state.engineHealth / 35) * 6

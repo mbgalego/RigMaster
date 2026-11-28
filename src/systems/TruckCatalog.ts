@@ -324,10 +324,10 @@ export const TRUCK_CATALOG: Record<TruckType, TruckSpec> = {
     length: 76,
     width: 36,
     wheelbase: 56,
-    maxForwardSpeed: 160,
-    maxReverseSpeed: 54,
-    engineAccel: 48,
-    brakeForce: 130,
+    maxForwardSpeed: 190,
+    maxReverseSpeed: 48,
+    engineAccel: 55,
+    brakeForce: 154,
     maxSteerAngleDeg: 38,
     fuelCapacityL: 500,
     fuelConsumptionScale: 1.0,
@@ -355,10 +355,10 @@ export const TRUCK_CATALOG: Record<TruckType, TruckSpec> = {
     length: 82,
     width: 38,
     wheelbase: 60,
-    maxForwardSpeed: 166,
-    maxReverseSpeed: 54,
-    engineAccel: 52,
-    brakeForce: 136,
+    maxForwardSpeed: 196,
+    maxReverseSpeed: 48,
+    engineAccel: 60,
+    brakeForce: 160,
     maxSteerAngleDeg: 38,
     fuelCapacityL: 540,
     fuelConsumptionScale: 1.02,
@@ -386,10 +386,10 @@ export const TRUCK_CATALOG: Record<TruckType, TruckSpec> = {
     length: 88,
     width: 40,
     wheelbase: 64,
-    maxForwardSpeed: 170,
-    maxReverseSpeed: 52,
-    engineAccel: 58,
-    brakeForce: 144,
+    maxForwardSpeed: 202,
+    maxReverseSpeed: 46,
+    engineAccel: 66,
+    brakeForce: 170,
     maxSteerAngleDeg: 36,
     fuelCapacityL: 620,
     fuelConsumptionScale: 1.12,
@@ -417,10 +417,10 @@ export const TRUCK_CATALOG: Record<TruckType, TruckSpec> = {
     length: 90,
     width: 40,
     wheelbase: 66,
-    maxForwardSpeed: 174,
-    maxReverseSpeed: 52,
-    engineAccel: 58,
-    brakeForce: 148,
+    maxForwardSpeed: 208,
+    maxReverseSpeed: 46,
+    engineAccel: 66,
+    brakeForce: 175,
     maxSteerAngleDeg: 36,
     fuelCapacityL: 700,
     fuelConsumptionScale: 1.08,
@@ -449,10 +449,10 @@ export const TRUCK_CATALOG: Record<TruckType, TruckSpec> = {
     length: 96,
     width: 42,
     wheelbase: 70,
-    maxForwardSpeed: 162,
-    maxReverseSpeed: 50,
-    engineAccel: 64,
-    brakeForce: 158,
+    maxForwardSpeed: 192,
+    maxReverseSpeed: 44,
+    engineAccel: 73,
+    brakeForce: 186,
     maxSteerAngleDeg: 34,
     fuelCapacityL: 760,
     fuelConsumptionScale: 1.24,
@@ -481,10 +481,10 @@ export const TRUCK_CATALOG: Record<TruckType, TruckSpec> = {
     length: 98,
     width: 42,
     wheelbase: 72,
-    maxForwardSpeed: 170,
-    maxReverseSpeed: 50,
-    engineAccel: 70,
-    brakeForce: 166,
+    maxForwardSpeed: 202,
+    maxReverseSpeed: 44,
+    engineAccel: 80,
+    brakeForce: 196,
     maxSteerAngleDeg: 34,
     fuelCapacityL: 820,
     fuelConsumptionScale: 1.32,
@@ -504,6 +504,17 @@ export const TRUCK_LIST: TruckSpec[] = [
   TRUCK_CATALOG.scania_r_8x4,
   TRUCK_CATALOG.volvo_fh16_8x4,
 ];
+
+/**
+ * Map-scale speedometer conversion: 2.45 px/s per displayed km/h.
+ * Adapted to the world scale so stock cruising (190-208 px/s) reads ~78-85 km/h
+ * (~80 km/h highway baseline, up to ~84-92 km/h with Stage 2 tuning).
+ */
+export const SPEED_PX_PER_KMH = 2.45;
+
+export function pxPerSecToKmh(pxPerSec: number): number {
+  return Math.round(Math.abs(pxPerSec) / SPEED_PX_PER_KMH);
+}
 
 export function axleConfigRank(cfg: AxleConfig): 1 | 2 | 3 {
   if (cfg === '8x4') return 3;

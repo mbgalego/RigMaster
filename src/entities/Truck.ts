@@ -17,6 +17,7 @@ import {
   DEFAULT_TRUCK_UPGRADES,
   TRUCK_CATALOG,
   computeEffectiveTruckStats,
+  pxPerSecToKmh,
   type EffectiveTruckStats,
   type TruckType,
   type TruckUpgrades,
@@ -72,10 +73,10 @@ export class Truck {
   public frontBody: MatterJS.BodyType;
   private frontDepth: number = 36;
   private frontDesired: { x: number; y: number } | null = null;
-  public maxForwardSpeed: number = 160; // in px/s (~36 km/h yard maneuver)
-  public maxReverseSpeed: number = 54;  // in px/s (~12 km/h slow maneuvering reverse)
-  public engineAccel: number = 48;      // in px/s^2 - realistic heavy diesel torque
-  public brakeForce: number = 130;      // in px/s^2 - pneumatic air brakes
+  public maxForwardSpeed: number = 190; // in px/s (~78-85 km/h map-scale highway cruising)
+  public maxReverseSpeed: number = 48;  // in px/s (~18-20 km/h controlled maneuvering reverse)
+  public engineAccel: number = 55;      // in px/s^2 - realistic heavy diesel torque
+  public brakeForce: number = 154;      // in px/s^2 - pneumatic air brakes
   public steerSpeed: number = 2.4;      // rad/s - weighted power steering
   public maxSteerAngle: number = 0.56;  // ~32 degrees
   public currentSteerAngle: number = 0;
@@ -1019,8 +1020,8 @@ export class Truck {
     }
 
     this.isReversing = this.vLong < -2;
-    // Scale: standard 13.6m semi-trailer is 220px -> ~16.2 px/m. 1 km/h = 0.278 m/s = 4.5 px/s.
-    this.speedKmh = Math.round(Math.abs(this.vLong) / 4.5);
+    // Map-scale speedometer conversion (~80 km/h highway baseline; see SPEED_PX_PER_KMH).
+    this.speedKmh = pxPerSecToKmh(this.vLong);
     this.currentSpeed = this.vLong;
 
     // 3. Realistic Lateral Tire Grip (surface + tires + weather + suspension empty stability)
@@ -1031,7 +1032,7 @@ export class Truck {
     // Low-speed maneuvering must stay crisp in the rain: while creeping/parking the
     // wheels still bite, so the full wheel angle reaches the road. Only once the rig is
     // rolling fast enough to actually slide does surface grip reduce steering authority.
-    const speedSteerBlend = Phaser.Math.SmoothStep(absSpeedPx, 34, 120); // 0 <= ~7 km/h, 1 at ~27 km/h
+    const speedSteerBlend = Phaser.Math.SmoothStep(absSpeedPx, 36, 145); // 0 <= ~15 km/h, 1 at ~59 km/h
     const highSpeedSteerAuthority = Phaser.Math.Clamp(
       Phaser.Math.Linear(0.58, 1.0, totalGrip),
       0.58,

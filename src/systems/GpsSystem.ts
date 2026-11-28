@@ -121,7 +121,7 @@ const SAMPLE_STEP_PX = 165;
 const MERGE_NODE_RADIUS_PX = 42;
 const ENDPOINT_SNAP_RADIUS_PX = 135;
 const ONEWAY_REVERSE_PENALTY = 4.5;
-const AVG_TRUCK_SPEED_PXS = 155;
+const AVG_TRUCK_SPEED_PXS = 185;
 const OFF_ROUTE_REROUTE_PX = 115;
 const BACKTRACK_REROUTE_PX = 145;
 const WRONG_WAY_REROUTE_MS = 450;
@@ -523,7 +523,7 @@ export class GpsSystem {
     let isDeviationReroute = false;
     let offRoute = false;
 
-    const movingForward = !isReversing && speedKmh >= 6;
+    const movingForward = !isReversing && speedKmh >= 10;
     const fwdX = Math.sin(truckAngleRad);
     const fwdY = -Math.cos(truckAngleRad);
 
@@ -1530,15 +1530,19 @@ export function collectWorldPois(
     return garageSystem.getHub(hid)?.name ?? 'RigWorld';
   };
 
-  // 1. Regional Hubs
+  // 1. Regional Hubs (target the HUB's Dispatch HQ reception bay when present)
+  const dispatchByHub = new Map(world.hubDispatchZones.map((z) => [z.hubId, z]));
   for (const hub of garageSystem.getHubs()) {
+    const hq = dispatchByHub.get(hub.id);
     pois.push({
       id: `hub:${hub.id}`,
       name: hub.name,
-      subtitle: hub.specialization || 'Hub Regional',
+      subtitle: hq
+        ? `Despacho de Missões · ${hub.specialization || 'Hub Regional'}`
+        : hub.specialization || 'Hub Regional',
       category: 'hub',
-      x: hub.locationWorld.x,
-      y: hub.locationWorld.y,
+      x: hq ? hq.x : hub.locationWorld.x,
+      y: hq ? hq.y : hub.locationWorld.y,
       color: hub.color,
       badge: hub.badge,
     });

@@ -4,6 +4,7 @@ import {
   BRAKES_UPGRADES,
   computeEffectiveTruckStats,
   ENGINE_UPGRADES,
+  pxPerSecToKmh,
   SUSPENSION_UPGRADES,
   TIRES_UPGRADES,
   TRUCK_CATALOG,
@@ -59,7 +60,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
   const [previewValue, setPreviewValue] = useState<string | null>(null);
 
   const isSandbox = gameMode === 'sandbox';
-  const isStopped = Math.abs(speedKmh) <= 3;
+  const isStopped = Math.abs(speedKmh) <= 5;
   const canModify = isSandbox || (inRepairBay && isStopped);
   const spec = TRUCK_CATALOG[activeTruckType];
 
@@ -337,10 +338,10 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
               <div className="py-2 flex items-center justify-between">
                 <span className="text-slate-400">Vel. Máx. Base</span>
                 <span className="font-mono tabular-nums text-slate-100">
-                  {Math.round(previewStats.maxForwardSpeed / 4.5)} km/h
+                  {pxPerSecToKmh(previewStats.maxForwardSpeed)} km/h
                   {formatDelta(
-                    Math.round(currentStats.maxForwardSpeed / 4.5),
-                    Math.round(previewStats.maxForwardSpeed / 4.5),
+                    pxPerSecToKmh(currentStats.maxForwardSpeed),
+                    pxPerSecToKmh(previewStats.maxForwardSpeed),
                     ' km/h',
                     true,
                   )}

@@ -1094,7 +1094,7 @@ export class MissionSystem {
     const alignedForDelivery =
       frame.inTargetDock &&
       frame.dockAlignDeg <= 15 &&
-      Math.abs(frame.speedKmh) <= 3;
+      Math.abs(frame.speedKmh) <= 5;
 
     if (alignedForDelivery) {
       m.dockHoldSec += dt;

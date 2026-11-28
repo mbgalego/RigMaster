@@ -188,6 +188,62 @@ export interface DrivingSchoolZone {
   examSpawnAngleDeg: number;
 }
 
+export const HUB_HQ_VARIANTS = [
+  'hub_hq_harbor',
+  'hub_hq_shipyard',
+  'hub_hq_industrial',
+  'hub_hq_historic',
+  'hub_hq_serra',
+] as const;
+
+export type HubHqVariant = (typeof HUB_HQ_VARIANTS)[number];
+
+export function isHubHqVariant(variant?: string): variant is HubHqVariant {
+  return (
+    variant === 'hub_hq_harbor' ||
+    variant === 'hub_hq_shipyard' ||
+    variant === 'hub_hq_industrial' ||
+    variant === 'hub_hq_historic' ||
+    variant === 'hub_hq_serra'
+  );
+}
+
+const HUB_HQ_DEFAULTS: Record<
+  HubHqVariant,
+  { hubId: string; name: string; color: string; colorHex: number }
+> = {
+  hub_hq_harbor: { hubId: 'harbor', name: 'Porto Comercial', color: '#38bdf8', colorHex: 0x38bdf8 },
+  hub_hq_shipyard: { hubId: 'shipyard', name: 'Estaleiro Logístico', color: '#fb923c', colorHex: 0xfb923c },
+  hub_hq_industrial: { hubId: 'industrial', name: 'Zona Industrial Sul', color: '#facc15', colorHex: 0xfacc15 },
+  hub_hq_historic: { hubId: 'historic', name: 'Centro Histórico', color: '#f472b6', colorHex: 0xf472b6 },
+  hub_hq_serra: { hubId: 'serra', name: 'Serra dos Ventos', color: '#34d399', colorHex: 0x34d399 },
+};
+
+function parseHexColorInt(hex: string | undefined, fallback: number): number {
+  if (!hex) return fallback;
+  const cleaned = hex.trim().replace(/^#/, '');
+  const n = Number.parseInt(cleaned, 16);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export interface HubDispatchZone {
+  hubId: string;
+  hubName: string;
+  hubColor: string;
+  hubColorHex: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle: number;
+  buildingId: string;
+  buildingX: number;
+  buildingY: number;
+  buildingW: number;
+  buildingH: number;
+  variant: HubHqVariant;
+}
+
 const OBJ_CELL = 1024;
 const CHUNK_PX = 2048;
 
@@ -516,6 +572,8 @@ export class WorldObjects {
   private cachedRepairBaysVersion = -1;
   private cachedDrivingSchoolZones: DrivingSchoolZone[] = [];
   private cachedDrivingSchoolZonesVersion = -1;
+  private cachedHubDispatchZones: HubDispatchZone[] = [];
+  private cachedHubDispatchZonesVersion = -1;
   private cachedHubSigns: WorldObject[] = [];
   private cachedHubSignsVersion = -1;
   private cachedGasPumps: WorldObject[] = [];
@@ -843,6 +901,88 @@ export class WorldObjects {
     }
     this.cachedDrivingSchoolZones = zones;
     this.cachedDrivingSchoolZonesVersion = this.version;
+    return zones;
+  }
+
+  /**
+   * Mission dispatch reception zones anchored to every regional HUB headquarters building (`hub_hq_*`).
+   * Automatically links to the enclosing `hub_sign` (via its `regionRadius`) so custom or repositioned
+   * HUB signs keep working with zero changes to the HUB sign system.
+   */
+  public get hubDispatchZones(): HubDispatchZone[] {
+    if (this.cachedHubDispatchZonesVersion === this.version) {
+      return this.cachedHubDispatchZones;
+    }
+    const zones: HubDispatchZone[] = [];
+    const signs = this.hubSigns;
+
+    const pushHubHq = (hObj: WorldObject) => {
+      if (hObj.type !== 'building' || !isHubHqVariant(hObj.variant)) return;
+      const fallback = HUB_HQ_DEFAULTS[hObj.variant];
+
+      // Resolve enclosing hub_sign via regionRadius (nearest containing sign wins)
+      let matchedSign: WorldObject | null = null;
+      let bestDist = Infinity;
+      for (const sign of signs) {
+        const radius = Number(sign.params?.regionRadius) || 2400;
+        const d = Math.hypot(hObj.x - sign.x, hObj.y - sign.y);
+        if (d <= radius && d < bestDist) {
+          bestDist = d;
+          matchedSign = sign;
+        }
+      }
+
+      const hubId =
+        (typeof matchedSign?.params?.hubId === 'string' && matchedSign.params.hubId) ||
+        (typeof hObj.params?.hubId === 'string' && hObj.params.hubId) ||
+        fallback.hubId;
+      const hubName =
+        (typeof matchedSign?.params?.name === 'string' && matchedSign.params.name) ||
+        fallback.name;
+      const hubColor =
+        (typeof matchedSign?.params?.color === 'string' && matchedSign.params.color) ||
+        fallback.color;
+      const hubColorHex = parseHexColorInt(hubColor, fallback.colorHex);
+
+      const c = Math.cos(hObj.angle);
+      const s = Math.sin(hObj.angle);
+      const bayDepth = 126;
+      const ly = hObj.h / 2 + bayDepth * 0.5 + 12;
+      zones.push({
+        hubId,
+        hubName,
+        hubColor,
+        hubColorHex,
+        x: Math.round(hObj.x - s * ly),
+        y: Math.round(hObj.y + c * ly),
+        width: Math.min(Math.max(180, hObj.w - 40), 270),
+        height: bayDepth,
+        angle: hObj.angle,
+        buildingId: hObj.id,
+        buildingX: hObj.x,
+        buildingY: hObj.y,
+        buildingW: hObj.w,
+        buildingH: hObj.h,
+        variant: hObj.variant,
+      });
+    };
+
+    for (const o of this.objects) {
+      if (o.type === 'building' && isHubHqVariant(o.variant)) {
+        pushHubHq(o);
+      } else if (o.type === 'compound') {
+        const parts = compoundParts(o);
+        for (let i = 0; i < parts.length; i++) {
+          if (parts[i].type === 'building' && isHubHqVariant(parts[i].variant)) {
+            const partObj = compoundPartWorldObject(o, i);
+            if (partObj) pushHubHq(partObj);
+          }
+        }
+      }
+    }
+
+    this.cachedHubDispatchZones = zones;
+    this.cachedHubDispatchZonesVersion = this.version;
     return zones;
   }
 
@@ -5250,6 +5390,21 @@ export class WorldObjects {
                 g.fillStyle(0xfacc15, 1);
                 g.fillCircle(bx, y0 + o.h + 6, 4);
               }
+            } else if (isHubHqVariant(o.variant)) {
+              const accent = HUB_HQ_DEFAULTS[o.variant].colorHex;
+              const svcW = Math.min(Math.max(180, o.w - 40), 270);
+              const svcH = 126;
+              // HUB mission dispatch bay markings & safety bollards on the +Y reception side
+              g.fillStyle(accent, 0.14);
+              g.fillRect(o.x - svcW / 2, y0 + o.h + 12, svcW, svcH);
+              g.lineStyle(2, accent, 0.72);
+              g.strokeRect(o.x - svcW / 2, y0 + o.h + 12, svcW, svcH);
+              g.lineStyle(1.5, 0xf8fafc, 0.45);
+              g.strokeRect(o.x - svcW / 2 + 8, y0 + o.h + 20, svcW - 16, svcH - 16);
+              for (const bx of [o.x - svcW / 2 - 6, o.x + svcW / 2 + 6]) {
+                g.fillStyle(accent, 1);
+                g.fillCircle(bx, y0 + o.h + 6, 4);
+              }
             } else if (o.variant === 'convenience_store') {
               const doorW = Math.min(54, o.w * 0.24);
               for (const bx of [o.x - doorW / 2 - 12, o.x + doorW / 2 + 12, x0 + 52, x0 + o.w - 52]) {
@@ -5261,6 +5416,7 @@ export class WorldObjects {
             const directional =
               o.variant === 'garage' ||
               o.variant === 'driving_school' ||
+              isHubHqVariant(o.variant) ||
               o.variant === 'warehouse_docks' ||
               o.variant === 'convenience_store' ||
               o.variant === 'restaurant' ||

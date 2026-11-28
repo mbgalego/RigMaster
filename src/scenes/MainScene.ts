@@ -30,6 +30,7 @@ import {
 } from '../systems/MissionSystem';
 import {
   DEFAULT_TRUCK_UPGRADES,
+  SPEED_PX_PER_KMH,
   TRUCK_CATALOG,
   type BrakesUpgradeId,
   type EngineUpgradeId,
@@ -170,10 +171,19 @@ export class MainScene extends Phaser.Scene {
   private repairingBay: { x: number; y: number } | null = null;
   /** Nearest driving school reception zone within interaction range. */
   private nearbyDrivingSchool: { x: number; y: number; dist: number; buildingId: string } | null = null;
+  /** Nearest HUB mission dispatch HQ reception zone within interaction range. */
+  private nearbyHubDispatch: {
+    hubId: HubId;
+    hubName: string;
+    hubColor: string;
+    x: number;
+    y: number;
+    dist: number;
+    buildingId: string;
+  } | null = null;
   /** Highlight pulse phase for the nearby pump/repair bay (0..1). */
   private static readonly REPAIR_BAY_RADIUS = 160;
-  private static readonly DRIVING_SCHOOL_RADIUS = 220;
-  private static readonly REPAIR_MAX_SPEED_KMH = 3;
+  private static readonly REPAIR_MAX_SPEED_KMH = 5;
   private static readonly TRUCK_SWAP_RADIUS = 160;
   /** OBB/SAT-verified, bitrem-safe pickup bays per hub for guaranteed mission trailer spawning. */
   private static readonly HUB_MISSION_PICKUP_BAYS: Partial<
@@ -244,6 +254,7 @@ export class MainScene extends Phaser.Scene {
   private hubSignsGraphics: Phaser.GameObjects.Graphics | null = null;
   private hubSignTexts: Map<string, Phaser.GameObjects.Text> = new Map();
   private drivingSchoolTexts: Map<string, Phaser.GameObjects.Text> = new Map();
+  private hubDispatchTexts: Map<string, Phaser.GameObjects.Text> = new Map();
 
   // Minimap (rendered in dedicated MinimapScene with locked zoom = 1)
   private minimapVisible: boolean = true;
@@ -305,6 +316,14 @@ export class MainScene extends Phaser.Scene {
     nearbyRepairBay: { x: number; y: number } | null;
     nearbyDrivingSchool: { x: number; y: number; dist: number } | null;
     drivingSchoolPos: { x: number; y: number; dist: number } | null;
+    nearbyHubDispatch: {
+      hubId: HubId;
+      hubName: string;
+      hubColor: string;
+      x: number;
+      y: number;
+      dist: number;
+    } | null;
     gameMode: GameMode;
     activeTruckId: string;
     activeTruckType: TruckType;
@@ -375,6 +394,7 @@ export class MainScene extends Phaser.Scene {
     nearbyRepairBay: null,
     nearbyDrivingSchool: null,
     drivingSchoolPos: null,
+    nearbyHubDispatch: null,
     gameMode: 'career',
     activeTruckId: 'truck_iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
@@ -643,6 +663,10 @@ export class MainScene extends Phaser.Scene {
         txt.destroy();
       }
       this.drivingSchoolTexts.clear();
+      for (const txt of this.hubDispatchTexts.values()) {
+        txt.destroy();
+      }
+      this.hubDispatchTexts.clear();
       this.world?.destroy();
       this.parkedTruckManager?.destroyAll();
       TrailerManager.resetInstance();
@@ -769,11 +793,34 @@ export class MainScene extends Phaser.Scene {
         const bly = bdx * sin + bdy * cos;
         const inBuilding = Math.abs(blx) <= school.buildingW / 2 + pad && Math.abs(bly) <= school.buildingH / 2 + pad;
         if (!inBay && !inBuilding) continue;
-        const distToSchool = Phaser.Math.Distance.Between(tx, ty, school.x, school.y);
-        if (this.truck.layer === 0 && distToSchool <= MainScene.DRIVING_SCHOOL_RADIUS) {
+        if (this.truck.layer === 0 && this.isPointInZoneBay(tx, ty, school)) {
           this.events.emit('open-driving-school');
         } else {
-          this.setCouplingNotice('Conduza até à receção da Escola de Camionagem para fazer exames', 'info');
+          this.setCouplingNotice('Entre na área reservada da Escola de Camionagem para fazer exames', 'info');
+        }
+        return;
+      }
+
+      // Tap / click on a HUB Dispatch HQ reception bay (or building) to access missions departing from that HUB
+      for (const hq of this.world.hubDispatchZones) {
+        const dx = worldPt.x - hq.x;
+        const dy = worldPt.y - hq.y;
+        const cos = Math.cos(-hq.angle);
+        const sin = Math.sin(-hq.angle);
+        const lx = dx * cos - dy * sin;
+        const ly = dx * sin + dy * cos;
+        const pad = 26 / cam.zoom;
+        const inBay = Math.abs(lx) <= hq.width / 2 + pad && Math.abs(ly) <= hq.height / 2 + pad;
+        const bdx = worldPt.x - hq.buildingX;
+        const bdy = worldPt.y - hq.buildingY;
+        const blx = bdx * cos - bdy * sin;
+        const bly = bdx * sin + bdy * cos;
+        const inBuilding = Math.abs(blx) <= hq.buildingW / 2 + pad && Math.abs(bly) <= hq.buildingH / 2 + pad;
+        if (!inBay && !inBuilding) continue;
+        if (this.truck.layer === 0 && this.isPointInZoneBay(tx, ty, hq)) {
+          this.events.emit('open-hub-missions', hq.hubId);
+        } else {
+          this.setCouplingNotice(`Entre na área reservada do despacho de ${hq.hubName} para aceder às missões`, 'info');
         }
         return;
       }
@@ -832,13 +879,15 @@ export class MainScene extends Phaser.Scene {
         this.tryRefuel();
       });
 
-      // Repair at a garage service bay or open Driving School exams with E
+      // Repair at a garage service bay, open Driving School exams, or open HUB Dispatch missions with E
       this.input.keyboard.on('keydown-E', (event: KeyboardEvent) => {
         if (this.isTypingInInput(event) || this.isEditorMode) return;
         if (this.nearbyRepairBay) {
           this.tryRepair();
         } else if (this.nearbyDrivingSchool) {
           this.events.emit('open-driving-school');
+        } else if (this.nearbyHubDispatch) {
+          this.events.emit('open-hub-missions', this.nearbyHubDispatch.hubId);
         } else {
           this.tryRepair();
         }
@@ -1082,6 +1131,58 @@ export class MainScene extends Phaser.Scene {
       if (!activeIds.has(id)) {
         txt.destroy();
         this.drivingSchoolTexts.delete(id);
+      }
+    }
+  }
+
+  /** Renders a floating dispatch roof banner above every regional HUB headquarters building. */
+  private drawHubDispatchSigns(view: Phaser.Geom.Rectangle) {
+    const zones = this.world.hubDispatchZones;
+    const M = 260;
+    const vx0 = view.x - M;
+    const vy0 = view.y - M;
+    const vx1 = view.x + view.width + M;
+    const vy1 = view.y + view.height + M;
+    const activeIds = new Set<string>();
+
+    for (const z of zones) {
+      activeIds.add(z.buildingId);
+      const inView = z.buildingX >= vx0 && z.buildingX <= vx1 && z.buildingY >= vy0 && z.buildingY <= vy1;
+      const existing = this.hubDispatchTexts.get(z.buildingId);
+      if (!inView) {
+        if (existing && existing.visible) existing.setVisible(false);
+        continue;
+      }
+      const label = `DESPACHO · ${z.hubName.toUpperCase()}`;
+      const lx = z.buildingX;
+      const halfSpanY =
+        Math.abs(Math.sin(z.angle)) * (z.buildingW / 2) +
+        Math.abs(Math.cos(z.angle)) * (z.buildingH / 2);
+      const ly = z.buildingY - halfSpanY - 24;
+      if (!existing) {
+        const txt = this.add.text(lx, ly, label, {
+          fontFamily: 'monospace',
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: z.hubColor,
+          backgroundColor: '#020617cc',
+          padding: { x: 8, y: 4 },
+          stroke: '#020617',
+          strokeThickness: 3,
+        }).setOrigin(0.5).setDepth(13);
+        this.hubDispatchTexts.set(z.buildingId, txt);
+      } else {
+        if (existing.text !== label) existing.setText(label);
+        if (existing.style.color !== z.hubColor) existing.setColor(z.hubColor);
+        if (existing.x !== lx || existing.y !== ly) existing.setPosition(lx, ly);
+        if (!existing.visible) existing.setVisible(true);
+      }
+    }
+
+    for (const [id, txt] of this.hubDispatchTexts.entries()) {
+      if (!activeIds.has(id)) {
+        txt.destroy();
+        this.hubDispatchTexts.delete(id);
       }
     }
   }
@@ -1614,7 +1715,7 @@ export class MainScene extends Phaser.Scene {
 
   public decoupleAction() {
     if (!this.truck || this.isEditorMode) return;
-    const stopped = Math.abs(this.truck.speedKmh) < 3;
+    const stopped = Math.abs(this.truck.speedKmh) < 5;
 
     if (this.pupTrailer) {
       if (!stopped) {
@@ -1667,7 +1768,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     // Must be (nearly) stopped to refuel safely
-    if (Math.abs(this.truck.speedKmh) > 3) {
+    if (Math.abs(this.truck.speedKmh) > 5) {
       this.setCouplingNotice('Pare totalmente para abastecer', 'info');
       return;
     }
@@ -1732,6 +1833,25 @@ export class MainScene extends Phaser.Scene {
   }
 
   /**
+   * Exact oriented-rectangle (OBB) containment check for painted reception bays
+   * (HUB Dispatch HQs and Driving School), so the prompt and active highlight only
+   * trigger once the truck actually enters the marked bay.
+   */
+  private isPointInZoneBay(
+    px: number,
+    py: number,
+    zone: { x: number; y: number; width: number; height: number; angle: number },
+  ): boolean {
+    const dx = px - zone.x;
+    const dy = py - zone.y;
+    const cos = Math.cos(-zone.angle);
+    const sin = Math.sin(-zone.angle);
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+    return Math.abs(lx) <= zone.width / 2 && Math.abs(ly) <= zone.height / 2;
+  }
+
+  /**
    * Atomic repair flow: validates ground layer, reachable bay, live speed (never braking
    * the vehicle before validating), and damage before applying repairs.
    */
@@ -1753,7 +1873,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     const bodySpeedPxS = Math.hypot(this.truck.body.velocity.x, this.truck.body.velocity.y) * 60;
-    const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / 4.5;
+    const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / SPEED_PX_PER_KMH;
     if (liveSpeedKmh > MainScene.REPAIR_MAX_SPEED_KMH) {
       this.setCouplingNotice('Pare totalmente na oficina para reparar', 'info');
       return false;
@@ -1826,7 +1946,7 @@ export class MainScene extends Phaser.Scene {
 
     const sandboxRemote = allowRemoteInSandbox && this.reputationSystem.isSandbox();
     const bodySpeedPxS = Math.hypot(this.truck.body.velocity.x, this.truck.body.velocity.y) * 60;
-    const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / 4.5;
+    const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / SPEED_PX_PER_KMH;
     if (!sandboxRemote && liveSpeedKmh > MainScene.REPAIR_MAX_SPEED_KMH) {
       this.setCouplingNotice('Pare totalmente para assumir controlo de outro camião', 'info');
       return false;
@@ -1900,7 +2020,7 @@ export class MainScene extends Phaser.Scene {
         return false;
       }
       const bodySpeedPxS = Math.hypot(this.truck.body.velocity.x, this.truck.body.velocity.y) * 60;
-      const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / 4.5;
+      const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / SPEED_PX_PER_KMH;
       if (liveSpeedKmh > MainScene.REPAIR_MAX_SPEED_KMH) {
         this.setCouplingNotice('Pare totalmente na oficina para instalar upgrades', 'info');
         return false;
@@ -2102,6 +2222,17 @@ export class MainScene extends Phaser.Scene {
       this.setCouplingNotice('Termina ou cancela o exame antes de aceitar uma missão', 'blocked');
       return false;
     }
+    if (this.reputationSystem.getGameMode() !== 'sandbox') {
+      const tpl = this.missionSystem.getAllTemplates().find((t) => t.id === missionId);
+      if (tpl && this.nearbyHubDispatch?.hubId !== tpl.originHub) {
+        const hubName = this.garageSystem.getHub(tpl.originHub)?.name ?? tpl.originHub;
+        this.setCouplingNotice(
+          `Conduza até ao edifício de despacho de ${hubName} para aceitar esta missão`,
+          'blocked',
+        );
+        return false;
+      }
+    }
     const timeSnap = this.timeOfDaySystem.getSnapshot();
     const hour = timeSnap.dayProgress * 24;
     const isNightNow = hour >= 22 || hour < 6 || timeSnap.period === 'night';
@@ -2249,7 +2380,7 @@ export class MainScene extends Phaser.Scene {
    */
   private updateAutoCoupling() {
     const mgr = TrailerManager.getInstance(this);
-    const creepSpeed = Math.abs(this.truck.speedKmh) < 6;
+    const creepSpeed = Math.abs(this.truck.speedKmh) < 11;
 
     const fail = (key: string, msg: string, kind: 'info' | 'blocked') => {
       if (this.autoCoupleErrorKey !== key) {
@@ -2596,7 +2727,7 @@ export class MainScene extends Phaser.Scene {
 
   /** Builds the coupling HUD state (decouple button live / blocked indicator / notice). */
   private computeCouplingState(time: number): MainScene['telemetry']['coupling'] {
-    const stopped = Math.abs(this.truck.speedKmh) < 3;
+    const stopped = Math.abs(this.truck.speedKmh) < 5;
     const notice = time < this.couplingNoticeUntil ? this.couplingNotice : null;
     const noticeKind = this.couplingNoticeKind;
     const seq = this.couplingNoticeSeq;
@@ -2718,8 +2849,8 @@ export class MainScene extends Phaser.Scene {
     let targetX = 0;
     let targetY = 0;
 
-    // Below 1.5 km/h deadzone, target returns to (0, 0) to re-center smoothly on the truck
-    if (speedKmh >= 1.5) {
+    // Below 3 km/h deadzone (~7 px/s), target returns to (0, 0) to re-center smoothly on the truck
+    if (speedKmh >= 3) {
       const isReversing = vLong < -0.25;
       const sign = isReversing ? -1 : 1;
       const angle = this.truck.body.angle;
@@ -2742,12 +2873,12 @@ export class MainScene extends Phaser.Scene {
 
       let leadFactor = 0;
       if (isReversing) {
-        // Controlled rear look-ahead when backing up (saturates around 18 km/h)
-        const rawRev = Phaser.Math.Clamp((speedKmh - 1.5) / 16.5, 0, 1);
+        // Controlled rear look-ahead when backing up (saturates around 21 km/h)
+        const rawRev = Phaser.Math.Clamp((speedKmh - 3) / 18, 0, 1);
         leadFactor = Math.pow(rawRev, 0.8) * 0.65;
       } else {
-        // Progressive forward curve calibrated for truck cruising speeds (1.5 -> 38 km/h)
-        const rawT = Phaser.Math.Clamp((speedKmh - 1.5) / 36.5, 0, 1);
+        // Progressive forward curve calibrated for truck highway speeds (3 -> 82 km/h)
+        const rawT = Phaser.Math.Clamp((speedKmh - 3) / 79, 0, 1);
         leadFactor = Math.pow(rawT, 0.72);
       }
 
@@ -2861,6 +2992,7 @@ export class MainScene extends Phaser.Scene {
     // Neon hub signs for dominated regional hubs (viewport-culled & memoized)
     this.drawHubSigns(time, liveView);
     this.drawDrivingSchoolSigns(liveView);
+    this.drawHubDispatchSigns(liveView);
 
     this.renderStaticWorldAndRoads(cam, liveView);
     // Gas pump highlight (nearby / refuelling)
@@ -3290,6 +3422,7 @@ export class MainScene extends Phaser.Scene {
       this.nearbyPump = null;
       this.nearbyRepairBay = null;
       this.nearbyDrivingSchool = null;
+      this.nearbyHubDispatch = null;
       this.nearbySwapTruck = null;
       const tx = this.truck.body.position.x;
       const ty = this.truck.body.position.y;
@@ -3313,7 +3446,9 @@ export class MainScene extends Phaser.Scene {
         if (d < nearestSchoolDist) {
           nearestSchoolDist = d;
           nearestSchoolPos = { x: school.x, y: school.y, dist: Math.round(d) };
-          if (this.truck.layer === 0 && d <= MainScene.DRIVING_SCHOOL_RADIUS) {
+        }
+        if (this.truck.layer === 0 && this.isPointInZoneBay(tx, ty, school)) {
+          if (!this.nearbyDrivingSchool || d < this.nearbyDrivingSchool.dist) {
             this.nearbyDrivingSchool = {
               x: school.x,
               y: school.y,
@@ -3321,6 +3456,24 @@ export class MainScene extends Phaser.Scene {
               buildingId: school.buildingId,
             };
           }
+        }
+      }
+      let nearestHubDispatchDist = Infinity;
+      for (const hq of this.world.hubDispatchZones) {
+        if (this.truck.layer !== 0) break;
+        if (!this.isPointInZoneBay(tx, ty, hq)) continue;
+        const d = Phaser.Math.Distance.Between(tx, ty, hq.x, hq.y);
+        if (d < nearestHubDispatchDist) {
+          nearestHubDispatchDist = d;
+          this.nearbyHubDispatch = {
+            hubId: hq.hubId as HubId,
+            hubName: hq.hubName,
+            hubColor: hq.hubColor,
+            x: hq.x,
+            y: hq.y,
+            dist: Math.round(d),
+            buildingId: hq.buildingId,
+          };
         }
       }
       const nearbyFleet = this.parkedTruckManager?.findNearby(
@@ -3533,6 +3686,16 @@ export class MainScene extends Phaser.Scene {
           ? { x: this.nearbyDrivingSchool.x, y: this.nearbyDrivingSchool.y, dist: this.nearbyDrivingSchool.dist }
           : null,
         drivingSchoolPos: nearestSchoolPos,
+        nearbyHubDispatch: this.nearbyHubDispatch
+          ? {
+              hubId: this.nearbyHubDispatch.hubId,
+              hubName: this.nearbyHubDispatch.hubName,
+              hubColor: this.nearbyHubDispatch.hubColor,
+              x: this.nearbyHubDispatch.x,
+              y: this.nearbyHubDispatch.y,
+              dist: this.nearbyHubDispatch.dist,
+            }
+          : null,
         gameMode: this.reputationSystem.getGameMode(),
         activeTruckId: activeFleetRec.id,
         activeTruckType: this.truck.truckType,
@@ -4917,8 +5080,7 @@ export class MainScene extends Phaser.Scene {
       for (const school of this.world.drivingSchoolZones) {
         if (school.x + 200 < view.x - M || school.x - 200 > view.x + view.width + M ||
             school.y + 200 < view.y - M || school.y - 200 > view.y + view.height + M) continue;
-        const dist = Phaser.Math.Distance.Between(tx, ty, school.x, school.y);
-        const isNear = dist <= MainScene.DRIVING_SCHOOL_RADIUS;
+        const isNear = this.isPointInZoneBay(tx, ty, school);
         ensureCleared();
         const hw = school.width / 2;
         const hh = school.height / 2;
@@ -4943,6 +5105,38 @@ export class MainScene extends Phaser.Scene {
         g.lineStyle(isNear ? 3 : 2, col, isNear ? 0.9 : 0.55);
         g.beginPath();
         g.arc(school.x, school.y, ringR, 0, Math.PI * 2);
+        g.strokePath();
+      }
+
+      // HUB Dispatch HQ reception bay highlights (tinted by each HUB's color)
+      for (const hq of this.world.hubDispatchZones) {
+        if (hq.x + 220 < view.x - M || hq.x - 220 > view.x + view.width + M ||
+            hq.y + 220 < view.y - M || hq.y - 220 > view.y + view.height + M) continue;
+        const isNear = this.isPointInZoneBay(tx, ty, hq);
+        ensureCleared();
+        const hw = hq.width / 2;
+        const hh = hq.height / 2;
+        const c = Math.cos(hq.angle);
+        const s = Math.sin(hq.angle);
+        const toW = (lx: number, ly: number) => ({ x: hq.x + lx * c - ly * s, y: hq.y + lx * s + ly * c });
+        const corners = [toW(-hw, -hh), toW(hw, -hh), toW(hw, hh), toW(-hw, hh)];
+        const pulse = Math.sin(this.pumpPulsePhase * Math.PI * 2) * 0.5 + 0.5;
+        const col = isNear ? 0xffffff : hq.hubColorHex;
+        const alpha = isNear ? 0.85 + pulse * 0.15 : 0.45 + pulse * 0.22;
+
+        g.lineStyle(isNear ? 3.5 : 2, col, alpha);
+        g.beginPath();
+        g.moveTo(corners[0].x, corners[0].y);
+        g.lineTo(corners[1].x, corners[1].y);
+        g.lineTo(corners[2].x, corners[2].y);
+        g.lineTo(corners[3].x, corners[3].y);
+        g.closePath();
+        g.strokePath();
+
+        const ringR = isNear ? 36 + pulse * 8 : 26 + pulse * 4;
+        g.lineStyle(isNear ? 3 : 2, hq.hubColorHex, isNear ? 0.95 : 0.55);
+        g.beginPath();
+        g.arc(hq.x, hq.y, ringR, 0, Math.PI * 2);
         g.strokePath();
       }
     }

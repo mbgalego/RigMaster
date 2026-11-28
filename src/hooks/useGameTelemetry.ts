@@ -52,6 +52,7 @@ export function createInitialTelemetry(): GameTelemetry {
     nearbyRepairBay: null,
     nearbyDrivingSchool: null,
     drivingSchoolPos: null,
+    nearbyHubDispatch: null,
     gameMode: 'career',
     activeTruckId: 'iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
@@ -96,6 +97,7 @@ export function cloneTelemetrySnapshot(t: GameTelemetry): GameTelemetry {
     nearbyRepairBay: t.nearbyRepairBay ? { ...t.nearbyRepairBay } : null,
     nearbyDrivingSchool: t.nearbyDrivingSchool ? { ...t.nearbyDrivingSchool } : null,
     drivingSchoolPos: t.drivingSchoolPos ? { ...t.drivingSchoolPos } : null,
+    nearbyHubDispatch: t.nearbyHubDispatch ? { ...t.nearbyHubDispatch } : null,
     activeTruckUpgrades: { ...t.activeTruckUpgrades },
     truckWear: { ...t.truckWear },
     nearbySwapTruck: t.nearbySwapTruck ? { ...t.nearbySwapTruck } : null,
@@ -229,6 +231,16 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     (prev.drivingSchoolPos &&
       next.drivingSchoolPos &&
       Math.round(prev.drivingSchoolPos.dist / 50) !== Math.round(next.drivingSchoolPos.dist / 50))
+  ) {
+    return true;
+  }
+  if (
+    (prev.nearbyHubDispatch === null) !== (next.nearbyHubDispatch === null) ||
+    (prev.nearbyHubDispatch &&
+      next.nearbyHubDispatch &&
+      (prev.nearbyHubDispatch.hubId !== next.nearbyHubDispatch.hubId ||
+        prev.nearbyHubDispatch.x !== next.nearbyHubDispatch.x ||
+        prev.nearbyHubDispatch.y !== next.nearbyHubDispatch.y))
   ) {
     return true;
   }

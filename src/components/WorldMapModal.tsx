@@ -196,6 +196,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     [open, scene],
   );
 
+  const hubDispatchZones = useMemo(
+    () => (open && scene?.world?.objects ? scene.world.objects.hubDispatchZones : []),
+    [open, scene],
+  );
+
   const gasPumps = useMemo(
     () =>
       open && scene?.world?.objects
@@ -484,7 +489,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const focusedDist = focusedTruck
     ? Math.hypot(focusedTruck.x - activeTruckPos.x, focusedTruck.y - activeTruckPos.y)
     : 0;
-  const isStopped = Math.abs(speedKmh) <= 3;
+  const isStopped = Math.abs(speedKmh) <= 5;
 
   return (
     <div
@@ -944,6 +949,33 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     strokeLinejoin="round"
                   >
                     Escola de Camionagem
+                  </text>
+                </g>
+              ))}
+
+              {/* HUB Mission Dispatch HQ building markers */}
+              {hubDispatchZones.map((hq) => (
+                <g key={`hq-${hq.buildingId}`} data-testid={`world-map-hub-hq-${hq.hubId}`} pointerEvents="none">
+                  <rect
+                    x={hq.x - 115 * s}
+                    y={hq.y - 115 * s}
+                    width={230 * s}
+                    height={230 * s}
+                    rx={42 * s}
+                    fill="#0f172a"
+                    stroke={hq.hubColor}
+                    strokeWidth={32 * s}
+                  />
+                  <text
+                    x={hq.x}
+                    y={hq.y + 62 * s}
+                    textAnchor="middle"
+                    fill={hq.hubColor}
+                    fontSize={175 * s}
+                    fontWeight="900"
+                    fontFamily="monospace"
+                  >
+                    D
                   </text>
                 </g>
               ))}

@@ -68,7 +68,12 @@ export type BuildingAssetKey =
   | 'building_farm_crops'
   | 'building_crop_field'
   | 'building_crop_wheat'
-  | 'building_driving_school';
+  | 'building_driving_school'
+  | 'building_hub_hq_harbor'
+  | 'building_hub_hq_shipyard'
+  | 'building_hub_hq_industrial'
+  | 'building_hub_hq_historic'
+  | 'building_hub_hq_serra';
 
 export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_warehouse_big',
@@ -109,6 +114,11 @@ export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_crop_field',
   'building_crop_wheat',
   'building_driving_school',
+  'building_hub_hq_harbor',
+  'building_hub_hq_shipyard',
+  'building_hub_hq_industrial',
+  'building_hub_hq_historic',
+  'building_hub_hq_serra',
 ] as const;
 
 export type PropAssetKey =
@@ -280,6 +290,11 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_crop_field', url: '/assets/sprites/buildings/crop_field.png', category: 'building' },
   { key: 'building_crop_wheat', url: '/assets/sprites/buildings/crop_wheat.png', category: 'building' },
   { key: 'building_driving_school', url: '/assets/sprites/buildings/driving_school.png', category: 'building' },
+  { key: 'building_hub_hq_harbor', url: '/assets/sprites/buildings/hub_hq_harbor.png', category: 'building' },
+  { key: 'building_hub_hq_shipyard', url: '/assets/sprites/buildings/hub_hq_shipyard.png', category: 'building' },
+  { key: 'building_hub_hq_industrial', url: '/assets/sprites/buildings/hub_hq_industrial.png', category: 'building' },
+  { key: 'building_hub_hq_historic', url: '/assets/sprites/buildings/hub_hq_historic.png', category: 'building' },
+  { key: 'building_hub_hq_serra', url: '/assets/sprites/buildings/hub_hq_serra.png', category: 'building' },
 
   // Phase D3.2 — Containers, Vegetation, Rocks & Industrial/Service Station Props (12/12 — RGBA PNG)
   { key: 'prop_container_base', url: '/assets/sprites/props/container_base.png', category: 'prop' },
@@ -627,6 +642,16 @@ export class SpriteRegistry {
         return 'building_crop_wheat';
       case 'driving_school':
         return 'building_driving_school';
+      case 'hub_hq_harbor':
+        return 'building_hub_hq_harbor';
+      case 'hub_hq_shipyard':
+        return 'building_hub_hq_shipyard';
+      case 'hub_hq_industrial':
+        return 'building_hub_hq_industrial';
+      case 'hub_hq_historic':
+        return 'building_hub_hq_historic';
+      case 'hub_hq_serra':
+        return 'building_hub_hq_serra';
       default:
         return null;
     }
