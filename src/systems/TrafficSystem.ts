@@ -1,0 +1,2018 @@
+/**
+ * Multi-vehicle autonomous AI Traffic system for RigMaster (Fase C).
+ *
+ * Features:
+ *  - Multi-class fleet (compact cars, sedans, delivery vans, rigid trucks,
+ *    police cruisers, ambulances) streamed cleanly around the player.
+ *  - Right-hand lane following, one-way roads, smooth Bezier intersection turns,
+ *    and ground/viaduct layer isolation (layer 0 vs layer 1).
+ *  - Heavy-truck wide-turn swept-path prediction: oncoming/intersecting AI
+ *    vehicles anticipate wide tractor+trailer/bitrem swings, stop early, and
+ *    shift toward the right shoulder.
+ *  - Police & Ambulance units operating both in normal patrol and in urgent
+ *    emergency mode (alternating red/blue roof strobes, spatial two-tone
+ *    siren, cautious red-light priority, regular traffic yielding right).
+ *  - Active world resource usage: AI vehicles pull into gas station fuel lanes
+ *    (LIGEIROS vs PESADOS) to refuel and park in empty supermarket, civic,
+ *    hospital, police station, and public parking stalls.
+ *  - Full traffic light & road sign compliance (red/yellow/green signals,
+ *    STOP full stops, YIELD, 30 km/h zones, crosswalks, roundabouts).
+ *  - Procedural Web Audio AI horns with visual acoustic waves on cutoffs,
+ *    prolonged blocking, and collisions.
+ */
+
+import Phaser from 'phaser';
+import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
+import { RoadNetwork } from './RoadNetwork';
+import type { WorldObjects } from '../world/WorldObjects';
+import { AudioEngine, type EmergencySirenKind } from './AudioEngine';
+import {
+  CIVILIAN_CAR_TINTS,
+  DELIVERY_VAN_TINTS,
+  RIGID_TRUCK_TINTS,
+  TRAFFIC_VEHICLE_SPECS,
+  angleDiff,
+  buildPlayerWideTurnEnvelope,
+  buildTrafficLaneGraph,
+  chooseJunctionManeuver,
+  evaluateEmergencyOvertake,
+  evaluateIntersectionRightOfWay,
+  evaluateTrafficControls,
+  evaluateTrafficDensityForHour,
+  evaluateWideTurnYield,
+  normalizeAngle,
+  sampleLaneAtS,
+  tangentToVehicleAngle,
+  vehicleForward,
+  vehicleRight,
+  type EmergencyOvertakeDecision,
+  type EmergencyOvertakeObstacle,
+  type JunctionGroup,
+  type JunctionOtherVehicle,
+  type LaneConnection,
+  type PlayerRigTelemetry,
+  type TrafficLane,
+  type TrafficLaneGraph,
+  type TrafficResourceSpot,
+  type TrafficTimeDensityProfile,
+  type TrafficVehicleKind,
+  type TrafficVehicleSpec,
+  type TurnDirection,
+  type WideTurnEnvelope,
+} from './TrafficMath';
+
+type TrafficBehaviorState =
+  | 'cruising'
+  | 'turning_arc'
+  | 'yielding_wide_turn'
+  | 'yielding_emergency'
+  | 'overtaking_emergency'
+  | 'entering_resource'
+  | 'using_resource'
+  | 'exiting_resource'
+  | 'incident_pause';
+
+interface ActiveTrafficVehicle {
+  id: number;
+  kind: TrafficVehicleKind;
+  spec: TrafficVehicleSpec;
+  tint: number;
+  emergencyActive: boolean;
+  emergencyToggleTimer: number;
+
+  // Pose & kinematics
+  x: number;
+  y: number;
+  angle: number;
+  vx: number;
+  vy: number;
+  speed: number;
+  layer: 0 | 1;
+  lateralOffset: number; // smooth shoulder shift (+ = right)
+  targetLateralOffset: number;
+
+  // Navigation
+  state: TrafficBehaviorState;
+  laneId: string;
+  s: number;
+  plannedConn: LaneConnection | null;
+  plannedJunction: JunctionGroup | null;
+  plannedTurnDir: TurnDirection;
+  decidedJunctionId: string | null;
+  activeArc: LaneConnection | null;
+  arcDist: number;
+
+  // Traffic rules
+  stopSignId: string | null;
+  stopSignWaitTimer: number;
+  clearedStopId: string | null;
+  junctionWaitTimer: number;
+
+  // Resource visit (gas station / parking stall)
+  errandCooldown: number;
+  resourceSpot: TrafficResourceSpot | null;
+  resourceSubStep: number; // 0 = approach entry, 1 = move to stop
+  resourceWaitTimer: number;
+  reversingOut: boolean;
+
+  // Lights & Horns
+  braking: boolean;
+  turnSignal: 'none' | 'left' | 'right' | 'hazard';
+  hornCooldown: number;
+  hornWaveTimer: number;
+  blockedByPlayerTimer: number;
+  incidentTimer: number;
+
+  // Phaser & Matter handles
+  sprite: Phaser.GameObjects.Image | null;
+  body: MatterJS.BodyType;
+}
+
+export interface MinimapTrafficDot {
+  x: number;
+  y: number;
+  kind: TrafficVehicleKind;
+  emergencyActive: boolean;
+}
+
+export interface TrafficUpdateContext {
+  timeMs: number;
+  dt: number;
+  playerRig: PlayerRigTelemetry;
+  viewRect: Phaser.Geom.Rectangle;
+  ambientDarkness: number; // 0..1
+  /** Fractional in-game hour of day in [0, 24) used to modulate rush-hour vs night traffic volume. */
+  hourOfDay: number;
+  adverseWeather: boolean;
+  isEditorMode: boolean;
+}
+
+const SPAWN_MIN_DIST = 740;
+const SPAWN_MAX_DIST = 2500;
+const DESPAWN_DIST = 3400;
+const EXCESS_TRIM_MIN_DIST = 1150;
+const HORN_AUDIBLE_DIST = 1200;
+const SIREN_AUDIBLE_DIST = 1750;
+const BODY_LABEL_PREFIX = 'traffic_ai_';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function pickRandom<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export class TrafficSystem {
+  private scene: Phaser.Scene;
+  private roadNetwork: RoadNetwork;
+  private worldObjects: WorldObjects;
+  private audio: AudioEngine;
+
+  private graph: TrafficLaneGraph = {
+    lanes: [],
+    laneById: new Map(),
+    resources: [],
+    intersections: [],
+  };
+  private builtRoadVersion: number = -1;
+  private builtObjVersion: number = -1;
+
+  private vehicles: ActiveTrafficVehicle[] = [];
+  private reservedSpotIds: Set<string> = new Set();
+  private nextVehicleId: number = 1;
+  private spawnTimer: number = 0;
+  private excessTrimTimer: number = 0;
+  private currentDensityProfile: TrafficTimeDensityProfile = evaluateTrafficDensityForHour(12);
+  private editorHidden: boolean = false;
+  private initialSeedDone: boolean = false;
+
+  // Two batched graphics layers: ground (depth 9.45) and elevated bridge (depth 20.45)
+  private groundOverlayGfx: Phaser.GameObjects.Graphics;
+  private bridgeOverlayGfx: Phaser.GameObjects.Graphics;
+
+  private collisionHandler: ((event: MatterJS.IEventCollision<MatterJS.Engine>) => void) | null = null;
+
+  constructor(
+    scene: Phaser.Scene,
+    roadNetwork: RoadNetwork,
+    worldObjects: WorldObjects,
+    audio: AudioEngine,
+  ) {
+    this.scene = scene;
+    this.roadNetwork = roadNetwork;
+    this.worldObjects = worldObjects;
+    this.audio = audio;
+
+    this.groundOverlayGfx = scene.add.graphics().setDepth(9.45).setLighting(false);
+    this.bridgeOverlayGfx = scene.add.graphics().setDepth(20.45).setLighting(false);
+
+    this.rebuildGraphIfNeeded();
+    this.attachCollisionListener();
+  }
+
+  private attachCollisionListener(): void {
+    this.collisionHandler = (event) => {
+      if (this.editorHidden) return;
+      for (const pair of event.pairs) {
+        const aLabel = (pair.bodyA as unknown as { label?: string } | undefined)?.label ?? '';
+        const bLabel = (pair.bodyB as unknown as { label?: string } | undefined)?.label ?? '';
+        let trafficLabel = '';
+        let otherLabel = '';
+        if (aLabel.startsWith(BODY_LABEL_PREFIX)) {
+          trafficLabel = aLabel;
+          otherLabel = bLabel;
+        } else if (bLabel.startsWith(BODY_LABEL_PREFIX)) {
+          trafficLabel = bLabel;
+          otherLabel = aLabel;
+        } else {
+          continue;
+        }
+        // Only react to collisions with player tractor/trailer (ignore world static bodies)
+        if (otherLabel.startsWith(BODY_LABEL_PREFIX)) continue;
+
+        const id = parseInt(trafficLabel.slice(BODY_LABEL_PREFIX.length), 10);
+        const v = this.vehicles.find((item) => item.id === id);
+        if (!v) continue;
+
+        v.state = 'incident_pause';
+        v.incidentTimer = 2.4;
+        v.speed = 0;
+        v.vx = 0;
+        v.vy = 0;
+        v.braking = true;
+        v.turnSignal = 'hazard';
+        this.triggerHorn(v, v.x, v.y, true);
+      }
+    };
+    this.scene.matter.world.on('collisionstart', this.collisionHandler);
+  }
+
+  public rebuildGraphIfNeeded(): void {
+    if (
+      this.builtRoadVersion === this.roadNetwork.version &&
+      this.builtObjVersion === this.worldObjects.version
+    ) {
+      return;
+    }
+    this.builtRoadVersion = this.roadNetwork.version;
+    this.builtObjVersion = this.worldObjects.version;
+    this.graph = buildTrafficLaneGraph(this.roadNetwork.roads, this.worldObjects.objects);
+
+    // Despawn any vehicles referencing removed lanes/resources after map edit
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      if (!this.graph.laneById.has(v.laneId)) {
+        this.removeVehicleAt(i);
+      }
+    }
+  }
+
+  public setEditorMode(active: boolean): void {
+    if (this.editorHidden === active) return;
+    this.editorHidden = active;
+    for (const v of this.vehicles) {
+      v.sprite?.setVisible(!active);
+      // Move physics bodies out of collision mask while editing
+      if (active) {
+        v.body.collisionFilter.mask = 0;
+      } else {
+        this.syncBodyLayerMask(v);
+      }
+    }
+    if (active) {
+      this.groundOverlayGfx.clear();
+      this.bridgeOverlayGfx.clear();
+      this.audio.updateEmergencySiren(false, 'police', 1, 0);
+    }
+  }
+
+  public getMinimapVehicles(): MinimapTrafficDot[] {
+    if (this.editorHidden) return [];
+    const out: MinimapTrafficDot[] = [];
+    for (const v of this.vehicles) {
+      out.push({
+        x: v.x,
+        y: v.y,
+        kind: v.kind,
+        emergencyActive: v.emergencyActive,
+      });
+    }
+    return out;
+  }
+
+  public update(ctx: TrafficUpdateContext): void {
+    this.rebuildGraphIfNeeded();
+
+    if (ctx.isEditorMode) {
+      this.setEditorMode(true);
+      return;
+    }
+    if (this.editorHidden) {
+      this.setEditorMode(false);
+    }
+
+    if (this.graph.lanes.length === 0) {
+      this.groundOverlayGfx.clear();
+      this.bridgeOverlayGfx.clear();
+      this.audio.updateEmergencySiren(false, 'police', 1, ctx.timeMs);
+      return;
+    }
+
+    const dt = clamp(ctx.dt, 0.001, 0.05);
+    const px = ctx.playerRig.x;
+    const py = ctx.playerRig.y;
+
+    // 0. Evaluate smooth 24h traffic density profile (rush hours vs midday vs quiet late night)
+    const densityProfile = evaluateTrafficDensityForHour(ctx.hourOfDay);
+    this.currentDensityProfile = densityProfile;
+
+    // 1. Seed initial active traffic & resource users on first live frame
+    if (!this.initialSeedDone) {
+      this.initialSeedDone = true;
+      this.seedInitialTraffic(px, py, ctx.viewRect, densityProfile);
+    }
+
+    // 2. Despawn far vehicles, gently trim off-screen surplus after rush hours, & top up bubble
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      const dist = Math.hypot(v.x - px, v.y - py);
+      if (dist > DESPAWN_DIST) {
+        this.removeVehicleAt(i);
+      }
+    }
+
+    if (this.vehicles.length > densityProfile.targetMaxVehicles) {
+      this.excessTrimTimer -= dt;
+      if (this.excessTrimTimer <= 0) {
+        const surplus = this.vehicles.length - densityProfile.targetMaxVehicles;
+        this.excessTrimTimer = surplus >= 5 ? 0.75 : 1.35;
+        this.trimFarthestOffscreenVehicle(px, py, ctx.viewRect);
+      }
+    } else {
+      this.excessTrimTimer = 0.6;
+    }
+
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && this.vehicles.length < densityProfile.targetMaxVehicles) {
+      const fastCatchUp = this.vehicles.length < densityProfile.targetMaxVehicles * 0.65;
+      this.spawnTimer = fastCatchUp
+        ? Math.min(0.28, densityProfile.spawnIntervalSec * 0.45)
+        : densityProfile.spawnIntervalSec;
+      this.trySpawnVehicle(px, py, ctx.viewRect, densityProfile);
+    }
+
+    // 3. Build single shared heavy-truck wide-turn swept envelope for this frame
+    const wideEnvelope = buildPlayerWideTurnEnvelope(ctx.playerRig, this.graph.intersections);
+
+    // 4. Update every AI vehicle
+    let closestSirenDist = Infinity;
+    let closestSirenKind: EmergencySirenKind = 'police';
+
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      this.updateVehicle(v, dt, ctx.timeMs, ctx.playerRig, wideEnvelope);
+
+      if (v.emergencyActive && (v.kind === 'police' || v.kind === 'ambulance')) {
+        const d = Math.hypot(v.x - px, v.y - py);
+        if (d < closestSirenDist) {
+          closestSirenDist = d;
+          closestSirenKind = v.kind;
+        }
+      }
+    }
+
+    // 5. Spatial emergency siren audio (closest urgent ambulance/police)
+    if (closestSirenDist < SIREN_AUDIBLE_DIST) {
+      this.audio.updateEmergencySiren(
+        true,
+        closestSirenKind,
+        closestSirenDist / SIREN_AUDIBLE_DIST,
+        ctx.timeMs,
+      );
+    } else {
+      this.audio.updateEmergencySiren(false, closestSirenKind, 1, ctx.timeMs);
+    }
+
+    // 6. Render batched overlays (liveries, headlights, brake lights, turn signals, strobes, horn rings)
+    this.renderOverlays(ctx);
+  }
+
+  // --------------------------------------------------------------------------
+  // Spawning & Fleet Composition
+  // --------------------------------------------------------------------------
+
+  public getTrafficDensityProfile(): TrafficTimeDensityProfile {
+    return this.currentDensityProfile;
+  }
+
+  private trimFarthestOffscreenVehicle(
+    px: number,
+    py: number,
+    viewRect: Phaser.Geom.Rectangle,
+  ): boolean {
+    const padView = 260;
+    let bestIdx = -1;
+    let bestScore = -1;
+
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      // Never pop visible vehicles or urgent sirens near the player
+      if (
+        v.x >= viewRect.left - padView &&
+        v.x <= viewRect.right + padView &&
+        v.y >= viewRect.top - padView &&
+        v.y <= viewRect.bottom + padView
+      ) {
+        continue;
+      }
+      const dist = Math.hypot(v.x - px, v.y - py);
+      if (dist < EXCESS_TRIM_MIN_DIST) continue;
+
+      // Prefer despawning farthest non-emergency vehicles first
+      const score = dist - (v.emergencyActive ? 900 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx >= 0) {
+      this.removeVehicleAt(bestIdx);
+      return true;
+    }
+    return false;
+  }
+
+  private seedInitialTraffic(
+    px: number,
+    py: number,
+    viewRect: Phaser.Geom.Rectangle,
+    profile: TrafficTimeDensityProfile,
+  ): void {
+    // Spawn initial road vehicles proportional to current hour-of-day demand
+    const maxAttempts = Math.max(36, profile.initialSeedVehicles * 3);
+    for (let attempt = 0; attempt < maxAttempts && this.vehicles.length < profile.initialSeedVehicles; attempt++) {
+      this.trySpawnVehicle(px, py, viewRect, profile);
+    }
+
+    // Place 1..3 vehicles actively refuelling/parked at nearby gas stations or supermarkets
+    const isLateNight = profile.hourOfDay < 6.5 || profile.hourOfDay >= 22.0;
+    const nearbyResources = this.graph.resources.filter((r) => {
+      const d = Math.hypot(r.stopX - px, r.stopY - py);
+      if (d <= 420 || d >= 2400 || this.reservedSpotIds.has(r.id)) return false;
+      // Late at night prefer 24/7 gas stations & emergency bays over closed supermarket lots
+      if (isLateNight && r.kind !== 'gas_station' && !r.preferredKind) return false;
+      return true;
+    });
+    const maxResourceSeeds = Math.max(1, Math.min(3, Math.round(0.8 + profile.densityFactor * 2.2)));
+    for (
+      let k = 0;
+      k < Math.min(maxResourceSeeds, nearbyResources.length) &&
+      this.vehicles.length < profile.targetMaxVehicles;
+      k++
+    ) {
+      const spot = nearbyResources[Math.floor(Math.random() * nearbyResources.length)];
+      if (!spot || this.reservedSpotIds.has(spot.id)) continue;
+      const lane = this.graph.laneById.get(spot.rejoinLaneId);
+      if (!lane) continue;
+
+      let kind: TrafficVehicleKind = 'car_sedan';
+      if (spot.preferredKind === 'ambulance') kind = 'ambulance';
+      else if (spot.preferredKind === 'police') kind = 'police';
+      else if (spot.heavyOnly) kind = 'truck_rigid';
+      else kind = pickRandom(['car_compact', 'car_sedan', 'van_delivery'] as const);
+
+      const v = this.createVehicle(kind, lane, spot.rejoinS, false);
+      v.x = spot.stopX;
+      v.y = spot.stopY;
+      v.angle = spot.stopAngle;
+      v.speed = 0;
+      v.state = 'using_resource';
+      v.resourceSpot = spot;
+      v.resourceWaitTimer = 5 + Math.random() * 9;
+      this.reservedSpotIds.add(spot.id);
+      this.syncVehicleHandles(v);
+    }
+  }
+
+  private chooseNextVehicleKind(
+    profile: TrafficTimeDensityProfile,
+  ): { kind: TrafficVehicleKind; emergencyActive: boolean } {
+    let policeCount = 0;
+    let ambulanceCount = 0;
+    let urgentCount = 0;
+    for (const v of this.vehicles) {
+      if (v.kind === 'police') policeCount++;
+      else if (v.kind === 'ambulance') ambulanceCount++;
+      if (v.emergencyActive) urgentCount++;
+    }
+
+    const maxPolice = profile.targetMaxVehicles >= 18 ? 2 : 1;
+    const maxAmbulance = profile.targetMaxVehicles >= 18 ? 2 : 1;
+    const maxUrgent = profile.targetMaxVehicles >= 16 ? 2 : 1;
+    const urgentChance = profile.emergencyUrgentChance;
+
+    // Ensure regular presence of police & ambulances (scaled smoothly with traffic volume)
+    if (policeCount < maxPolice && Math.random() < (profile.densityFactor < 0.35 ? 0.16 : 0.22)) {
+      const urgent = urgentCount < maxUrgent ? Math.random() < urgentChance : false;
+      return { kind: 'police', emergencyActive: urgent };
+    }
+    if (ambulanceCount < maxAmbulance && Math.random() < (profile.densityFactor < 0.35 ? 0.14 : 0.2)) {
+      const urgent = urgentCount < maxUrgent ? Math.random() < urgentChance : false;
+      return { kind: 'ambulance', emergencyActive: urgent };
+    }
+
+    // Time-of-day weighted civilian vs commercial fleet mix:
+    // rush hours lean heavily toward commuter cars; early morning & midday feature more vans/rigid trucks
+    const emergencyShare = 0.10;
+    const nonEmergencyShare = 1 - emergencyShare;
+    const totalW = Math.max(0.01, profile.commuterWeight + profile.commercialWeight);
+    const commuterShare = nonEmergencyShare * (profile.commuterWeight / totalW);
+    const commercialShare = nonEmergencyShare * (profile.commercialWeight / totalW);
+
+    const roll = Math.random();
+    if (roll < commuterShare * 0.5) return { kind: 'car_compact', emergencyActive: false };
+    if (roll < commuterShare) return { kind: 'car_sedan', emergencyActive: false };
+    if (roll < commuterShare + commercialShare * 0.58) {
+      return { kind: 'van_delivery', emergencyActive: false };
+    }
+    if (roll < commuterShare + commercialShare) {
+      return { kind: 'truck_rigid', emergencyActive: false };
+    }
+    if (roll < 0.95) {
+      return {
+        kind: 'police',
+        emergencyActive: urgentCount < maxUrgent && Math.random() < urgentChance * 0.85,
+      };
+    }
+    return {
+      kind: 'ambulance',
+      emergencyActive: urgentCount < maxUrgent && Math.random() < urgentChance * 0.85,
+    };
+  }
+
+  private trySpawnVehicle(
+    px: number,
+    py: number,
+    viewRect: Phaser.Geom.Rectangle,
+    profile: TrafficTimeDensityProfile,
+  ): boolean {
+    const candidates: Array<{ lane: TrafficLane; s: number; x: number; y: number }> = [];
+    const padView = 150;
+    const minClearSq = profile.minSpawnClearancePx * profile.minSpawnClearancePx;
+
+    for (let i = 0; i < this.graph.lanes.length; i++) {
+      const lane = this.graph.lanes[i];
+      if (lane.totalLength < 110) continue;
+      if (
+        px < lane.minX - SPAWN_MAX_DIST ||
+        px > lane.maxX + SPAWN_MAX_DIST ||
+        py < lane.minY - SPAWN_MAX_DIST ||
+        py > lane.maxY + SPAWN_MAX_DIST
+      ) {
+        continue;
+      }
+
+      // Sample 2 candidate stations on this lane
+      for (let t = 0; t < 2; t++) {
+        const s = 40 + Math.random() * Math.max(10, lane.totalLength - 90);
+        const pt = sampleLaneAtS(lane, s);
+        const dist = Math.hypot(pt.x - px, pt.y - py);
+        if (dist < SPAWN_MIN_DIST || dist > SPAWN_MAX_DIST) continue;
+
+        // Avoid spawning visibly inside the current camera viewport
+        if (
+          pt.x >= viewRect.left - padView &&
+          pt.x <= viewRect.right + padView &&
+          pt.y >= viewRect.top - padView &&
+          pt.y <= viewRect.bottom + padView
+        ) {
+          continue;
+        }
+
+        // Keep time-of-day clearance from existing AI vehicles (tighter at rush hour, wider at night)
+        let clear = true;
+        for (const other of this.vehicles) {
+          if (other.layer !== lane.layer) continue;
+          const d2 = (other.x - pt.x) ** 2 + (other.y - pt.y) ** 2;
+          if (d2 < minClearSq) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) {
+          candidates.push({ lane, s, x: pt.x, y: pt.y });
+        }
+      }
+    }
+
+    if (candidates.length === 0) return false;
+    const chosen = pickRandom(candidates);
+    const { kind, emergencyActive } = this.chooseNextVehicleKind(profile);
+    this.createVehicle(kind, chosen.lane, chosen.s, emergencyActive);
+    return true;
+  }
+
+  private createVehicle(
+    kind: TrafficVehicleKind,
+    lane: TrafficLane,
+    s: number,
+    emergencyActive: boolean,
+  ): ActiveTrafficVehicle {
+    const id = this.nextVehicleId++;
+    const spec = TRAFFIC_VEHICLE_SPECS[kind];
+    const pose = sampleLaneAtS(lane, s);
+
+    let tint = 0xffffff;
+    if (kind === 'car_compact' || kind === 'car_sedan') {
+      tint = pickRandom(CIVILIAN_CAR_TINTS);
+    } else if (kind === 'van_delivery') {
+      tint = pickRandom(DELIVERY_VAN_TINTS);
+    } else if (kind === 'truck_rigid') {
+      tint = pickRandom(RIGID_TRUCK_TINTS);
+    } else {
+      // Police & Ambulance use pure white base + crisp vector livery markings
+      tint = 0xf8fafc;
+    }
+
+    let sprite: Phaser.GameObjects.Image | null = null;
+    if (this.scene.textures.exists(spec.spriteKey)) {
+      sprite = this.scene.add
+        .image(pose.x, pose.y, spec.spriteKey)
+        .setDisplaySize(spec.width, spec.length)
+        .setRotation(pose.angle)
+        .setTint(tint)
+        .setDepth(lane.layer === 1 ? 20.2 : 9.2)
+        .setLighting(false);
+    }
+
+    // Kinematic Matter body so collisions with player tractor/trailer register physically & trigger DamageSystem
+    const body = this.scene.matter.add.rectangle(pose.x, pose.y, spec.width * 0.9, spec.length * 0.9, {
+      isStatic: true,
+      angle: pose.angle,
+      label: `${BODY_LABEL_PREFIX}${id}`,
+      collisionFilter: {
+        category: lane.layer === 1 ? COLLISION_CAT.BLOCKER_L1 : COLLISION_CAT.BLOCKER_L0,
+        mask: lane.layer === 1 ? COLLISION_MASK.BLOCKER_L1 : COLLISION_MASK.BLOCKER_L0,
+        group: 0,
+      },
+    });
+
+    const v: ActiveTrafficVehicle = {
+      id,
+      kind,
+      spec,
+      tint,
+      emergencyActive,
+      emergencyToggleTimer: spec.emergencyCapable ? 22 + Math.random() * 28 : 9999,
+      x: pose.x,
+      y: pose.y,
+      angle: pose.angle,
+      vx: 0,
+      vy: 0,
+      speed: Math.min(lane.speedLimitPxS, emergencyActive ? spec.emergencySpeed : spec.cruiseSpeed) * 0.72,
+      layer: lane.layer,
+      lateralOffset: 0,
+      targetLateralOffset: 0,
+      state: 'cruising',
+      laneId: lane.id,
+      s,
+      plannedConn: null,
+      plannedJunction: null,
+      plannedTurnDir: 'straight',
+      decidedJunctionId: null,
+      activeArc: null,
+      arcDist: 0,
+      stopSignId: null,
+      stopSignWaitTimer: 0,
+      clearedStopId: null,
+      junctionWaitTimer: 0,
+      errandCooldown: 14 + Math.random() * 34,
+      resourceSpot: null,
+      resourceSubStep: 0,
+      resourceWaitTimer: 0,
+      reversingOut: false,
+      braking: false,
+      turnSignal: 'none',
+      hornCooldown: 0,
+      hornWaveTimer: 0,
+      blockedByPlayerTimer: 0,
+      incidentTimer: 0,
+      sprite,
+      body,
+    };
+
+    this.vehicles.push(v);
+    return v;
+  }
+
+  private removeVehicleAt(index: number): void {
+    const v = this.vehicles[index];
+    if (!v) return;
+    if (v.resourceSpot) {
+      this.reservedSpotIds.delete(v.resourceSpot.id);
+      v.resourceSpot = null;
+    }
+    v.sprite?.destroy();
+    v.sprite = null;
+    if (this.scene.matter?.world) {
+      this.scene.matter.world.remove(v.body);
+    }
+    this.vehicles.splice(index, 1);
+  }
+
+  private syncBodyLayerMask(v: ActiveTrafficVehicle): void {
+    v.body.collisionFilter.category = v.layer === 1 ? COLLISION_CAT.BLOCKER_L1 : COLLISION_CAT.BLOCKER_L0;
+    v.body.collisionFilter.mask = v.layer === 1 ? COLLISION_MASK.BLOCKER_L1 : COLLISION_MASK.BLOCKER_L0;
+    v.sprite?.setDepth(v.layer === 1 ? 20.2 : 9.2);
+  }
+
+  private syncVehicleHandles(v: ActiveTrafficVehicle): void {
+    if (v.sprite) {
+      v.sprite.setPosition(v.x, v.y);
+      v.sprite.setRotation(v.angle);
+    }
+    this.scene.matter.body.setPosition(v.body, { x: v.x, y: v.y });
+    this.scene.matter.body.setAngle(v.body, v.angle);
+    // Provide approximate velocity so DamageSystem computes realistic relative impact speed
+    this.scene.matter.body.setVelocity(v.body, { x: v.vx * 0.016, y: v.vy * 0.016 });
+  }
+
+  // --------------------------------------------------------------------------
+  // Per-Vehicle AI Behavior Update
+  // --------------------------------------------------------------------------
+
+  private updateVehicle(
+    v: ActiveTrafficVehicle,
+    dt: number,
+    _timeMs: number,
+    playerRig: PlayerRigTelemetry,
+    wideEnvelope: WideTurnEnvelope,
+  ): void {
+    v.hornCooldown = Math.max(0, v.hornCooldown - dt);
+    v.hornWaveTimer = Math.max(0, v.hornWaveTimer - dt);
+    v.errandCooldown = Math.max(0, v.errandCooldown - dt);
+
+    // Occasional dispatch toggle for police & ambulances when cruising on the road
+    if (v.spec.emergencyCapable && v.state === 'cruising') {
+      v.emergencyToggleTimer -= dt;
+      if (v.emergencyToggleTimer <= 0) {
+        v.emergencyToggleTimer = 26 + Math.random() * 34;
+        const activeUrgents = this.vehicles.filter((o) => o.emergencyActive).length;
+        if (v.emergencyActive) {
+          v.emergencyActive = false;
+        } else if (activeUrgents < 2 && Math.random() < 0.45) {
+          v.emergencyActive = true;
+        }
+      }
+    }
+
+    // 1. Incident pause after a collision with player
+    if (v.state === 'incident_pause') {
+      v.incidentTimer -= dt;
+      v.speed = 0;
+      v.vx = 0;
+      v.vy = 0;
+      v.braking = true;
+      v.turnSignal = 'hazard';
+      if (v.incidentTimer <= 0) {
+        v.state = v.resourceSpot ? 'exiting_resource' : 'cruising';
+        v.turnSignal = 'none';
+      }
+      this.syncVehicleHandles(v);
+      return;
+    }
+
+    // 2. Resource visit states (gas station refuel / supermarket & civic parking)
+    if (
+      v.state === 'entering_resource' ||
+      v.state === 'using_resource' ||
+      v.state === 'exiting_resource'
+    ) {
+      this.updateResourceBehavior(v, dt, playerRig);
+      this.syncVehicleHandles(v);
+      return;
+    }
+
+    const lane = this.graph.laneById.get(v.laneId);
+    if (!lane) return;
+
+    // 3. Evaluate obstacles, wide-turn yield, emergency yield, and traffic controls
+    const maxDesired = v.emergencyActive
+      ? Math.max(v.spec.emergencySpeed, lane.speedLimitPxS * 1.25)
+      : Math.min(v.spec.cruiseSpeed, lane.speedLimitPxS);
+
+    let targetSpeed = maxDesired;
+    v.targetLateralOffset = 0;
+    let isPatientYield = false;
+    let blockedByPlayer = false;
+    let hardCutOff = false;
+    let overtakeDecision: EmergencyOvertakeDecision | null = null;
+
+    // 3a. Regular vehicles yield and pull well right for approaching urgent police/ambulances;
+    //     urgent police/ambulances actively plan left-side overtaking around slower/yielding vehicles!
+    if (!v.emergencyActive) {
+      const emYield = this.checkApproachingEmergency(v);
+      if (emYield) {
+        const lanePose = sampleLaneAtS(lane, v.s);
+        const maxRightShift = lane.oneWay
+          ? clamp(lanePose.w * 0.34, 14, 24)
+          : clamp(lanePose.w * 0.25 - v.spec.width * 0.25, 14, 22);
+        targetSpeed = Math.min(targetSpeed, 14);
+        v.targetLateralOffset = maxRightShift;
+        isPatientYield = true;
+        if (v.state === 'cruising') v.state = 'yielding_emergency';
+      } else if (v.state === 'yielding_emergency') {
+        v.state = 'cruising';
+      }
+    } else if (v.state !== 'turning_arc') {
+      overtakeDecision = this.planEmergencyOvertake(v, lane, playerRig);
+      if (overtakeDecision.active) {
+        v.targetLateralOffset = overtakeDecision.targetLateralOffset;
+        if (overtakeDecision.passSpeedCap !== null) {
+          targetSpeed = Math.min(targetSpeed, overtakeDecision.passSpeedCap);
+        }
+        if (v.state === 'cruising') v.state = 'overtaking_emergency';
+      } else {
+        v.targetLateralOffset = 0;
+        if (v.state === 'overtaking_emergency' && Math.abs(v.lateralOffset) < 4) {
+          v.state = 'cruising';
+        }
+      }
+    }
+
+    // 3b. Wide-turn swept-path prediction for player's truck + trailer/bitrem
+    const wideDecision = evaluateWideTurnYield(
+      v.x,
+      v.y,
+      v.angle,
+      v.spec.length * 0.5,
+      v.spec.width * 0.5,
+      v.layer,
+      wideEnvelope,
+    );
+    if (wideDecision.shouldYield) {
+      isPatientYield = true;
+      v.targetLateralOffset = Math.max(v.targetLateralOffset, wideDecision.shoulderOffsetPx);
+      const stopSpeed = this.speedForStopDistance(wideDecision.stopDistancePx, v.spec.decel * 0.85);
+      targetSpeed = Math.min(targetSpeed, stopSpeed);
+      if (v.state === 'cruising') v.state = 'yielding_wide_turn';
+    } else if (v.state === 'yielding_wide_turn') {
+      v.state = 'cruising';
+    }
+
+    // 3c. Traffic lights & road signs (only when on main lane, not mid-arc)
+    let waitingAtControl = false;
+    if (v.state !== 'turning_arc') {
+      const ctrl = evaluateTrafficControls({
+        lane,
+        currentS: v.s,
+        currentSpeed: v.speed,
+        halfLength: v.spec.length * 0.5,
+        emergencyActive: v.emergencyActive,
+        clearedStopId: v.clearedStopId,
+        getLightState: (group) => {
+          const st = this.worldObjects.lightState(group);
+          return st.green ? 'green' : st.amber ? 'yellow' : 'red';
+        },
+      });
+
+      targetSpeed = Math.min(targetSpeed, ctrl.targetSpeedPxS);
+      if (ctrl.mustStopAtDistPx !== null) {
+        waitingAtControl = true;
+        const stopSpd = this.speedForStopDistance(ctrl.mustStopAtDistPx, v.spec.decel * 0.9);
+        targetSpeed = Math.min(targetSpeed, stopSpd);
+
+        // STOP sign real full-stop timer (~1.15s) before clearing
+        if (ctrl.activeStopSignId) {
+          if (ctrl.mustStopAtDistPx < 24 && v.speed < 6) {
+            if (v.stopSignId !== ctrl.activeStopSignId) {
+              v.stopSignId = ctrl.activeStopSignId;
+              v.stopSignWaitTimer = 1.15;
+            } else {
+              v.stopSignWaitTimer -= dt;
+              if (v.stopSignWaitTimer <= 0) {
+                v.clearedStopId = ctrl.activeStopSignId;
+                v.stopSignId = null;
+              }
+            }
+          }
+        }
+      }
+
+      // 3c-bis. Pre-decide upcoming intersection maneuver ONCE per junction (straight / left / right)
+      //         and enforce Highway Code right-of-way rules (left-turn oncoming yield, STOP/YIELD cross-traffic, right-hand priority)
+      this.updateJunctionDecision(v, lane);
+      if (v.plannedJunction) {
+        const j = v.plannedJunction;
+        const jLightState =
+          j.controlKind === 'traffic_light' && j.lightGroup !== undefined
+            ? (() => {
+                const st = this.worldObjects.lightState(j.lightGroup);
+                return st.green ? 'green' : st.amber ? 'yellow' : 'red';
+              })()
+            : null;
+        const row = this.checkIntersectionRightOfWay(v, lane, j, jLightState, playerRig);
+        if (row.shouldYield && row.stopDistancePx !== null) {
+          waitingAtControl = true;
+          const rowStopSpd = this.speedForStopDistance(row.stopDistancePx, v.spec.decel * 0.92);
+          targetSpeed = Math.min(targetSpeed, rowStopSpd);
+          if (v.speed < 12) {
+            v.junctionWaitTimer += dt;
+          }
+        } else {
+          v.junctionWaitTimer = Math.max(0, v.junctionWaitTimer - dt * 2);
+        }
+      } else {
+        v.junctionWaitTimer = 0;
+      }
+    }
+
+    // 3d. Car-following (other AI vehicles + player rig footprint ahead in our forward corridor)
+    const activePassTrackShift =
+      overtakeDecision && overtakeDecision.active && !overtakeDecision.oncomingBlocked
+        ? overtakeDecision.targetLateralOffset - v.lateralOffset
+        : 0;
+    const gapInfo = this.measureForwardClearance(v, playerRig, activePassTrackShift);
+    if (gapInfo.gap < 190) {
+      const followBuffer = activePassTrackShift < -4 ? 14 : 24;
+      const followSpeed = this.speedForStopDistance(Math.max(0, gapInfo.gap - followBuffer), v.spec.decel);
+      if (gapInfo.isPlayer && gapInfo.gap < 95 && v.speed > 65 && followSpeed < v.speed - 45) {
+        hardCutOff = true;
+      }
+      targetSpeed = Math.min(targetSpeed, Math.max(0, Math.min(followSpeed, gapInfo.leadSpeed + gapInfo.gap * 0.55)));
+      if (gapInfo.isPlayer && gapInfo.gap < 85 && targetSpeed < 10) {
+        blockedByPlayer = true;
+      }
+    }
+
+    // 3e. Horn logic (cut off suddenly OR blocked by player while not patiently yielding to a wide turn / red light)
+    if (hardCutOff && !isPatientYield) {
+      this.triggerHorn(v, playerRig.x, playerRig.y, false);
+    } else if (blockedByPlayer && !isPatientYield && !waitingAtControl && v.speed < 8) {
+      v.blockedByPlayerTimer += dt;
+      if (v.blockedByPlayerTimer >= 3.2) {
+        v.blockedByPlayerTimer = 0.6;
+        this.triggerHorn(v, playerRig.x, playerRig.y, v.emergencyActive || Math.random() < 0.35);
+      }
+    } else {
+      v.blockedByPlayerTimer = Math.max(0, v.blockedByPlayerTimer - dt * 1.5);
+    }
+
+    // 3f. Smooth longitudinal speed integration
+    const prevSpeed = v.speed;
+    const accelRate = v.emergencyActive ? v.spec.emergencyAccel : v.spec.accel;
+    const decelRate = v.spec.decel;
+    if (targetSpeed > v.speed) {
+      v.speed = Math.min(targetSpeed, v.speed + accelRate * dt);
+    } else {
+      v.speed = Math.max(targetSpeed, v.speed - decelRate * dt);
+    }
+    v.braking = v.speed < prevSpeed - 8 * dt || (v.speed < 4 && (waitingAtControl || isPatientYield || blockedByPlayer));
+
+    // Smooth lateral shoulder / overtake offset (faster, decisive lane change for urgent vehicles)
+    const prevLat = v.lateralOffset;
+    const latStep = (v.emergencyActive ? 68 : 34) * dt;
+    if (v.lateralOffset < v.targetLateralOffset) {
+      v.lateralOffset = Math.min(v.targetLateralOffset, v.lateralOffset + latStep);
+    } else if (v.lateralOffset > v.targetLateralOffset) {
+      v.lateralOffset = Math.max(v.targetLateralOffset, v.lateralOffset - latStep);
+    }
+    const latVel = (v.lateralOffset - prevLat) / Math.max(dt, 0.001);
+
+    // 4. Advance position along Bezier turn arc OR along current TrafficLane
+    if (v.state === 'turning_arc' && v.activeArc) {
+      this.advanceAlongArc(v, dt);
+    } else {
+      this.advanceAlongLane(v, lane, dt, latVel, overtakeDecision?.turnSignal ?? 'none');
+    }
+
+    this.syncVehicleHandles(v);
+  }
+
+  private advanceAlongLane(
+    v: ActiveTrafficVehicle,
+    lane: TrafficLane,
+    dt: number,
+    latVel: number = 0,
+    overtakeSignal: 'none' | 'left' | 'right' = 'none',
+  ): void {
+    // Check if vehicle wants to pull into an available nearby gas station or parking spot
+    if (
+      !v.emergencyActive &&
+      v.layer === 0 &&
+      v.errandCooldown <= 0 &&
+      !v.plannedConn &&
+      v.state === 'cruising'
+    ) {
+      const spot = this.findNearbyAvailableResource(v, lane);
+      if (spot) {
+        this.reservedSpotIds.add(spot.id);
+        v.resourceSpot = spot;
+        v.resourceSubStep = 0;
+        v.state = 'entering_resource';
+        v.reversingOut = false;
+        v.turnSignal = this.computeSideTurnSignal(v.x, v.y, v.angle, spot.entryX, spot.entryY);
+        return;
+      }
+    }
+
+    // Ensure upcoming junction decision is up to date (one clean decision per intersection)
+    this.updateJunctionDecision(v, lane);
+
+    // Turn signal preview (~185 px before turn start, including while waiting to turn left, or overtake indicator)
+    if (overtakeSignal !== 'none') {
+      v.turnSignal = overtakeSignal;
+    } else if (v.plannedConn && v.plannedConn.fromS - v.s < 185 && v.plannedConn.turn !== 'straight') {
+      v.turnSignal = v.plannedConn.turn;
+    } else {
+      v.turnSignal = 'none';
+    }
+
+    // Advance along current lane
+    const ds = v.speed * dt;
+    v.s += ds;
+
+    // Trigger Bezier turn transition when reaching plannedConn.fromS
+    if (v.plannedConn && v.s >= v.plannedConn.fromS) {
+      v.activeArc = v.plannedConn;
+      v.plannedConn = null;
+      v.plannedJunction = null;
+      v.plannedTurnDir = 'straight';
+      v.arcDist = 0;
+      v.lateralOffset = 0;
+      v.targetLateralOffset = 0;
+      v.state = 'turning_arc';
+      v.clearedStopId = null;
+      v.stopSignId = null;
+      v.junctionWaitTimer = 0;
+      this.advanceAlongArc(v, 0.001);
+      return;
+    }
+
+    // Reached end of lane without a planned connection — pick from end junction or wrap smoothly
+    if (v.s >= lane.totalLength - 4) {
+      const endJunction = lane.junctions.find((j) => j.isEndOfLane);
+      const endConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
+      if (endConns.length > 0) {
+        const picked = endJunction
+          ? chooseJunctionManeuver({
+              junction: endJunction,
+              isHeavy: v.spec.heavy,
+              emergencyActive: v.emergencyActive,
+            }).connection ?? pickRandom(endConns)
+          : pickRandom(endConns);
+        v.activeArc = picked;
+        v.plannedConn = null;
+        v.plannedJunction = null;
+        v.plannedTurnDir = 'straight';
+        v.arcDist = 0;
+        v.lateralOffset = 0;
+        v.targetLateralOffset = 0;
+        v.state = 'turning_arc';
+        v.clearedStopId = null;
+        v.junctionWaitTimer = 0;
+        return;
+      }
+      // Fallback: gently wrap to start if isolated loop
+      v.s = 4;
+      v.clearedStopId = null;
+      v.decidedJunctionId = null;
+      v.plannedJunction = null;
+      v.plannedConn = null;
+      v.plannedTurnDir = 'straight';
+    }
+
+    const pose = sampleLaneAtS(lane, v.s);
+    const right = vehicleRight(pose.angle);
+    const nx = pose.x + right.x * v.lateralOffset;
+    const ny = pose.y + right.y * v.lateralOffset;
+    v.vx = (nx - v.x) / Math.max(dt, 0.001);
+    v.vy = (ny - v.y) / Math.max(dt, 0.001);
+    v.x = nx;
+    v.y = ny;
+
+    // Smooth steering angle interpolation including natural lane-change yaw while shifting laterally
+    const yawTilt =
+      Math.abs(latVel) > 4 && v.speed > 12
+        ? clamp(Math.atan2(latVel, Math.max(48, v.speed)) * 0.72, -0.34, 0.34)
+        : 0;
+    const desiredHeading = normalizeAngle(pose.angle + yawTilt);
+    const dAng = angleDiff(desiredHeading, v.angle);
+    v.angle = normalizeAngle(v.angle + clamp(dAng, -6.5 * dt, 6.5 * dt));
+  }
+
+  private advanceAlongArc(v: ActiveTrafficVehicle, dt: number): void {
+    const conn = v.activeArc;
+    if (!conn) {
+      v.state = 'cruising';
+      return;
+    }
+
+    // Moderate cornering speed on left/right turns
+    const cornerCap = conn.turn === 'straight' ? 140 : v.emergencyActive ? 115 : 74;
+    if (v.speed > cornerCap) {
+      v.speed = Math.max(cornerCap, v.speed - v.spec.decel * dt);
+    }
+    v.turnSignal = conn.turn === 'straight' ? 'none' : conn.turn;
+
+    v.arcDist += v.speed * dt;
+
+    // When climbing from ground (layer 0) onto a viaduct ramp (layer 1), promote depth/layer
+    // midway across the ramp seam so the vehicle never renders briefly underneath the bridge deck
+    if (v.layer === 0 && v.arcDist >= conn.arcLength * 0.4) {
+      const targetLane = this.graph.laneById.get(conn.toLaneId);
+      if (targetLane && targetLane.layer === 1) {
+        v.layer = 1;
+        this.syncBodyLayerMask(v);
+      }
+    }
+
+    if (v.arcDist >= conn.arcLength) {
+      const nextLane = this.graph.laneById.get(conn.toLaneId);
+      v.activeArc = null;
+      v.state = 'cruising';
+      v.turnSignal = 'none';
+      if (nextLane) {
+        v.laneId = nextLane.id;
+        v.s = conn.toS;
+        v.decidedJunctionId = null;
+        v.plannedJunction = null;
+        v.plannedConn = null;
+        v.plannedTurnDir = 'straight';
+        v.junctionWaitTimer = 0;
+        if (v.layer !== nextLane.layer) {
+          v.layer = nextLane.layer;
+          this.syncBodyLayerMask(v);
+        }
+        const pose = sampleLaneAtS(nextLane, v.s);
+        v.x = pose.x;
+        v.y = pose.y;
+        v.angle = pose.angle;
+      }
+      return;
+    }
+
+    // Interpolate along arc polyline
+    const pts = conn.arc;
+    let rem = v.arcDist;
+    let nx = v.x;
+    let ny = v.y;
+    let targetAngle = v.angle;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen < 0.01) continue;
+      if (rem <= segLen || i === pts.length - 2) {
+        const t = clamp(rem / segLen, 0, 1);
+        nx = a.x + (b.x - a.x) * t;
+        ny = a.y + (b.y - a.y) * t;
+        targetAngle = tangentToVehicleAngle((b.x - a.x) / segLen, (b.y - a.y) / segLen);
+        break;
+      }
+      rem -= segLen;
+    }
+
+    v.vx = (nx - v.x) / Math.max(dt, 0.001);
+    v.vy = (ny - v.y) / Math.max(dt, 0.001);
+    v.x = nx;
+    v.y = ny;
+    const dAng = angleDiff(targetAngle, v.angle);
+    v.angle = normalizeAngle(v.angle + clamp(dAng, -6.5 * dt, 6.5 * dt));
+  }
+
+  // --------------------------------------------------------------------------
+  // Resource Visit Behavior (Gas Stations, Supermarkets, Parking Lots)
+  // --------------------------------------------------------------------------
+
+  private findNearbyAvailableResource(v: ActiveTrafficVehicle, lane: TrafficLane): TrafficResourceSpot | null {
+    for (const spot of this.graph.resources) {
+      if (spot.attachLaneId !== lane.id) continue;
+      if (this.reservedSpotIds.has(spot.id)) continue;
+
+      // Vehicle-type compatibility checks
+      if (spot.heavyOnly && !v.spec.heavy) continue;
+      if (spot.lightOnly && v.spec.heavy) continue;
+      if (spot.preferredKind && spot.preferredKind !== v.kind) {
+        // Reserve ambulance hospital bay for ambulances and police patrol bay for police
+        continue;
+      }
+
+      const ahead = spot.attachS - v.s;
+      if (ahead >= 12 && ahead <= 135) {
+        // Gas stations & emergency bays remain active 24/7; supermarket parking slows down late at night
+        const isLateNight =
+          this.currentDensityProfile.hourOfDay < 6.5 || this.currentDensityProfile.hourOfDay >= 22.0;
+        const chance =
+          spot.kind === 'gas_station' || spot.preferredKind === v.kind
+            ? isLateNight
+              ? 0.44
+              : 0.52
+            : isLateNight
+              ? 0.1
+              : 0.36;
+        if (Math.random() < chance) {
+          return spot;
+        }
+        v.errandCooldown = 8; // brief retry cooldown so we don't roll every frame
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private updateResourceBehavior(
+    v: ActiveTrafficVehicle,
+    dt: number,
+    playerRig: PlayerRigTelemetry,
+  ): void {
+    const spot = v.resourceSpot;
+    if (!spot) {
+      v.state = 'cruising';
+      return;
+    }
+
+    // Pause gently if player rig is blocking the gas lane or parking bay right in front of us
+    const gapInfo = this.measureForwardClearance(v, playerRig);
+    const playerBlocking = gapInfo.isPlayer && gapInfo.gap < 52 && v.state !== 'using_resource';
+
+    if (v.state === 'entering_resource') {
+      const tx = v.resourceSubStep === 0 ? spot.entryX : spot.stopX;
+      const ty = v.resourceSubStep === 0 ? spot.entryY : spot.stopY;
+      const dx = tx - v.x;
+      const dy = ty - v.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 10) {
+        if (v.resourceSubStep === 0) {
+          v.resourceSubStep = 1;
+        } else {
+          v.x = spot.stopX;
+          v.y = spot.stopY;
+          v.angle = spot.stopAngle;
+          v.speed = 0;
+          v.vx = 0;
+          v.vy = 0;
+          v.braking = false;
+          v.turnSignal = 'none';
+          v.state = 'using_resource';
+          v.resourceWaitTimer =
+            spot.kind === 'gas_station' ? 5.2 + Math.random() * 3.8 : 8.5 + Math.random() * 7.5;
+        }
+        return;
+      }
+
+      const desiredSpd = playerBlocking ? 0 : clamp(dist * 1.15, 18, 56);
+      v.speed += clamp(desiredSpd - v.speed, -v.spec.decel * dt, v.spec.accel * 0.7 * dt);
+      v.braking = playerBlocking || desiredSpd < v.speed - 4;
+      const dirAngle = tangentToVehicleAngle(dx / dist, dy / dist);
+      v.angle = normalizeAngle(v.angle + clamp(angleDiff(dirAngle, v.angle), -5.0 * dt, 5.0 * dt));
+      const move = Math.min(dist, v.speed * dt);
+      const nx = v.x + (dx / dist) * move;
+      const ny = v.y + (dy / dist) * move;
+      v.vx = (nx - v.x) / dt;
+      v.vy = (ny - v.y) / dt;
+      v.x = nx;
+      v.y = ny;
+      return;
+    }
+
+    if (v.state === 'using_resource') {
+      v.speed = 0;
+      v.vx = 0;
+      v.vy = 0;
+      v.braking = false;
+      v.turnSignal = 'none';
+      v.resourceWaitTimer -= dt;
+      if (v.resourceWaitTimer <= 0) {
+        v.state = 'exiting_resource';
+        v.resourceSubStep = 0;
+        v.reversingOut = !spot.driveThrough;
+        v.turnSignal = 'right';
+      }
+      return;
+    }
+
+    // exiting_resource: step 0 -> exit waypoint (reversing out if parking bay), step 1 -> rejoin road lane
+    const rejoinLane = this.graph.laneById.get(spot.rejoinLaneId);
+    const rejoinPose = rejoinLane ? sampleLaneAtS(rejoinLane, spot.rejoinS) : null;
+    const tx = v.resourceSubStep === 0 ? spot.exitX : (rejoinPose?.x ?? spot.exitX);
+    const ty = v.resourceSubStep === 0 ? spot.exitY : (rejoinPose?.y ?? spot.exitY);
+    const dx = tx - v.x;
+    const dy = ty - v.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 14) {
+      if (v.resourceSubStep === 0 && rejoinPose) {
+        v.resourceSubStep = 1;
+        v.reversingOut = false;
+      } else {
+        this.reservedSpotIds.delete(spot.id);
+        v.resourceSpot = null;
+        v.reversingOut = false;
+        v.state = 'cruising';
+        v.turnSignal = 'none';
+        v.errandCooldown = 36 + Math.random() * 44;
+        if (rejoinLane) {
+          v.laneId = rejoinLane.id;
+          v.s = spot.rejoinS;
+          v.decidedJunctionId = null;
+          v.plannedJunction = null;
+          v.plannedConn = null;
+          v.plannedTurnDir = 'straight';
+          v.junctionWaitTimer = 0;
+        }
+      }
+      return;
+    }
+
+    const backing = v.resourceSubStep === 0 && v.reversingOut;
+    const desiredSpd = playerBlocking ? 0 : backing ? 28 : clamp(dist * 1.1, 24, 58);
+    v.speed += clamp(desiredSpd - v.speed, -v.spec.decel * dt, v.spec.accel * 0.7 * dt);
+    v.braking = playerBlocking;
+
+    const travelAngle = tangentToVehicleAngle(dx / dist, dy / dist);
+    const targetHeading = backing ? normalizeAngle(travelAngle + Math.PI) : travelAngle;
+    v.angle = normalizeAngle(v.angle + clamp(angleDiff(targetHeading, v.angle), -4.5 * dt, 4.5 * dt));
+
+    const move = Math.min(dist, v.speed * dt);
+    const nx = v.x + (dx / dist) * move;
+    const ny = v.y + (dy / dist) * move;
+    v.vx = (nx - v.x) / dt;
+    v.vy = (ny - v.y) / dt;
+    v.x = nx;
+    v.y = ny;
+  }
+
+  // --------------------------------------------------------------------------
+  // Sensors, Connections & Horns
+  // --------------------------------------------------------------------------
+
+  /**
+   * Decides ONCE per upcoming intersection whether this vehicle goes straight,
+   * turns left, or turns right — eliminating per-frame re-rolling & right-turn bias.
+   */
+  private updateJunctionDecision(v: ActiveTrafficVehicle, lane: TrafficLane): void {
+    // Clear passed straight-through junction so the next junction ahead can be planned
+    if (v.plannedJunction && !v.plannedConn && v.s > v.plannedJunction.entryS + 75) {
+      v.plannedJunction = null;
+      v.plannedTurnDir = 'straight';
+      v.junctionWaitTimer = 0;
+    }
+
+    // If we already have an active upcoming junction decision, keep it locked!
+    if (v.plannedJunction) return;
+
+    for (const j of lane.junctions) {
+      if (j.id === v.decidedJunctionId) continue;
+      const distAhead = j.entryS - v.s;
+      if (distAhead < -12) continue;
+      if (distAhead > 340) break;
+
+      const decision = chooseJunctionManeuver({
+        junction: j,
+        isHeavy: v.spec.heavy,
+        emergencyActive: v.emergencyActive,
+      });
+      v.decidedJunctionId = j.id;
+      v.plannedJunction = j;
+      v.plannedTurnDir = decision.direction;
+      v.plannedConn = decision.connection;
+      v.junctionWaitTimer = 0;
+      return;
+    }
+  }
+
+  private checkIntersectionRightOfWay(
+    v: ActiveTrafficVehicle,
+    lane: TrafficLane,
+    junction: JunctionGroup,
+    lightState: 'green' | 'yellow' | 'red' | null,
+    playerRig: PlayerRigTelemetry,
+  ) {
+    const lanePose = sampleLaneAtS(lane, v.s);
+    const others: JunctionOtherVehicle[] = [];
+    const maxR2 = 310 * 310;
+
+    for (const o of this.vehicles) {
+      if (o.id === v.id || o.layer !== v.layer) continue;
+      const dx = o.x - junction.centerX;
+      const dy = o.y - junction.centerY;
+      if (dx * dx + dy * dy > maxR2) continue;
+      others.push({
+        id: String(o.id),
+        x: o.x,
+        y: o.y,
+        angle: o.angle,
+        speed: o.speed,
+        width: o.spec.width,
+        length: o.spec.length,
+        emergencyActive: o.emergencyActive,
+        inJunctionArc: o.state === 'turning_arc',
+      });
+    }
+
+    if (playerRig.layer === v.layer) {
+      const pSpeed = Math.hypot(playerRig.vx, playerRig.vy);
+      if ((playerRig.x - junction.centerX) ** 2 + (playerRig.y - junction.centerY) ** 2 <= maxR2) {
+        others.push({
+          id: 'player_truck',
+          x: playerRig.x,
+          y: playerRig.y,
+          angle: playerRig.angle,
+          speed: pSpeed,
+          width: playerRig.width,
+          length: playerRig.length,
+          isPlayer: true,
+        });
+      }
+      if (
+        playerRig.trailer &&
+        (playerRig.trailer.x - junction.centerX) ** 2 + (playerRig.trailer.y - junction.centerY) ** 2 <= maxR2
+      ) {
+        others.push({
+          id: 'player_trailer',
+          x: playerRig.trailer.x,
+          y: playerRig.trailer.y,
+          angle: playerRig.trailer.angle,
+          speed: pSpeed,
+          width: playerRig.trailer.width,
+          length: playerRig.trailer.length,
+          isPlayer: true,
+        });
+      }
+      if (
+        playerRig.pupTrailer &&
+        (playerRig.pupTrailer.x - junction.centerX) ** 2 + (playerRig.pupTrailer.y - junction.centerY) ** 2 <= maxR2
+      ) {
+        others.push({
+          id: 'player_pup',
+          x: playerRig.pupTrailer.x,
+          y: playerRig.pupTrailer.y,
+          angle: playerRig.pupTrailer.angle,
+          speed: pSpeed,
+          width: playerRig.pupTrailer.width,
+          length: playerRig.pupTrailer.length,
+          isPlayer: true,
+        });
+      }
+    }
+
+    return evaluateIntersectionRightOfWay({
+      x: v.x,
+      y: v.y,
+      laneAngle: lanePose.angle,
+      halfLength: v.spec.length * 0.5,
+      currentS: v.s,
+      junction,
+      chosenTurn: v.plannedTurnDir,
+      plannedConn: v.plannedConn,
+      emergencyActive: v.emergencyActive,
+      lightState,
+      waitTimerSec: v.junctionWaitTimer,
+      others,
+    });
+  }
+
+  private checkApproachingEmergency(v: ActiveTrafficVehicle): boolean {
+    for (const other of this.vehicles) {
+      if (other.id === v.id || !other.emergencyActive || other.layer !== v.layer) continue;
+      const dx = v.x - other.x;
+      const dy = v.y - other.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 420 * 420) continue;
+
+      const emFwd = vehicleForward(other.angle);
+      const alongEm = dx * emFwd.x + dy * emFwd.y;
+      // Stay pulled over from well ahead until the urgent vehicle has cleanly cleared past us (-85 px)
+      if (alongEm > -85 && alongEm < 390) {
+        const emRight = vehicleRight(other.angle);
+        const lat = Math.abs(dx * emRight.x + dy * emRight.y);
+        if (lat < 135) return true;
+      }
+    }
+    return false;
+  }
+
+  private planEmergencyOvertake(
+    v: ActiveTrafficVehicle,
+    lane: TrafficLane,
+    playerRig: PlayerRigTelemetry,
+  ): EmergencyOvertakeDecision {
+    // Merge cleanly back before entering a sharp left/right intersection turn arc
+    if (v.plannedConn && v.plannedConn.turn !== 'straight' && v.plannedConn.fromS - v.s < 85) {
+      return {
+        active: false,
+        targetLateralOffset: 0,
+        oncomingBlocked: false,
+        passSpeedCap: null,
+        turnSignal: v.lateralOffset < -6 ? 'right' : 'none',
+      };
+    }
+
+    const lanePose = sampleLaneAtS(lane, v.s);
+    const obstacles: EmergencyOvertakeObstacle[] = [];
+
+    for (const o of this.vehicles) {
+      if (o.id === v.id || o.layer !== v.layer) continue;
+      const dx = o.x - v.x;
+      const dy = o.y - v.y;
+      if (dx * dx + dy * dy > 380 * 380) continue;
+      obstacles.push({
+        x: o.x,
+        y: o.y,
+        angle: o.angle,
+        width: o.spec.width,
+        length: o.spec.length,
+        speed: o.speed,
+      });
+    }
+
+    if (playerRig.layer === v.layer) {
+      const pSpeed = Math.hypot(playerRig.vx, playerRig.vy);
+      if ((playerRig.x - v.x) ** 2 + (playerRig.y - v.y) ** 2 < 420 * 420) {
+        obstacles.push({
+          x: playerRig.x,
+          y: playerRig.y,
+          angle: playerRig.angle,
+          width: playerRig.width,
+          length: playerRig.length,
+          speed: pSpeed,
+          isPlayer: true,
+        });
+      }
+      if (playerRig.trailer && (playerRig.trailer.x - v.x) ** 2 + (playerRig.trailer.y - v.y) ** 2 < 450 * 450) {
+        obstacles.push({
+          x: playerRig.trailer.x,
+          y: playerRig.trailer.y,
+          angle: playerRig.trailer.angle,
+          width: playerRig.trailer.width,
+          length: playerRig.trailer.length,
+          speed: pSpeed,
+          isPlayer: true,
+        });
+      }
+      if (playerRig.pupTrailer && (playerRig.pupTrailer.x - v.x) ** 2 + (playerRig.pupTrailer.y - v.y) ** 2 < 450 * 450) {
+        obstacles.push({
+          x: playerRig.pupTrailer.x,
+          y: playerRig.pupTrailer.y,
+          angle: playerRig.pupTrailer.angle,
+          width: playerRig.pupTrailer.width,
+          length: playerRig.pupTrailer.length,
+          speed: pSpeed,
+          isPlayer: true,
+        });
+      }
+    }
+
+    return evaluateEmergencyOvertake({
+      x: v.x,
+      y: v.y,
+      laneAngle: lanePose.angle,
+      width: v.spec.width,
+      length: v.spec.length,
+      emergencySpeed: v.spec.emergencySpeed,
+      currentLateralOffset: v.lateralOffset,
+      roadWidth: lanePose.w,
+      obstacles,
+    });
+  }
+
+  private measureForwardClearance(
+    v: ActiveTrafficVehicle,
+    playerRig: PlayerRigTelemetry,
+    plannedPassLatShift: number = 0,
+  ): { gap: number; leadSpeed: number; isPlayer: boolean } {
+    const fwd = vehicleForward(v.angle);
+    const right = vehicleRight(v.angle);
+    const myHalfL = v.spec.length * 0.5;
+    const myHalfW = v.spec.width * 0.5;
+    const activelyPassing = plannedPassLatShift < -3;
+    const isOvertakingMode = v.state === 'overtaking_emergency' || activelyPassing;
+
+    let minGap = Infinity;
+    let leadSpeed = 200;
+    let isPlayer = false;
+
+    // 1. Check other AI vehicles on the same layer
+    for (const o of this.vehicles) {
+      if (o.id === v.id || o.layer !== v.layer) continue;
+      const rx = o.x - v.x;
+      const ry = o.y - v.y;
+      const along = rx * fwd.x + ry * fwd.y;
+      if (along <= 0 || along > 240) continue;
+
+      const rawLat = rx * right.x + ry * right.y;
+      const lat = Math.abs(rawLat);
+      const halfSpan = isOvertakingMode
+        ? myHalfW + o.spec.width * 0.5 + 2
+        : myHalfW + o.spec.width * 0.52 + 4;
+      const gap = Math.max(0, along - myHalfL - o.spec.length * 0.5);
+
+      // While an urgent vehicle is actively pulling left to overtake a slower car with >24px room,
+      // check clearance along its target passing track so it swings around smoothly instead of braking!
+      if (activelyPassing && gap > 24) {
+        const shiftedLat = Math.abs(rawLat - plannedPassLatShift);
+        if (shiftedLat > myHalfW + o.spec.width * 0.5 + 3) continue;
+      } else if (lat > halfSpan) {
+        continue;
+      }
+
+      // Ignore oncoming vehicles neatly separated in opposite lane unless overlapping laterally
+      const headingDot =
+        fwd.x * Math.sin(o.angle) + fwd.y * -Math.cos(o.angle);
+      if (headingDot < -0.55 && lat > myHalfW + o.spec.width * 0.35) continue;
+
+      if (gap < minGap) {
+        minGap = gap;
+        leadSpeed = Math.max(0, o.speed * Math.max(0, headingDot));
+        isPlayer = false;
+      }
+    }
+
+    // 2. Check player tractor + trailer + pup segments on the same layer
+    if (playerRig.layer === v.layer) {
+      const checkPlayerSeg = (sx: number, sy: number, sAng: number, sw: number, sl: number) => {
+        const sfwd = vehicleForward(sAng);
+        const halfL = sl * 0.5;
+        const sampleCount = sl > 95 ? 3 : 2;
+        const r = sw * 0.55;
+        for (let k = 0; k < sampleCount; k++) {
+          const frac = -0.68 + (1.36 * k) / (sampleCount - 1);
+          const cx = sx + sfwd.x * halfL * frac;
+          const cy = sy + sfwd.y * halfL * frac;
+          const rx = cx - v.x;
+          const ry = cy - v.y;
+          const along = rx * fwd.x + ry * fwd.y;
+          if (along <= 0 || along > 260) continue;
+          const rawLat = rx * right.x + ry * right.y;
+          const lat = Math.abs(rawLat);
+          const gap = Math.max(0, along - myHalfL - r);
+
+          if (activelyPassing && gap > 28) {
+            const shiftedLat = Math.abs(rawLat - plannedPassLatShift);
+            if (shiftedLat > myHalfW + r + 4) continue;
+          } else if (lat > myHalfW + r + 5) {
+            continue;
+          }
+
+          if (gap < minGap) {
+            minGap = gap;
+            const projPlayerSpeed = playerRig.vx * fwd.x + playerRig.vy * fwd.y;
+            leadSpeed = Math.max(0, projPlayerSpeed);
+            isPlayer = true;
+          }
+        }
+      };
+
+      checkPlayerSeg(
+        playerRig.x,
+        playerRig.y,
+        playerRig.angle,
+        playerRig.width,
+        playerRig.length,
+      );
+      if (playerRig.trailer) {
+        checkPlayerSeg(
+          playerRig.trailer.x,
+          playerRig.trailer.y,
+          playerRig.trailer.angle,
+          playerRig.trailer.width,
+          playerRig.trailer.length,
+        );
+      }
+      if (playerRig.pupTrailer) {
+        checkPlayerSeg(
+          playerRig.pupTrailer.x,
+          playerRig.pupTrailer.y,
+          playerRig.pupTrailer.angle,
+          playerRig.pupTrailer.width,
+          playerRig.pupTrailer.length,
+        );
+      }
+    }
+
+    return { gap: minGap, leadSpeed, isPlayer };
+  }
+
+  private speedForStopDistance(distPx: number, decel: number): number {
+    if (distPx <= 4) return 0;
+    return Math.sqrt(2 * Math.max(40, decel) * (distPx - 4));
+  }
+
+  private computeSideTurnSignal(
+    vx: number,
+    vy: number,
+    vAngle: number,
+    tx: number,
+    ty: number,
+  ): 'left' | 'right' {
+    const right = vehicleRight(vAngle);
+    const dot = (tx - vx) * right.x + (ty - vy) * right.y;
+    return dot >= 0 ? 'right' : 'left';
+  }
+
+  private triggerHorn(
+    v: ActiveTrafficVehicle,
+    playerX: number,
+    playerY: number,
+    doubleTap: boolean,
+  ): void {
+    if (v.hornCooldown > 0) return;
+    v.hornCooldown = 2.8 + Math.random() * 1.4;
+    v.hornWaveTimer = doubleTap ? 0.72 : 0.5;
+    const dist = Math.hypot(v.x - playerX, v.y - playerY);
+    if (dist < HORN_AUDIBLE_DIST) {
+      this.audio.playTrafficHorn(v.spec.hornKind, dist / HORN_AUDIBLE_DIST, doubleTap);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Batched Overlay Rendering (Liveries, Lights, Strobes, Horn Waves)
+  // --------------------------------------------------------------------------
+
+  private renderOverlays(ctx: TrafficUpdateContext): void {
+    this.groundOverlayGfx.clear();
+    this.bridgeOverlayGfx.clear();
+
+    const pad = 160;
+    const minX = ctx.viewRect.left - pad;
+    const maxX = ctx.viewRect.right + pad;
+    const minY = ctx.viewRect.top - pad;
+    const maxY = ctx.viewRect.bottom + pad;
+
+    const headlightsOn = ctx.ambientDarkness > 0.25 || ctx.adverseWeather;
+    const blinkOn = Math.floor(ctx.timeMs / 360) % 2 === 0;
+    const strobePhase = Math.floor(ctx.timeMs / 135) % 2 === 0;
+
+    for (const v of this.vehicles) {
+      if (v.x < minX || v.x > maxX || v.y < minY || v.y > maxY) continue;
+
+      const g = v.layer === 1 ? this.bridgeOverlayGfx : this.groundOverlayGfx;
+      const fwd = vehicleForward(v.angle);
+      const right = vehicleRight(v.angle);
+      const halfL = v.spec.length * 0.5;
+      const halfW = v.spec.width * 0.5;
+
+      const toWorld = (lx: number, ly: number) => ({
+        x: v.x + right.x * lx + fwd.x * ly,
+        y: v.y + right.y * lx + fwd.y * ly,
+      });
+
+      // Fallback vector body if sprite texture wasn't available
+      if (!v.sprite) {
+        this.drawFallbackBody(g, toWorld, halfW, halfL, v.tint);
+      }
+
+      // 1. Police & Ambulance livery markings + roof lightbars
+      if (v.kind === 'police') {
+        this.drawPoliceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase);
+      } else if (v.kind === 'ambulance') {
+        this.drawAmbulanceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase);
+      }
+
+      // 2. Headlights & soft forward cones (night / rain / fog / storm, or always on urgent emergency)
+      if (headlightsOn || v.emergencyActive) {
+        const beamAlpha = v.emergencyActive
+          ? Math.max(0.12, ctx.ambientDarkness * 0.2)
+          : ctx.ambientDarkness * 0.19 + (ctx.adverseWeather ? 0.06 : 0);
+        const beamLen = v.spec.heavy ? 92 : 76;
+        const beamSpread = halfW * 1.45;
+        const fl = toWorld(-halfW * 0.62, halfL - 1);
+        const fr = toWorld(halfW * 0.62, halfL - 1);
+        const bl = toWorld(-beamSpread, halfL + beamLen);
+        const br = toWorld(beamSpread, halfL + beamLen);
+
+        g.fillStyle(0xfef9c3, clamp(beamAlpha, 0.05, 0.24));
+        g.beginPath();
+        g.moveTo(fl.x, fl.y);
+        g.lineTo(fr.x, fr.y);
+        g.lineTo(br.x, br.y);
+        g.lineTo(bl.x, bl.y);
+        g.closePath();
+        g.fillPath();
+
+        // Crisp headlight bulbs
+        g.fillStyle(0xfefce8, 0.95);
+        g.fillCircle(fl.x, fl.y, 2.3);
+        g.fillCircle(fr.x, fr.y, 2.3);
+      }
+
+      // 3. Tail / Brake lights + Reverse lights
+      const rl = toWorld(-halfW * 0.65, -halfL + 1.5);
+      const rr = toWorld(halfW * 0.65, -halfL + 1.5);
+      if (v.braking) {
+        g.fillStyle(0xef4444, 0.96);
+        g.fillCircle(rl.x, rl.y, 3.0);
+        g.fillCircle(rr.x, rr.y, 3.0);
+        g.fillStyle(0xff2a2a, 0.32);
+        g.fillCircle(rl.x, rl.y, 6.2);
+        g.fillCircle(rr.x, rr.y, 6.2);
+      } else if (headlightsOn) {
+        g.fillStyle(0xdc2626, 0.78);
+        g.fillCircle(rl.x, rl.y, 2.0);
+        g.fillCircle(rr.x, rr.y, 2.0);
+      }
+
+      if (v.reversingOut && v.state === 'exiting_resource') {
+        const revL = toWorld(-halfW * 0.35, -halfL + 1.5);
+        const revR = toWorld(halfW * 0.35, -halfL + 1.5);
+        g.fillStyle(0xf8fafc, 0.95);
+        g.fillCircle(revL.x, revL.y, 2.4);
+        g.fillCircle(revR.x, revR.y, 2.4);
+      }
+
+      // 4. Blinking amber turn signals & hazard flashers
+      if (blinkOn && v.turnSignal !== 'none') {
+        const showLeft = v.turnSignal === 'left' || v.turnSignal === 'hazard';
+        const showRight = v.turnSignal === 'right' || v.turnSignal === 'hazard';
+        g.fillStyle(0xfbbf24, 0.95);
+        if (showLeft) {
+          const fl = toWorld(-halfW * 0.88, halfL - 3);
+          const bl = toWorld(-halfW * 0.88, -halfL + 3);
+          g.fillCircle(fl.x, fl.y, 2.4);
+          g.fillCircle(bl.x, bl.y, 2.4);
+        }
+        if (showRight) {
+          const fr = toWorld(halfW * 0.88, halfL - 3);
+          const br = toWorld(halfW * 0.88, -halfL + 3);
+          g.fillCircle(fr.x, fr.y, 2.4);
+          g.fillCircle(br.x, br.y, 2.4);
+        }
+      }
+
+      // 5. Subtle fuel-pump indicator ring while refuelling at a gas station
+      if (v.state === 'using_resource' && v.resourceSpot?.kind === 'gas_station') {
+        const pulse = 0.45 + 0.35 * Math.sin(ctx.timeMs * 0.007);
+        const sideDot = toWorld(halfW + 4, 0);
+        g.fillStyle(0x22c55e, pulse);
+        g.fillCircle(sideDot.x, sideDot.y, 3.2);
+      }
+
+      // 6. Visual acoustic horn wave arcs at front bumper when honking
+      if (v.hornWaveTimer > 0) {
+        const t = 1 - clamp(v.hornWaveTimer / 0.55, 0, 1);
+        const nose = toWorld(0, halfL + 4);
+        const facingAngle = v.angle - Math.PI / 2;
+        for (let ring = 0; ring < 2; ring++) {
+          const r = 10 + t * 28 + ring * 9;
+          const alpha = clamp((1 - t) * (ring === 0 ? 0.85 : 0.45), 0, 0.85);
+          g.lineStyle(2.2 - ring * 0.6, 0xfef08a, alpha);
+          g.beginPath();
+          g.arc(nose.x, nose.y, r, facingAngle - 0.55, facingAngle + 0.55, false);
+          g.strokePath();
+        }
+      }
+    }
+  }
+
+  private drawFallbackBody(
+    g: Phaser.GameObjects.Graphics,
+    toWorld: (lx: number, ly: number) => { x: number; y: number },
+    halfW: number,
+    halfL: number,
+    color: number,
+  ): void {
+    const p1 = toWorld(-halfW, -halfL);
+    const p2 = toWorld(halfW, -halfL);
+    const p3 = toWorld(halfW, halfL);
+    const p4 = toWorld(-halfW, halfL);
+    g.fillStyle(color, 1);
+    g.beginPath();
+    g.moveTo(p1.x, p1.y);
+    g.lineTo(p2.x, p2.y);
+    g.lineTo(p3.x, p3.y);
+    g.lineTo(p4.x, p4.y);
+    g.closePath();
+    g.fillPath();
+  }
+
+  private drawPoliceLivery(
+    g: Phaser.GameObjects.Graphics,
+    toWorld: (lx: number, ly: number) => { x: number; y: number },
+    halfW: number,
+    halfL: number,
+    emergencyActive: boolean,
+    strobePhase: boolean,
+  ): void {
+    // Deep police navy hood & trunk stripes
+    const drawStrip = (y0: number, y1: number, wFrac: number, color: number, alpha: number = 0.92) => {
+      const a = toWorld(-halfW * wFrac, y0);
+      const b = toWorld(halfW * wFrac, y0);
+      const c = toWorld(halfW * wFrac, y1);
+      const d = toWorld(-halfW * wFrac, y1);
+      g.fillStyle(color, alpha);
+      g.beginPath();
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+      g.lineTo(c.x, c.y);
+      g.lineTo(d.x, d.y);
+      g.closePath();
+      g.fillPath();
+    };
+
+    drawStrip(halfL * 0.28, halfL * 0.78, 0.72, 0x1d4ed8, 0.88);
+    drawStrip(-halfL * 0.82, -halfL * 0.42, 0.72, 0x1d4ed8, 0.88);
+    // Lightbar housing across roof center
+    drawStrip(-2.5, 4.5, 0.68, 0x0f172a, 0.95);
+
+    const leftBar = toWorld(-halfW * 0.34, 1);
+    const rightBar = toWorld(halfW * 0.34, 1);
+
+    if (emergencyActive) {
+      const leftCol = strobePhase ? 0x3b82f6 : 0xef4444;
+      const rightCol = strobePhase ? 0xef4444 : 0x3b82f6;
+      // Soft ground strobe glow halo
+      g.fillStyle(leftCol, 0.24);
+      g.fillCircle(leftBar.x, leftBar.y, 26);
+      g.fillStyle(rightCol, 0.24);
+      g.fillCircle(rightBar.x, rightBar.y, 26);
+      // Bright LED cores
+      g.fillStyle(leftCol, 1);
+      g.fillCircle(leftBar.x, leftBar.y, 4.0);
+      g.fillStyle(rightCol, 1);
+      g.fillCircle(rightBar.x, rightBar.y, 4.0);
+      g.fillStyle(0xffffff, 0.9);
+      g.fillCircle(strobePhase ? leftBar.x : rightBar.x, strobePhase ? leftBar.y : rightBar.y, 2.0);
+    } else {
+      // Inactive blue/red roof bar lenses in normal patrol
+      g.fillStyle(0x2563eb, 0.85);
+      g.fillCircle(leftBar.x, leftBar.y, 2.6);
+      g.fillStyle(0xdc2626, 0.85);
+      g.fillCircle(rightBar.x, rightBar.y, 2.6);
+    }
+  }
+
+  private drawAmbulanceLivery(
+    g: Phaser.GameObjects.Graphics,
+    toWorld: (lx: number, ly: number) => { x: number; y: number },
+    halfW: number,
+    halfL: number,
+    emergencyActive: boolean,
+    strobePhase: boolean,
+  ): void {
+    const drawRect = (x0: number, x1: number, y0: number, y1: number, color: number, alpha: number = 0.92) => {
+      const a = toWorld(x0, y0);
+      const b = toWorld(x1, y0);
+      const c = toWorld(x1, y1);
+      const d = toWorld(x0, y1);
+      g.fillStyle(color, alpha);
+      g.beginPath();
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+      g.lineTo(c.x, c.y);
+      g.lineTo(d.x, d.y);
+      g.closePath();
+      g.fillPath();
+    };
+
+    // High-visibility emergency red/amber side stripes along box sides
+    drawRect(-halfW * 0.92, -halfW * 0.66, -halfL * 0.8, halfL * 0.45, 0xdc2626, 0.9);
+    drawRect(halfW * 0.66, halfW * 0.92, -halfL * 0.8, halfL * 0.45, 0xdc2626, 0.9);
+    // Crisp red medical cross on roof box
+    drawRect(-2.4, 2.4, -halfL * 0.48, -halfL * 0.04, 0xdc2626, 0.95);
+    drawRect(-halfW * 0.44, halfW * 0.44, -halfL * 0.32, -halfL * 0.2, 0xdc2626, 0.95);
+
+    // Front cab roof emergency lightbar
+    const leftBar = toWorld(-halfW * 0.42, halfL * 0.42);
+    const rightBar = toWorld(halfW * 0.42, halfL * 0.42);
+    drawRect(-halfW * 0.62, halfW * 0.62, halfL * 0.34, halfL * 0.48, 0x0f172a, 0.92);
+
+    if (emergencyActive) {
+      const activePt = strobePhase ? leftBar : rightBar;
+      const otherPt = strobePhase ? rightBar : leftBar;
+      g.fillStyle(0x38bdf8, 0.26);
+      g.fillCircle(activePt.x, activePt.y, 28);
+      g.fillStyle(0x2563eb, 0.16);
+      g.fillCircle(otherPt.x, otherPt.y, 18);
+      g.fillStyle(0x38bdf8, 1);
+      g.fillCircle(activePt.x, activePt.y, 4.2);
+      g.fillStyle(0xef4444, 0.92);
+      g.fillCircle(otherPt.x, otherPt.y, 3.2);
+      g.fillStyle(0xffffff, 0.92);
+      g.fillCircle(activePt.x, activePt.y, 2.0);
+    } else {
+      g.fillStyle(0x2563eb, 0.82);
+      g.fillCircle(leftBar.x, leftBar.y, 2.5);
+      g.fillStyle(0x2563eb, 0.82);
+      g.fillCircle(rightBar.x, rightBar.y, 2.5);
+    }
+  }
+
+  public destroy(): void {
+    if (this.collisionHandler && this.scene.matter?.world) {
+      this.scene.matter.world.off('collisionstart', this.collisionHandler);
+      this.collisionHandler = null;
+    }
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      this.removeVehicleAt(i);
+    }
+    this.reservedSpotIds.clear();
+    this.groundOverlayGfx?.destroy();
+    this.bridgeOverlayGfx?.destroy();
+    this.audio.updateEmergencySiren(false, 'police', 1, 0);
+  }
+}

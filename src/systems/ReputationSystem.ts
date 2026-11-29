@@ -14,6 +14,11 @@ import {
   type TruckUpgrades,
   type UpgradeSlot,
 } from './TruckCatalog';
+import {
+  STARTING_CAREER_MONEY_EUR,
+  formatEur,
+  getUpgradePriceEur,
+} from './EconomyMath';
 
 export type GameMode = 'career' | 'sandbox';
 export type MissionRating = 'S' | 'A' | 'B' | 'C';
@@ -28,12 +33,28 @@ export function createCleanTruckWear(): TruckWearState {
   return { engine: 100, brakes: 100, tires: 100 };
 }
 
+export interface OwnedUpgradesState {
+  engine: EngineUpgradeId[];
+  brakes: BrakesUpgradeId[];
+  suspension: SuspensionUpgradeId[];
+  tires: TiresUpgradeId[];
+}
+
+export function createDefaultOwnedUpgrades(): OwnedUpgradesState {
+  return {
+    engine: ['stock'],
+    brakes: ['stock'],
+    suspension: ['stock'],
+    tires: ['highway'],
+  };
+}
+
 export interface FleetTruckState {
   id: string;
   type: TruckType;
   /** True once unlock requirements are satisfied (or base truck). */
   unlocked: boolean;
-  /** True once the player has physically driven to and claimed this truck. */
+  /** True once the player has physically purchased/claimed this truck at a Stand. */
   claimed: boolean;
   locationHub: HubId;
   x: number;
@@ -41,6 +62,7 @@ export interface FleetTruckState {
   angle: number;
   layer: 0 | 1;
   upgrades: TruckUpgrades;
+  ownedUpgrades?: OwnedUpgradesState;
   damage: TruckDamageState;
   wear: TruckWearState;
   fuel: number; // Litres
@@ -94,6 +116,22 @@ export interface SwapTruckResult {
   reason?: string;
   previousTruck?: FleetTruckState;
   newTruck?: FleetTruckState;
+}
+
+export interface AcquireTruckResult {
+  ok: boolean;
+  reason?: string;
+  truck?: FleetTruckState;
+  previousTruck?: FleetTruckState;
+  swapped?: boolean;
+  spentEur?: number;
+}
+
+export interface InstallUpgradeResult {
+  ok: boolean;
+  reason?: string;
+  spentEur: number;
+  wasAlreadyOwned: boolean;
 }
 
 export const CERTIFICATE_CATALOG: Record<CertificateId, CertificateDefinition> = {
@@ -164,6 +202,7 @@ export const CERTIFICATE_IDS: CertificateId[] = [
 
 const STORAGE_KEYS = {
   hubReputation: 'rigmaster_hubReputation',
+  economy: 'rigmaster_economy',
   certificates: 'rigmaster_certificates',
   certificateProgress: 'rigmaster_certificateProgress',
   truckFleet: 'rigmaster_truckFleet',
@@ -174,14 +213,33 @@ const STORAGE_KEYS = {
 function cloneDamage(d: TruckDamageState): TruckDamageState {
   return {
     ...d,
+    radiator: typeof d.radiator === 'number' ? d.radiator : 100,
     rearLights: { ...d.rearLights },
   };
+}
+
+function cloneOwnedUpgrades(owned?: OwnedUpgradesState, equipped?: TruckUpgrades): OwnedUpgradesState {
+  const base = createDefaultOwnedUpgrades();
+  if (owned) {
+    for (const v of owned.engine ?? []) if (!base.engine.includes(v)) base.engine.push(v);
+    for (const v of owned.brakes ?? []) if (!base.brakes.includes(v)) base.brakes.push(v);
+    for (const v of owned.suspension ?? []) if (!base.suspension.includes(v)) base.suspension.push(v);
+    for (const v of owned.tires ?? []) if (!base.tires.includes(v)) base.tires.push(v);
+  }
+  if (equipped) {
+    if (!base.engine.includes(equipped.engine)) base.engine.push(equipped.engine);
+    if (!base.brakes.includes(equipped.brakes)) base.brakes.push(equipped.brakes);
+    if (!base.suspension.includes(equipped.suspension)) base.suspension.push(equipped.suspension);
+    if (!base.tires.includes(equipped.tires)) base.tires.push(equipped.tires);
+  }
+  return base;
 }
 
 function cloneFleetTruck(t: FleetTruckState): FleetTruckState {
   return {
     ...t,
     upgrades: { ...t.upgrades },
+    ownedUpgrades: cloneOwnedUpgrades(t.ownedUpgrades, t.upgrades),
     damage: cloneDamage(t.damage),
     wear: { ...t.wear },
   };
@@ -212,13 +270,14 @@ function createInitialFleet(unlockAll: boolean = false): FleetTruckState[] {
       id: `truck_${spec.id}`,
       type: spec.id,
       unlocked: unlockAll || isStarter,
-      claimed: isStarter,
+      claimed: unlockAll || isStarter,
       locationHub: spec.homeHub,
       x: spec.defaultParkPos.x,
       y: spec.defaultParkPos.y,
       angle: spec.defaultParkPos.angle,
       layer: spec.defaultParkPos.layer,
       upgrades: { ...DEFAULT_TRUCK_UPGRADES },
+      ownedUpgrades: createDefaultOwnedUpgrades(),
       damage: createCleanTruckDamage(),
       wear: createCleanTruckWear(),
       fuel: spec.fuelCapacityL,
@@ -262,6 +321,9 @@ export class ReputationSystem {
 
   // Persistent Career state
   private careerReputation: Record<HubId, number> = createInitialReputation();
+  private careerMoneyEur: number = STARTING_CAREER_MONEY_EUR;
+  private careerTotalEarnedEur: number = 0;
+  private careerTotalSpentEur: number = 0;
   private careerCertificates: Record<CertificateId, CertificateState> = createInitialCertificates();
   private careerFleet: FleetTruckState[] = createInitialFleet(false);
   private careerActiveTruckId: string = 'truck_iveco_daily_4x2';
@@ -315,6 +377,57 @@ export class ReputationSystem {
     if (this.gameMode === mode) return;
     this.gameMode = mode;
     safeSetStorage(STORAGE_KEYS.gameMode, mode);
+    this.notify();
+  }
+
+  // ---- Economy (€) ----
+
+  public getMoney(): number {
+    if (this.gameMode === 'sandbox') return 9_999_999;
+    return this.careerMoneyEur;
+  }
+
+  public getEconomyTotals(): { balanceEur: number; totalEarnedEur: number; totalSpentEur: number } {
+    return {
+      balanceEur: this.getMoney(),
+      totalEarnedEur: this.careerTotalEarnedEur,
+      totalSpentEur: this.careerTotalSpentEur,
+    };
+  }
+
+  public canAfford(costEur: number): boolean {
+    if (this.gameMode === 'sandbox') return true;
+    const cost = Math.max(0, Math.round(costEur));
+    return this.careerMoneyEur >= cost;
+  }
+
+  /** Credits money to Career balance (no-op in Sandbox so Sandbox never pollutes Career). */
+  public addMoney(amountEur: number): number {
+    const delta = Math.max(0, Math.round(amountEur));
+    if (delta <= 0 || this.gameMode === 'sandbox') return this.getMoney();
+    this.careerMoneyEur += delta;
+    this.careerTotalEarnedEur += delta;
+    this.saveToStorage();
+    this.notify();
+    return this.careerMoneyEur;
+  }
+
+  /** Deducts money from Career balance (free/no-op in Sandbox). Returns false if insufficient funds. */
+  public spendMoney(costEur: number): boolean {
+    const cost = Math.max(0, Math.round(costEur));
+    if (cost <= 0 || this.gameMode === 'sandbox') return true;
+    if (this.careerMoneyEur < cost) return false;
+    this.careerMoneyEur -= cost;
+    this.careerTotalSpentEur += cost;
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  /** Test/debug helper to set Career balance directly. */
+  public setCareerMoneyForTests(amountEur: number): void {
+    this.careerMoneyEur = Math.max(0, Math.round(amountEur));
+    this.saveToStorage();
     this.notify();
   }
 
@@ -554,6 +667,18 @@ export class ReputationSystem {
     return this.getMutableFleet().map(cloneFleetTruck);
   }
 
+  /**
+   * Returns trucks owned/acquired by the player for the Fleet UI.
+   * In Sandbox mode returns all 23 trucks; in Career mode returns only acquired (`claimed`) trucks
+   * (starter truck + trucks visited and acquired at any of the 5 Stands).
+   */
+  public getAcquiredFleet(): FleetTruckState[] {
+    if (this.gameMode === 'sandbox') {
+      return this.sandboxFleet.map(cloneFleetTruck);
+    }
+    return this.careerFleet.filter((t) => t.claimed || t.isActive).map(cloneFleetTruck);
+  }
+
   public getTruckById(id: string): FleetTruckState | null {
     const found = this.getMutableFleet().find((t) => t.id === id);
     return found ? cloneFleetTruck(found) : null;
@@ -571,11 +696,12 @@ export class ReputationSystem {
     return cloneFleetTruck(found);
   }
 
-  /** All unlocked trucks currently parked in the world (excluding the active truck). */
+  /** All acquired & unlocked trucks currently parked in the world (excluding the active truck). */
   public getParkedTrucks(): FleetTruckState[] {
     const activeId = this.getCurrentActiveId();
+    const isSandbox = this.gameMode === 'sandbox';
     return this.getMutableFleet()
-      .filter((t) => t.unlocked && t.id !== activeId)
+      .filter((t) => t.unlocked && (isSandbox || t.claimed) && t.id !== activeId)
       .map(cloneFleetTruck);
   }
 
@@ -669,7 +795,182 @@ export class ReputationSystem {
   }
 
   /**
-   * Installs a sidegrade upgrade on a specific truck (free & instant at workshop).
+   * Acquires (purchases) a truck directly from one of the 5 Dealerships (Stands).
+   * In Career mode, purchasing a new truck deducts `spec.priceEur` from Career balance
+   * (no opaque per-hub reputation gate; license + balance govern fleet expansion).
+   * Already-owned (`claimed`) trucks can be switched into for 0 €.
+   */
+  public acquireTruckFromDealership(
+    type: TruckType,
+    deliveryPos: { x: number; y: number; angle: number; layer: 0 | 1; locationHub: HubId },
+    swapNow: boolean = false,
+    currentSnapshot?: ActiveTruckSnapshot,
+  ): AcquireTruckResult {
+    const fleet = this.getMutableFleet();
+    const target = fleet.find((t) => t.type === type);
+    if (!target) {
+      return { ok: false, reason: 'Modelo não encontrado no catálogo.' };
+    }
+
+    const spec = TRUCK_CATALOG[type];
+    const wasAlreadyClaimed = target.claimed;
+    let spentEur = 0;
+
+    if (this.gameMode !== 'sandbox' && !wasAlreadyClaimed) {
+      const price = Math.max(0, Math.round(spec.priceEur));
+      if (this.careerMoneyEur < price) {
+        return {
+          ok: false,
+          reason: `Saldo insuficiente: precisa de ${formatEur(price)} (saldo atual: ${formatEur(this.careerMoneyEur)}).`,
+        };
+      }
+      this.careerMoneyEur -= price;
+      this.careerTotalSpentEur += price;
+      spentEur = price;
+    }
+
+    target.unlocked = true;
+    target.claimed = true;
+
+    if (!wasAlreadyClaimed) {
+      target.x = deliveryPos.x;
+      target.y = deliveryPos.y;
+      target.angle = deliveryPos.angle;
+      target.layer = deliveryPos.layer;
+      target.locationHub = deliveryPos.locationHub;
+      target.fuel = spec.fuelCapacityL;
+      target.damage = createCleanTruckDamage();
+      target.wear = createCleanTruckWear();
+      target.ownedUpgrades = createDefaultOwnedUpgrades();
+    }
+
+    let previousTruck: FleetTruckState | undefined;
+    let swapped = false;
+
+    if (swapNow && !target.isActive && currentSnapshot) {
+      const activeId = this.getCurrentActiveId();
+      const current = fleet.find((t) => t.id === activeId);
+      if (current && current.id !== target.id) {
+        current.x = currentSnapshot.x;
+        current.y = currentSnapshot.y;
+        current.angle = currentSnapshot.angle;
+        current.layer = currentSnapshot.layer;
+        current.locationHub = currentSnapshot.locationHub;
+        current.damage = cloneDamage(currentSnapshot.damage);
+        current.wear = { ...currentSnapshot.wear };
+        current.fuel = currentSnapshot.fuel;
+        current.isActive = false;
+
+        // Spawn newly driven truck smoothly at the delivery bay (or current spot if already claimed)
+        target.x = deliveryPos.x;
+        target.y = deliveryPos.y;
+        target.angle = deliveryPos.angle;
+        target.layer = deliveryPos.layer;
+        target.locationHub = deliveryPos.locationHub;
+        target.isActive = true;
+        this.setCurrentActiveId(target.id);
+        previousTruck = cloneFleetTruck(current);
+        swapped = true;
+      }
+    }
+
+    if (this.gameMode === 'career') {
+      this.saveToStorage();
+    }
+    this.notify();
+
+    return {
+      ok: true,
+      truck: cloneFleetTruck(target),
+      previousTruck,
+      swapped,
+      spentEur,
+    };
+  }
+
+  /** Returns whether a truck already owns a given upgrade option (owned options re-equip for 0 €). */
+  public isUpgradeOwned(
+    truckId: string,
+    slot: UpgradeSlot,
+    value: EngineUpgradeId | BrakesUpgradeId | SuspensionUpgradeId | TiresUpgradeId,
+  ): boolean {
+    if (this.gameMode === 'sandbox') return true;
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck) return false;
+    const owned = cloneOwnedUpgrades(truck.ownedUpgrades, truck.upgrades);
+    if (slot === 'engine') return owned.engine.includes(value as EngineUpgradeId);
+    if (slot === 'brakes') return owned.brakes.includes(value as BrakesUpgradeId);
+    if (slot === 'suspension') return owned.suspension.includes(value as SuspensionUpgradeId);
+    if (slot === 'tires') return owned.tires.includes(value as TiresUpgradeId);
+    return false;
+  }
+
+  /**
+   * Purchases (if not already owned on this truck in Career) and installs a sidegrade upgrade.
+   * Re-equipping stock or a previously purchased upgrade on the same truck is free (0 €).
+   */
+  public purchaseAndInstallUpgrade(
+    truckId: string,
+    slot: UpgradeSlot,
+    value: EngineUpgradeId | BrakesUpgradeId | SuspensionUpgradeId | TiresUpgradeId,
+  ): InstallUpgradeResult {
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck || !truck.unlocked) {
+      return { ok: false, reason: 'Camião não disponível na frota.', spentEur: 0, wasAlreadyOwned: false };
+    }
+
+    const owned = cloneOwnedUpgrades(truck.ownedUpgrades, truck.upgrades);
+    const alreadyOwned =
+      this.gameMode === 'sandbox' ||
+      (slot === 'engine' && owned.engine.includes(value as EngineUpgradeId)) ||
+      (slot === 'brakes' && owned.brakes.includes(value as BrakesUpgradeId)) ||
+      (slot === 'suspension' && owned.suspension.includes(value as SuspensionUpgradeId)) ||
+      (slot === 'tires' && owned.tires.includes(value as TiresUpgradeId));
+
+    const price = alreadyOwned ? 0 : getUpgradePriceEur(slot, value);
+    if (price > 0 && this.gameMode !== 'sandbox') {
+      if (this.careerMoneyEur < price) {
+        return {
+          ok: false,
+          reason: `Saldo insuficiente: precisa de ${formatEur(price)} (saldo atual: ${formatEur(this.careerMoneyEur)}).`,
+          spentEur: 0,
+          wasAlreadyOwned: false,
+        };
+      }
+      this.careerMoneyEur -= price;
+      this.careerTotalSpentEur += price;
+    }
+
+    if (slot === 'engine') {
+      const v = value as EngineUpgradeId;
+      truck.upgrades.engine = v;
+      if (!owned.engine.includes(v)) owned.engine.push(v);
+    } else if (slot === 'brakes') {
+      const v = value as BrakesUpgradeId;
+      truck.upgrades.brakes = v;
+      if (!owned.brakes.includes(v)) owned.brakes.push(v);
+    } else if (slot === 'suspension') {
+      const v = value as SuspensionUpgradeId;
+      truck.upgrades.suspension = v;
+      if (!owned.suspension.includes(v)) owned.suspension.push(v);
+    } else if (slot === 'tires') {
+      const v = value as TiresUpgradeId;
+      truck.upgrades.tires = v;
+      if (!owned.tires.includes(v)) owned.tires.push(v);
+    } else {
+      return { ok: false, reason: 'Categoria de melhoria inválida.', spentEur: 0, wasAlreadyOwned: false };
+    }
+    truck.ownedUpgrades = owned;
+
+    if (this.gameMode === 'career') {
+      this.saveToStorage();
+    }
+    this.notify();
+    return { ok: true, spentEur: price, wasAlreadyOwned: alreadyOwned };
+  }
+
+  /**
+   * Installs a sidegrade upgrade on a specific truck (charges price in Career if not owned).
    * Upgrades remain bound to that truck when swapping vehicles.
    */
   public installUpgrade(
@@ -677,20 +978,7 @@ export class ReputationSystem {
     slot: UpgradeSlot,
     value: EngineUpgradeId | BrakesUpgradeId | SuspensionUpgradeId | TiresUpgradeId,
   ): boolean {
-    const truck = this.getMutableFleet().find((t) => t.id === truckId);
-    if (!truck || !truck.unlocked) return false;
-
-    if (slot === 'engine') truck.upgrades.engine = value as EngineUpgradeId;
-    else if (slot === 'brakes') truck.upgrades.brakes = value as BrakesUpgradeId;
-    else if (slot === 'suspension') truck.upgrades.suspension = value as SuspensionUpgradeId;
-    else if (slot === 'tires') truck.upgrades.tires = value as TiresUpgradeId;
-    else return false;
-
-    if (this.gameMode === 'career') {
-      this.saveToStorage();
-    }
-    this.notify();
-    return true;
+    return this.purchaseAndInstallUpgrade(truckId, slot, value).ok;
   }
 
   /** Resets truck wear and structural damage to 100% while preserving upgrades and live pose/fuel. */
@@ -726,11 +1014,16 @@ export class ReputationSystem {
 
   public resetCareerProgress(): void {
     this.careerReputation = createInitialReputation();
+    this.careerMoneyEur = STARTING_CAREER_MONEY_EUR;
+    this.careerTotalEarnedEur = 0;
+    this.careerTotalSpentEur = 0;
     this.careerCertificates = createInitialCertificates();
     this.careerFleet = createInitialFleet(false);
     this.careerActiveTruckId = 'truck_iveco_daily_4x2';
+    this.evaluateTruckUnlocks();
     this.hasPersistedFleet = false;
     safeRemoveStorage(STORAGE_KEYS.hubReputation);
+    safeRemoveStorage(STORAGE_KEYS.economy);
     safeRemoveStorage(STORAGE_KEYS.certificates);
     safeRemoveStorage(STORAGE_KEYS.certificateProgress);
     safeRemoveStorage(STORAGE_KEYS.truckFleet);
@@ -754,6 +1047,14 @@ export class ReputationSystem {
   public saveToStorage(): void {
     this.hasPersistedFleet = true;
     safeSetStorage(STORAGE_KEYS.hubReputation, JSON.stringify(this.careerReputation));
+    safeSetStorage(
+      STORAGE_KEYS.economy,
+      JSON.stringify({
+        balanceEur: this.careerMoneyEur,
+        totalEarnedEur: this.careerTotalEarnedEur,
+        totalSpentEur: this.careerTotalSpentEur,
+      }),
+    );
     safeSetStorage(
       STORAGE_KEYS.certificates,
       JSON.stringify(CERTIFICATE_IDS.filter((id) => this.careerCertificates[id].unlocked)),
@@ -789,6 +1090,29 @@ export class ReputationSystem {
           if (typeof this.careerReputation[id] !== 'number') {
             this.careerReputation[id] = 0;
           }
+        }
+      } catch {
+        // ignore corrupt storage
+      }
+    }
+
+    // 1b. Career Economy (€)
+    const rawEcon = safeGetStorage(STORAGE_KEYS.economy);
+    if (rawEcon) {
+      try {
+        const parsed = JSON.parse(rawEcon) as {
+          balanceEur?: unknown;
+          totalEarnedEur?: unknown;
+          totalSpentEur?: unknown;
+        };
+        if (typeof parsed.balanceEur === 'number' && Number.isFinite(parsed.balanceEur) && parsed.balanceEur >= 0) {
+          this.careerMoneyEur = Math.round(parsed.balanceEur);
+        }
+        if (typeof parsed.totalEarnedEur === 'number' && Number.isFinite(parsed.totalEarnedEur) && parsed.totalEarnedEur >= 0) {
+          this.careerTotalEarnedEur = Math.round(parsed.totalEarnedEur);
+        }
+        if (typeof parsed.totalSpentEur === 'number' && Number.isFinite(parsed.totalSpentEur) && parsed.totalSpentEur >= 0) {
+          this.careerTotalSpentEur = Math.round(parsed.totalSpentEur);
         }
       } catch {
         // ignore corrupt storage
@@ -874,10 +1198,12 @@ export class ReputationSystem {
                 tires: saved.upgrades.tires ?? 'highway',
               };
             }
+            base.ownedUpgrades = cloneOwnedUpgrades(saved.ownedUpgrades, base.upgrades);
             if (saved.damage && typeof saved.damage === 'object') {
               base.damage = {
                 ...createCleanTruckDamage(),
                 ...saved.damage,
+                radiator: typeof saved.damage.radiator === 'number' ? saved.damage.radiator : 100,
                 rearLights: {
                   ...createCleanTruckDamage().rearLights,
                   ...(saved.damage.rearLights ?? {}),

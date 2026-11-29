@@ -33,7 +33,7 @@ export interface GpsPathPoint {
   layer: number;
 }
 
-export type GpsPoiCategory = 'hub' | 'special' | 'service' | 'fleet';
+export type GpsPoiCategory = 'hub' | 'dealership' | 'special' | 'service' | 'fleet';
 
 export interface GpsPoiItem {
   id: string;
@@ -1562,6 +1562,20 @@ export function collectWorldPois(
     });
   });
 
+  // 2b. Truck Dealerships ("Stands de Camiões")
+  world.dealershipZones.forEach((stand) => {
+    pois.push({
+      id: `dealership:${stand.buildingId}`,
+      name: stand.name,
+      subtitle: `${stand.subtitle} · ${hubLabelFor(stand.x, stand.y)}`,
+      category: 'dealership',
+      x: stand.x,
+      y: stand.y,
+      color: stand.accentColor,
+      badge: 'S',
+    });
+  });
+
   // 3. Special Civic & Commercial Buildings from WorldObjects
   const SPECIAL_BUILDING_META: Record<string, { name: string; color: string; category: GpsPoiCategory }> = {
     hospital: { name: 'Hospital', color: '#f87171', category: 'special' },
@@ -1672,10 +1686,11 @@ export function collectWorldPois(
     });
   });
 
-  // 5. Parked Fleet Trucks
+  // 5. Parked Fleet Trucks (in Career mode, only acquired trucks belong to the player's fleet)
   if (reputationSystem) {
     const isSandbox = reputationSystem.getGameMode() === 'sandbox';
-    for (const ft of reputationSystem.getFleet()) {
+    const fleetToShow = isSandbox ? reputationSystem.getFleet() : reputationSystem.getAcquiredFleet();
+    for (const ft of fleetToShow) {
       if (ft.id === activeTruckId || ft.isActive) continue;
       const spec = TRUCK_CATALOG[ft.type];
       if (!spec) continue;

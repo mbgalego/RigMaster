@@ -13,6 +13,21 @@ import {
   type CertificateId,
   type TruckType,
 } from './TruckCatalog';
+import {
+  computeMissionPayoutEur,
+  estimateMissionPayoutsByRating,
+} from './EconomyMath';
+import {
+  NIGHT_WINDOW_END_HOUR,
+  NIGHT_WINDOW_START_HOUR,
+  TimeOfDaySystem,
+} from './TimeOfDaySystem';
+
+export function isNightMissionTemplate(
+  template: Pick<MissionTemplate, 'nightRecommended' | 'weatherHazard'>,
+): boolean {
+  return Boolean(template.nightRecommended || template.weatherHazard === 'night');
+}
 
 export const RATING_MULTIPLIERS: Record<MissionRating, number> = {
   S: 1.5,
@@ -20,6 +35,22 @@ export const RATING_MULTIPLIERS: Record<MissionRating, number> = {
   B: 1.0,
   C: 0.7,
 };
+
+export type MissionVehicleMode = 'tractor' | 'rigid';
+export type RigidCargoKind = 'concrete' | 'gravel' | 'machinery' | 'pallets' | 'expedition';
+
+export interface RigidDeliveryStopSpec {
+  hubId: HubId;
+  dockIndex: number;
+  label?: string;
+}
+
+export interface ResolvedDeliveryStop {
+  hubId: HubId;
+  hubName: string;
+  dockIndex: number;
+  dock: HubDockSpec;
+}
 
 export interface MissionTemplate {
   id: string;
@@ -45,13 +76,34 @@ export interface MissionTemplate {
   targetDockId?: string;
   /** True for player-authored missions created in the Map Editor. */
   isCustom?: boolean;
+  /** 'tractor' (default) for semi-trailer missions, or 'rigid' for onboard chassis payload missions. */
+  vehicleMode?: MissionVehicleMode;
+  /** Restricts rigid missions to specific vocational models (e.g. concrete_mixer_8x4, tipper_6x4). */
+  allowedRigidTypes?: TruckType[];
+  /** Onboard cargo visual & physics archetype for rigid missions. */
+  rigidCargoKind?: RigidCargoKind;
+  /** Display label for onboard rigid cargo (e.g. 'Betão Fresco C30/37'). */
+  rigidCargoLabel?: string;
+  /** Chassis rolling/slope drag multiplier when loaded (1.0 = empty, up to ~1.42 heavy). */
+  rigidPayloadDrag?: number;
+  /** Origin hub dock index used as the loading bay for rigid missions. */
+  pickupDockIndex?: number;
+  /** Optional multi-stop delivery sequence for urban rigid routes. */
+  deliveryStops?: RigidDeliveryStopSpec[];
+  /** True when the rigid vehicle must engage reverse near/in the bay to dump cargo (e.g. tipper). */
+  requireReverseUnload?: boolean;
+  /** Optional strict G-force ceiling above which rigid cargo integrity degrades. */
+  strictGForceLimit?: number;
 }
 
 export interface MissionOffer extends MissionTemplate {
   distancePx: number;
   riskMultiplier: number;
   estimatedRepByRating: Record<MissionRating, number>;
+  estimatedPayoutByRating: Record<MissionRating, number>;
   targetDock: HubDockSpec;
+  pickupDock?: HubDockSpec;
+  resolvedStops?: ResolvedDeliveryStop[];
   originHubName: string;
   targetHubName: string;
 }
@@ -107,11 +159,17 @@ export interface MissionNavTarget {
   pickupPos: { x: number; y: number } | null;
   deliveryPos: { x: number; y: number };
   hasWrongTrailerCoupled: boolean;
+  isRigidMission?: boolean;
+  rigidCargoLabel?: string;
+  stopIndex?: number;
+  totalStops?: number;
+  requireReverseUnload?: boolean;
 }
 
 export interface ActiveMissionState {
   mission: MissionOffer;
   phase: ActiveMissionPhase;
+  isRigidMission: boolean;
   hasPickedUpOnce: boolean;
   elapsedSec: number;
   collisions: number;
@@ -124,6 +182,13 @@ export interface ActiveMissionState {
   dockApproachStarted: boolean;
   dockDurationSec: number;
   dockHoldSec: number;
+  loadHoldSec: number;
+  loadRequiredSec: number;
+  unloadRequiredSec: number;
+  currentStopIndex: number;
+  totalStops: number;
+  reversedForUnload: boolean;
+  inPickupDock: boolean;
   inTargetDock: boolean;
   lastDockAlignDeg: number;
 }
@@ -143,6 +208,9 @@ export interface MissionFrameUpdate {
   distToTargetDockPx: number;
   newCollisionsDelta: number;
   isNightNow: boolean;
+  inPickupDock?: boolean;
+  pickupAlignDeg?: number;
+  isReversing?: boolean;
 }
 
 export interface MissionMetricsSnapshot {
@@ -167,6 +235,11 @@ export interface MissionCompletionResult {
   riskMultiplier: number;
   reputationAwarded: number;
   hubReputationAfter: number;
+  payoutEur: number;
+  grossPayoutEur: number;
+  cargoPenaltyEur: number;
+  collisionPenaltyEur: number;
+  balanceAfterEur: number;
   newlyUnlockedCertificates: CertificateId[];
   newlyUnlockedTrucks: TruckType[];
   metrics: MissionMetricsSnapshot;
@@ -564,17 +637,259 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     targetTimeSec: 260,
     isOffroadRoute: true,
   },
+
+  // =========================================================================
+  // MISSÕES VOCACIONAIS PARA CAMIÕES RÍGIDOS (CARGA PRÓPRIA — SEM ATRELADO)
+  // =========================================================================
+
+  // 1. Rígido 4x2 (Distribuição Urbana Multi-Paragem — Porto → 2 paragens no Centro Histórico)
+  {
+    id: 'rigid_harbor_urban_multi',
+    title: 'Distribuição Urbana Multi-Paragem (2 Paragens)',
+    description: 'Carregue paletes comerciais no Porto e realize 2 descargas rápidas com plataforma elevatória no Centro Histórico.',
+    originHub: 'harbor',
+    targetHub: 'historic',
+    targetDockIndex: 0,
+    pickupDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'historic', dockIndex: 0 },
+      { hubId: 'historic', dockIndex: 2 },
+    ],
+    trailerType: 'standard',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['school_rigid_4x2'],
+    rigidCargoKind: 'pallets',
+    rigidCargoLabel: 'Paletes Comerciais (2 Paragens)',
+    rigidPayloadDrag: 1.18,
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 340,
+    targetTimeSec: 250,
+  },
+  {
+    id: 'rigid_historic_express_pallets',
+    title: 'Rota de Comércio Local (2 Paragens)',
+    description: 'Recolha mercadoria embalada no Centro Histórico e conclua 2 entregas consecutivas nos cais portuários.',
+    originHub: 'historic',
+    targetHub: 'harbor',
+    targetDockIndex: 0,
+    pickupDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'harbor', dockIndex: 0 },
+      { hubId: 'harbor', dockIndex: 3 },
+    ],
+    trailerType: 'standard',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['school_rigid_4x2'],
+    rigidCargoKind: 'pallets',
+    rigidCargoLabel: 'Encomendas Urbanas (2 Paragens)',
+    rigidPayloadDrag: 1.18,
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 360,
+    targetTimeSec: 260,
+  },
+
+  // 2. Betoneira 8x4 (Betão Fresco Contra-Relógio + Controlo de Força G)
+  {
+    id: 'rigid_industrial_concrete_rush',
+    title: 'Betão Fresco C30/37 — Obra Urgente',
+    description: 'Carregue betão na Zona Industrial e descarregue no Estaleiro antes de solidificar, evitando travagens bruscas.',
+    originHub: 'industrial',
+    targetHub: 'shipyard',
+    targetDockIndex: 1,
+    pickupDockIndex: 0,
+    trailerType: 'tanker_milk',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['concrete_mixer_8x4'],
+    rigidCargoKind: 'concrete',
+    rigidCargoLabel: 'Betão Fresco C30/37 (9 m³)',
+    rigidPayloadDrag: 1.36,
+    strictGForceLimit: 0.62,
+    requiredLicense: 'CE',
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 520,
+    targetTimeSec: 215,
+  },
+  {
+    id: 'rigid_harbor_concrete_pier',
+    title: 'Betonagem Estrutural — Fundações Históricas',
+    description: 'Transporte betão de alta densidade desde o Porto Comercial até às obras de reforço do Centro Histórico.',
+    originHub: 'harbor',
+    targetHub: 'historic',
+    targetDockIndex: 1,
+    pickupDockIndex: 2,
+    trailerType: 'tanker_milk',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['concrete_mixer_8x4'],
+    rigidCargoKind: 'concrete',
+    rigidCargoLabel: 'Betão Estrutural C35/45',
+    rigidPayloadDrag: 1.38,
+    strictGForceLimit: 0.6,
+    requiredLicense: 'CE',
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 490,
+    targetTimeSec: 205,
+  },
+
+  // 3. Volquete 6x4 (Inertes Pesados + Descarga Obrigatória em Marcha-Atrás)
+  {
+    id: 'rigid_serra_tipper_gravel',
+    title: 'Inertes da Pedreira — Descida da Serra',
+    description: 'Carregue 24t de brita na Serra dos Ventos e bascule de marcha-atrás na Zona Industrial controlando os travões.',
+    originHub: 'serra',
+    targetHub: 'industrial',
+    targetDockIndex: 1,
+    pickupDockIndex: 0,
+    trailerType: 'timber',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tipper_6x4'],
+    rigidCargoKind: 'gravel',
+    rigidCargoLabel: 'Brita & Inertes (24t)',
+    rigidPayloadDrag: 1.38,
+    requireReverseUnload: true,
+    requiredLicense: 'C',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 510,
+    targetTimeSec: 295,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'rigid_industrial_tipper_fill',
+    title: 'Aterro Portuário — Volquete Basculante',
+    description: 'Recolha gravilha compactada na Zona Industrial e descarregue em marcha-atrás no Estaleiro Logístico.',
+    originHub: 'industrial',
+    targetHub: 'shipyard',
+    targetDockIndex: 2,
+    pickupDockIndex: 2,
+    trailerType: 'timber',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tipper_6x4'],
+    rigidCargoKind: 'gravel',
+    rigidCargoLabel: 'Gravilha de Aterro (22t)',
+    rigidPayloadDrag: 1.34,
+    requireReverseUnload: true,
+    requiredLicense: 'C',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 430,
+    targetTimeSec: 235,
+  },
+
+  // 4. Prancha com Grua 6x2 (Manutenção Técnica com Patolas & Braço Articulado)
+  {
+    id: 'rigid_shipyard_crane_gen',
+    title: 'Manutenção Portuária — Gerador Industrial',
+    description: 'Içamento e transporte de gerador marítimo do Estaleiro até ao Porto Comercial com descarga por grua hidráulica.',
+    originHub: 'shipyard',
+    targetHub: 'harbor',
+    targetDockIndex: 4,
+    pickupDockIndex: 0,
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['flatbed_crane_6x2'],
+    rigidCargoKind: 'machinery',
+    rigidCargoLabel: 'Gerador Marítimo 14t',
+    rigidPayloadDrag: 1.28,
+    strictGForceLimit: 0.65,
+    requiredLicense: 'C',
+    requiredAxleConfig: '6x2',
+    requiredCertificates: [],
+    baseReputation: 460,
+    targetTimeSec: 240,
+  },
+  {
+    id: 'rigid_serra_crane_wind',
+    title: 'Manutenção Eólica — Transformador no Cume',
+    description: 'Carregue equipamento técnico na Serraria e entregue na Subestação Eólica (640 m) usando a grua articulada.',
+    originHub: 'serra',
+    targetHub: 'serra',
+    targetDockIndex: 2,
+    pickupDockIndex: 0,
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['flatbed_crane_6x2'],
+    rigidCargoKind: 'machinery',
+    rigidCargoLabel: 'Transformador Eólico 16t',
+    rigidPayloadDrag: 1.32,
+    strictGForceLimit: 0.62,
+    requiredLicense: 'C',
+    requiredAxleConfig: '6x2',
+    requiredCertificates: [],
+    baseReputation: 540,
+    targetTimeSec: 250,
+    isOffroadRoute: true,
+  },
+
+  // 5. Tatra Phoenix 8x8 (Expedição Off-Road Pesada & Logística Extrema)
+  {
+    id: 'rigid_serra_tatra_storm',
+    title: 'Expedição 8×8 — Suprimentos sob Tempestade',
+    description: 'Subida extrema em terra batida e chuva até ao Parque Eólico da Serra com tração integral 8×8.',
+    originHub: 'serra',
+    targetHub: 'serra',
+    targetDockIndex: 1,
+    pickupDockIndex: 0,
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tatra_phoenix_8x8'],
+    rigidCargoKind: 'expedition',
+    rigidCargoLabel: 'Módulos de Expedição 8×8',
+    rigidPayloadDrag: 1.4,
+    requiredLicense: 'CE',
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 640,
+    targetTimeSec: 255,
+    isOffroadRoute: true,
+    weatherHazard: 'rain',
+  },
+  {
+    id: 'rigid_historic_tatra_rescue',
+    title: 'Logística Off-Road — Corredor de Terra Sul',
+    description: 'Transporte pesado pelo corredor não pavimentado do Centro Histórico até à Zona Industrial Sul.',
+    originHub: 'historic',
+    targetHub: 'industrial',
+    targetDockIndex: 0,
+    pickupDockIndex: 2,
+    trailerType: 'timber',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tatra_phoenix_8x8'],
+    rigidCargoKind: 'expedition',
+    rigidCargoLabel: 'Equipamento de Apoio Pesado',
+    rigidPayloadDrag: 1.36,
+    requiredLicense: 'CE',
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 560,
+    targetTimeSec: 265,
+    isOffroadRoute: true,
+  },
 ];
 
 export class MissionSystem {
   private static instance: MissionSystem | null = null;
   private static readonly DOCK_HOLD_REQUIRED_SEC = 1.5;
+  private static readonly RIGID_LOAD_REQUIRED_SEC = 2.2;
+  private static readonly RIGID_UNLOAD_REQUIRED_SEC = 2.5;
 
   private activeMission: ActiveMissionState | null = null;
   private lastCompletion: MissionCompletionResult | null = null;
   private completedMissionCount: number = 0;
   private customMissions: MissionTemplate[] = [];
   private listeners: Array<() => void> = [];
+  private unsubGarage: (() => void) | null = null;
+
+  private constructor() {
+    this.unsubGarage = GarageSystem.getInstance().subscribe(() => {
+      this.refreshActiveMissionDock();
+    });
+  }
 
   public static getInstance(): MissionSystem {
     if (!MissionSystem.instance) {
@@ -585,6 +900,7 @@ export class MissionSystem {
 
   /** Test helper to reset singleton cleanly. */
   public static resetInstanceForTests(): void {
+    MissionSystem.instance?.unsubGarage?.();
     MissionSystem.instance = null;
   }
 
@@ -600,6 +916,52 @@ export class MissionSystem {
   /** Returns official + custom mission templates combined. */
   public getAllTemplates(): MissionTemplate[] {
     return [...MISSION_TEMPLATES, ...this.customMissions];
+  }
+
+  /** Re-synchronizes the active mission's targetDock (and pickup/stops for rigid) with live world dock geometry after world load/edits. */
+  public refreshActiveMissionDock(): void {
+    if (!this.activeMission) return;
+    const m = this.activeMission.mission;
+    const gar = GarageSystem.getInstance();
+    const live = gar.resolveLiveDock(
+      m.targetHub,
+      m.targetDockId ?? m.targetDock.id,
+      m.targetDockIndex,
+      m.targetDock,
+    );
+    let changed = false;
+    const cur = m.targetDock;
+    if (
+      cur.id !== live.id ||
+      cur.x !== live.x ||
+      cur.y !== live.y ||
+      cur.width !== live.width ||
+      cur.height !== live.height ||
+      cur.requiredAngleDeg !== live.requiredAngleDeg ||
+      cur.label !== live.label
+    ) {
+      m.targetDock = { ...live };
+      changed = true;
+    }
+    if (m.pickupDock) {
+      const livePickup = gar.resolveLiveDock(
+        m.originHub,
+        m.pickupDock.id,
+        m.pickupDockIndex ?? 0,
+        m.pickupDock,
+      );
+      if (
+        m.pickupDock.x !== livePickup.x ||
+        m.pickupDock.y !== livePickup.y ||
+        m.pickupDock.requiredAngleDeg !== livePickup.requiredAngleDeg
+      ) {
+        m.pickupDock = { ...livePickup };
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.notify();
+    }
   }
 
   /** Replaces all custom missions (called when loading/importing/undoing a World JSON). */
@@ -832,16 +1194,50 @@ export class MissionSystem {
     const garage = GarageSystem.getInstance();
     const originHubData = garage.getHub(template.originHub);
     const targetHubData = garage.getHub(template.targetHub);
-    const targetDock =
-      (template.targetDockId
-        ? targetHubData.docks.find((d) => d.id === template.targetDockId)
-        : undefined) ?? garage.getHubDock(template.targetHub, template.targetDockIndex);
-    const distancePx = Math.round(
+
+    let resolvedStops: ResolvedDeliveryStop[] | undefined;
+    if (template.deliveryStops && template.deliveryStops.length > 0) {
+      resolvedStops = template.deliveryStops.map((st) => {
+        const h = garage.getHub(st.hubId);
+        const dock = garage.getHubDock(st.hubId, st.dockIndex);
+        return {
+          hubId: st.hubId,
+          hubName: h.name,
+          dockIndex: st.dockIndex,
+          dock: st.label ? { ...dock, label: st.label } : dock,
+        };
+      });
+    }
+
+    const firstStop = resolvedStops?.[0];
+    const targetDock = firstStop
+      ? firstStop.dock
+      : (template.targetDockId
+          ? targetHubData.docks.find((d) => d.id === template.targetDockId)
+          : undefined) ?? garage.getHubDock(template.targetHub, template.targetDockIndex);
+
+    const pickupDock =
+      template.vehicleMode === 'rigid'
+        ? garage.getHubDock(template.originHub, template.pickupDockIndex ?? 0)
+        : undefined;
+
+    let distancePx = Math.round(
       Math.hypot(
-        targetDock.x - originHubData.locationWorld.x,
-        targetDock.y - originHubData.locationWorld.y,
+        targetDock.x - (pickupDock?.x ?? originHubData.locationWorld.x),
+        targetDock.y - (pickupDock?.y ?? originHubData.locationWorld.y),
       ),
     );
+    if (resolvedStops && resolvedStops.length > 1) {
+      for (let i = 1; i < resolvedStops.length; i++) {
+        distancePx += Math.round(
+          Math.hypot(
+            resolvedStops[i].dock.x - resolvedStops[i - 1].dock.x,
+            resolvedStops[i].dock.y - resolvedStops[i - 1].dock.y,
+          ),
+        );
+      }
+    }
+
     const riskMultiplier = this.computeRiskMultiplier(
       template,
       distancePx,
@@ -854,20 +1250,109 @@ export class MissionSystem {
       B: Math.round(template.baseReputation * RATING_MULTIPLIERS.B * riskMultiplier),
       C: Math.round(template.baseReputation * RATING_MULTIPLIERS.C * riskMultiplier),
     };
+    const estimatedPayoutByRating = estimateMissionPayoutsByRating({
+      baseReputation: template.baseReputation,
+      distancePx,
+      riskMultiplier,
+    });
 
     return {
       ...template,
       distancePx,
       riskMultiplier,
       estimatedRepByRating,
+      estimatedPayoutByRating,
       targetDock,
+      pickupDock,
+      resolvedStops,
       originHubName: originHubData.name,
-      targetHubName: targetHubData.name,
+      targetHubName: firstStop ? firstStop.hubName : targetHubData.name,
+    };
+  }
+
+  /**
+   * Checks physical vehicle-type compatibility (enforced in BOTH Career AND Sandbox):
+   * - Rigid missions require a matching rigid/vocational truck (e.g. concrete mixer, tipper, crane).
+   * - Semi-trailer missions require a fifth-wheel tractor (never a rigid truck).
+   */
+  public isVehicleCompatibleWithMission(
+    template: MissionTemplate,
+    truckType?: TruckType,
+  ): { compatible: boolean; reason?: string } {
+    const resolvedType = truckType ?? ReputationSystem.getInstance().getActiveTruck().type;
+    const truckSpec = TRUCK_CATALOG[resolvedType];
+    if (!truckSpec) {
+      return { compatible: false, reason: 'Veículo ativo inválido.' };
+    }
+
+    const isRigidMission = template.vehicleMode === 'rigid';
+    if (isRigidMission) {
+      const allowed = template.allowedRigidTypes ?? [];
+      if (!truckSpec.isRigid || (allowed.length > 0 && !allowed.includes(truckSpec.id))) {
+        const names =
+          allowed.length > 0
+            ? allowed.map((id) => TRUCK_CATALOG[id]?.name ?? id).join(' / ')
+            : 'um camião rígido';
+        return {
+          compatible: false,
+          reason: `Incompatível com ${truckSpec.name} — esta missão exige ${names}.`,
+        };
+      }
+      return { compatible: true };
+    }
+
+    if (truckSpec.isRigid) {
+      return {
+        compatible: false,
+        reason: `${truckSpec.name} é um camião rígido e não pode acoplar semi-reboques.`,
+      };
+    }
+
+    return { compatible: true };
+  }
+
+  /**
+   * Returns true when the current in-game clock (or forced night modifier) is inside
+   * the official night operations window (22:00–06:00).
+   */
+  public isInNightMissionWindow(isNightWindowOverride?: boolean): boolean {
+    if (typeof isNightWindowOverride === 'boolean') return isNightWindowOverride;
+    const forceNight = GarageSystem.getInstance().getActiveModifier() === 'night';
+    return TimeOfDaySystem.getInstance().isWithinNightWindow(forceNight);
+  }
+
+  /**
+   * Checks whether a night-only mission is currently inside its permitted schedule window (22:00–06:00).
+   * Enforced in BOTH Career and Sandbox modes so night missions can never be accepted outside hours.
+   */
+  public checkNightWindowRequirement(
+    template: MissionTemplate,
+    isNightWindowOverride?: boolean,
+  ): { allowed: boolean; reason?: string } {
+    if (!isNightMissionTemplate(template)) return { allowed: true };
+    if (this.isInNightMissionWindow(isNightWindowOverride)) {
+      return { allowed: true };
+    }
+    const clock = TimeOfDaySystem.getInstance().getClockText();
+    const startTxt = `${String(NIGHT_WINDOW_START_HOUR).padStart(2, '0')}:00`;
+    const endTxt = `${String(NIGHT_WINDOW_END_HOUR).padStart(2, '0')}:00`;
+    return {
+      allowed: false,
+      reason: `Missão noturna disponível apenas entre ${startTxt} e ${endTxt} (agora são ${clock}).`,
     };
   }
 
   /** Checks whether the player currently meets all requirements for a mission template. */
-  public canAccessMission(template: MissionTemplate): boolean {
+  public canAccessMission(
+    template: MissionTemplate,
+    options?: { isNightNow?: boolean },
+  ): boolean {
+    // 1. Physical vehicle-type compatibility is ALWAYS enforced — even in Sandbox mode
+    if (!this.isVehicleCompatibleWithMission(template).compatible) return false;
+
+    // 2. Night mission schedule window (22:00–06:00) is ALWAYS enforced — even in Sandbox mode
+    if (!this.checkNightWindowRequirement(template, options?.isNightNow).allowed) return false;
+
     const rep = ReputationSystem.getInstance();
     if (rep.isSandbox()) return true;
 
@@ -877,6 +1362,7 @@ export class MissionSystem {
     const activeTruck = rep.getActiveTruck();
     const truckSpec = TRUCK_CATALOG[activeTruck.type];
     if (!truckSpec) return false;
+
     if (truckSpec.axleRank < axleConfigRank(template.requiredAxleConfig)) return false;
 
     if (
@@ -895,13 +1381,15 @@ export class MissionSystem {
 
   /**
    * Returns only the missions available for `hubId` given current licenses, certificates,
-   * hub reputation, and active truck class. Inaccessible missions are intentionally hidden
-   * in Career mode (all visible in Sandbox mode).
+   * hub reputation, active truck class, and time-of-day schedule window.
    */
-  public getAvailableMissions(hubId?: HubId): MissionOffer[] {
+  public getAvailableMissions(
+    hubId?: HubId,
+    options?: { isNightNow?: boolean },
+  ): MissionOffer[] {
     return this.getAllTemplates().filter((t) => {
       if (hubId && t.originHub !== hubId) return false;
-      return this.canAccessMission(t);
+      return this.canAccessMission(t, options);
     }).map((t) => this.buildOffer(t));
   }
 
@@ -951,19 +1439,33 @@ export class MissionSystem {
     }
     const template = this.getAllTemplates().find((t) => t.id === missionId);
     if (!template) return { ok: false, reason: 'Missão não encontrada.' };
-    if (!this.canAccessMission(template)) {
+    const compat = this.isVehicleCompatibleWithMission(template);
+    if (!compat.compatible) {
+      return { ok: false, reason: compat.reason || 'Missão incompatível com o veículo atual.' };
+    }
+    const nightCheck = this.checkNightWindowRequirement(template, context.isNightNow);
+    if (!nightCheck.allowed) {
+      return { ok: false, reason: nightCheck.reason || 'Missão noturna fora de horário (22:00–06:00).' };
+    }
+    if (!this.canAccessMission(template, { isNightNow: context.isNightNow })) {
       return { ok: false, reason: 'Requisitos de licença, camião ou certificado não cumpridos.' };
     }
 
     const offer = this.buildOffer(template);
+    const isRigidMission = offer.vehicleMode === 'rigid';
     const needsPup =
-      offer.trailerType === 'bitrem_lead' || offer.trailerType === 'bitrem_tanker_lead';
+      !isRigidMission &&
+      (offer.trailerType === 'bitrem_lead' || offer.trailerType === 'bitrem_tanker_lead');
     const hasRequiredTrailer =
-      context.coupledTrailerType === offer.trailerType && (!needsPup || !!context.hasPupTrailer);
+      !isRigidMission &&
+      context.coupledTrailerType === offer.trailerType &&
+      (!needsPup || !!context.hasPupTrailer);
+    const totalStops = offer.resolvedStops?.length || 1;
 
     this.activeMission = {
       mission: offer,
       phase: hasRequiredTrailer ? 'transit' : 'pickup',
+      isRigidMission,
       hasPickedUpOnce: hasRequiredTrailer,
       elapsedSec: 0,
       collisions: 0,
@@ -976,6 +1478,15 @@ export class MissionSystem {
       dockApproachStarted: false,
       dockDurationSec: 0,
       dockHoldSec: 0,
+      loadHoldSec: 0,
+      loadRequiredSec: MissionSystem.RIGID_LOAD_REQUIRED_SEC,
+      unloadRequiredSec: isRigidMission
+        ? MissionSystem.RIGID_UNLOAD_REQUIRED_SEC
+        : MissionSystem.DOCK_HOLD_REQUIRED_SEC,
+      currentStopIndex: 0,
+      totalStops,
+      reversedForUnload: false,
+      inPickupDock: false,
       inTargetDock: false,
       lastDockAlignDeg: 999,
     };
@@ -1036,6 +1547,93 @@ export class MissionSystem {
     const dt = Math.max(0, Math.min(0.1, frame.dt));
     m.elapsedSec += dt;
 
+    if (m.isRigidMission) {
+      // ---- Rigid / Vocational Onboard-Payload Flow (Load → Transit → Unload [Multi-Stop]) ----
+      if (m.phase === 'pickup') {
+        const inLoadBay = Boolean(frame.inPickupDock);
+        const alignOk = (frame.pickupAlignDeg ?? 0) <= 22;
+        m.inPickupDock = inLoadBay;
+        if (inLoadBay && alignOk && Math.abs(frame.speedKmh) <= 5) {
+          m.loadHoldSec = Math.min(m.loadRequiredSec, m.loadHoldSec + dt);
+          if (m.loadHoldSec >= m.loadRequiredSec) {
+            m.phase = 'transit';
+            m.hasPickedUpOnce = true;
+            m.inPickupDock = false;
+            this.notify();
+          }
+        } else {
+          m.loadHoldSec = Math.max(0, m.loadHoldSec - dt * 1.5);
+        }
+        return null;
+      }
+
+      // Transit & unloading metrics
+      if (frame.newCollisionsDelta > 0) {
+        m.collisions += frame.newCollisionsDelta;
+      }
+      if (frame.cargoHealth < m.minCargoHealth) {
+        m.minCargoHealth = frame.cargoHealth;
+      }
+      if (frame.currentGForce > m.peakGForce) {
+        m.peakGForce = frame.currentGForce;
+      }
+      if (frame.onDirtOrOffroad && Math.abs(frame.speedPxS) > 2) {
+        m.dirtDistancePx += Math.abs(frame.speedPxS) * dt;
+      }
+
+      if (frame.distToTargetDockPx <= 520) {
+        m.dockApproachStarted = true;
+        m.dockDurationSec += dt;
+        if (m.mission.requireReverseUnload && frame.isReversing) {
+          m.reversedForUnload = true;
+        }
+      } else if (frame.distToTargetDockPx > 600 && m.dockApproachStarted) {
+        m.dockApproachStarted = false;
+        m.dockDurationSec = 0;
+      }
+
+      m.inTargetDock = frame.inTargetDock;
+      m.lastDockAlignDeg = frame.dockAlignDeg;
+
+      const reverseSatisfied = !m.mission.requireReverseUnload || m.reversedForUnload;
+      const alignedForUnload =
+        frame.inTargetDock &&
+        frame.dockAlignDeg <= 18 &&
+        Math.abs(frame.speedKmh) <= 5 &&
+        reverseSatisfied;
+
+      if (alignedForUnload) {
+        m.dockHoldSec += dt;
+        if (m.dockHoldSec >= m.unloadRequiredSec) {
+          const stops = m.mission.resolvedStops;
+          if (stops && m.currentStopIndex + 1 < stops.length) {
+            m.currentStopIndex += 1;
+            const nextStop = stops[m.currentStopIndex];
+            m.mission = {
+              ...m.mission,
+              targetHub: nextStop.hubId,
+              targetHubName: nextStop.hubName,
+              targetDockIndex: nextStop.dockIndex,
+              targetDock: { ...nextStop.dock },
+            };
+            m.dockHoldSec = 0;
+            m.inTargetDock = false;
+            m.dockApproachStarted = false;
+            m.dockDurationSec = 0;
+            m.reversedForUnload = false;
+            this.notify();
+            return null;
+          }
+          return this.completeActiveMission(frame.dockAlignDeg, frame.isNightNow);
+        }
+      } else {
+        m.dockHoldSec = Math.max(0, m.dockHoldSec - dt * 1.5);
+      }
+
+      return null;
+    }
+
+    // ---- Classic Tractor + Semi-Trailer Flow ----
     const needsPup =
       m.mission.trailerType === 'bitrem_lead' || m.mission.trailerType === 'bitrem_tanker_lead';
     const hasRequiredTrailer =
@@ -1148,6 +1746,16 @@ export class MissionSystem {
     const repSys = ReputationSystem.getInstance();
     const trucksFromRep = repSys.addHubReputation(active.mission.originHub, reputationAwarded);
 
+    const payout = computeMissionPayoutEur({
+      baseReputation: active.mission.baseReputation,
+      distancePx: active.mission.distancePx,
+      riskMultiplier,
+      rating,
+      minCargoHealth: metrics.minCargoHealth,
+      collisions: metrics.collisions,
+    });
+    const balanceAfterEur = repSys.addMoney(payout.netPayoutEur);
+
     const certInput: MissionCertificateInput = {
       trailerType: active.mission.trailerType,
       rating,
@@ -1174,6 +1782,11 @@ export class MissionSystem {
       riskMultiplier,
       reputationAwarded,
       hubReputationAfter: repSys.getHubReputation(active.mission.originHub),
+      payoutEur: payout.netPayoutEur,
+      grossPayoutEur: payout.afterRatingEur,
+      cargoPenaltyEur: payout.cargoPenaltyEur,
+      collisionPenaltyEur: payout.collisionPenaltyEur,
+      balanceAfterEur,
       newlyUnlockedCertificates: certRes.newlyUnlockedCertificates,
       newlyUnlockedTrucks,
       metrics,

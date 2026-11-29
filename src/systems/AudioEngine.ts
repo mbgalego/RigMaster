@@ -7,6 +7,9 @@
  * impact audio — with explicit `dispose()` cleanup for Phaser scene shutdowns.
  */
 
+export type TrafficHornKind = 'car' | 'van' | 'truck' | 'short_tap';
+export type EmergencySirenKind = 'police' | 'ambulance';
+
 export interface EngineAudioState {
   timeMs: number;
   speedKmh: number;
@@ -34,11 +37,15 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenFilter: BiquadFilterNode | null = null;
   private airBrakeNoiseBuffer: AudioBuffer | null = null;
   private thunderNoiseBuffer: AudioBuffer | null = null;
   private enabled: boolean = true;
   private lastReverseBeepTime: number = 0;
   private lastResumeAttemptTime: number = 0;
+  private lastTrafficHornAt: number = -1000;
   private disposed: boolean = false;
   private gestureUnlockHandler: (() => void) | null = null;
   private visibilityHandler: (() => void) | null = null;
@@ -427,17 +434,170 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Procedural dual-tone AI traffic horn (distance-attenuated from player).
+   * `distanceNorm` in [0, 1]: 0 = right next to player, 1 = audible edge.
+   */
+  public playTrafficHorn(
+    kind: TrafficHornKind,
+    distanceNorm: number,
+    doubleTap: boolean = false,
+  ): void {
+    if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
+    if (distanceNorm >= 1) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastTrafficHornAt < 240) return;
+    this.lastTrafficHornAt = nowMs;
+
+    try {
+      const now = this.ctx.currentTime;
+      const prox = clamp(1 - distanceNorm, 0, 1);
+      const vol = (0.015 + 0.085 * prox * prox) * (kind === 'truck' ? 1.25 : 1.0);
+
+      let f1 = 415;
+      let f2 = 523;
+      let cutoff = 1650;
+      let dur = 0.28;
+      if (kind === 'van') {
+        f1 = 349;
+        f2 = 440;
+        cutoff = 1380;
+        dur = 0.3;
+      } else if (kind === 'truck') {
+        f1 = 185;
+        f2 = 233;
+        cutoff = 920;
+        dur = 0.42;
+      } else if (kind === 'short_tap') {
+        f1 = 440;
+        f2 = 554;
+        cutoff = 1750;
+        dur = 0.14;
+      }
+
+      const bursts = doubleTap ? [0, dur + 0.09] : [0];
+      for (const offset of bursts) {
+        const t0 = now + offset;
+        const bDur = doubleTap && offset === 0 ? Math.min(dur, 0.16) : dur;
+
+        const osc1 = this.ctx.createOscillator();
+        const osc2 = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+
+        osc1.type = 'sawtooth';
+        osc2.type = 'triangle';
+        osc1.frequency.setValueAtTime(f1, t0);
+        osc2.frequency.setValueAtTime(f2, t0);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(cutoff, t0);
+        filter.Q.setValueAtTime(2.2, t0);
+
+        gain.gain.setValueAtTime(0.0005, t0);
+        gain.gain.linearRampToValueAtTime(vol, t0 + 0.018);
+        gain.gain.setValueAtTime(vol * 0.92, t0 + Math.max(0.03, bDur - 0.045));
+        gain.gain.exponentialRampToValueAtTime(0.0005, t0 + bDur);
+
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc1.start(t0);
+        osc2.start(t0);
+        osc1.stop(t0 + bDur + 0.02);
+        osc2.stop(t0 + bDur + 0.02);
+      }
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  /**
+   * Updates continuous spatial European two-tone emergency siren (police / ambulance).
+   * Silences cleanly when `active` is false, muted, or out of audible range.
+   */
+  public updateEmergencySiren(
+    active: boolean,
+    kind: EmergencySirenKind,
+    distanceNorm: number,
+    timeMs: number,
+  ): void {
+    if (!this.ctx || !this.enabled || this.ctx.state !== 'running') {
+      if (this.sirenGain && this.ctx && this.ctx.state !== 'closed') {
+        this.sirenGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
+      }
+      return;
+    }
+
+    if (!active || distanceNorm >= 1) {
+      if (this.sirenGain) {
+        this.sirenGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+      }
+      return;
+    }
+
+    try {
+      const now = this.ctx.currentTime;
+      if (!this.sirenOsc || !this.sirenGain || !this.sirenFilter) {
+        this.sirenOsc = this.ctx.createOscillator();
+        this.sirenOsc.type = 'triangle';
+        this.sirenOsc.frequency.setValueAtTime(587, now);
+
+        this.sirenFilter = this.ctx.createBiquadFilter();
+        this.sirenFilter.type = 'bandpass';
+        this.sirenFilter.frequency.setValueAtTime(860, now);
+        this.sirenFilter.Q.setValueAtTime(1.6, now);
+
+        this.sirenGain = this.ctx.createGain();
+        this.sirenGain.gain.setValueAtTime(0, now);
+
+        this.sirenOsc.connect(this.sirenFilter);
+        this.sirenFilter.connect(this.sirenGain);
+        this.sirenGain.connect(this.ctx.destination);
+        this.sirenOsc.start(now);
+      }
+
+      const prox = clamp(1 - distanceNorm, 0, 1);
+      const targetGain = 0.008 + 0.048 * prox * prox;
+
+      if (kind === 'police') {
+        // Urgent European hi-lo police siren (faster cadence)
+        const hi = Math.floor(timeMs / 310) % 2 === 0;
+        const baseFreq = hi ? 880 : 659;
+        this.sirenOsc.frequency.setTargetAtTime(baseFreq, now, 0.02);
+        this.sirenFilter.frequency.setTargetAtTime(hi ? 1100 : 820, now, 0.03);
+      } else {
+        // Classic European ambulance two-tone (440 Hz <-> 587 Hz)
+        const hi = Math.floor(timeMs / 460) % 2 === 0;
+        const baseFreq = hi ? 587 : 440;
+        this.sirenOsc.frequency.setTargetAtTime(baseFreq, now, 0.025);
+        this.sirenFilter.frequency.setTargetAtTime(hi ? 820 : 620, now, 0.03);
+      }
+      this.sirenGain.gain.setTargetAtTime(targetGain, now, 0.05);
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
   /** Enables or mutes all procedural audio. */
   public setEnabled(enabled: boolean, isOutOfFuel: boolean = false): void {
     this.enabled = enabled;
     if (enabled) {
       this.init();
     }
-    if (this.engineGain && this.ctx && this.ctx.state !== 'closed') {
+    if (this.ctx && this.ctx.state !== 'closed') {
       const now = this.ctx.currentTime;
-      const targetGain = enabled && !isOutOfFuel ? 0.04 : 0;
-      this.engineGain.gain.cancelScheduledValues(now);
-      this.engineGain.gain.setValueAtTime(targetGain, now);
+      if (this.engineGain) {
+        const targetGain = enabled && !isOutOfFuel ? 0.04 : 0;
+        this.engineGain.gain.cancelScheduledValues(now);
+        this.engineGain.gain.setValueAtTime(targetGain, now);
+      }
+      if (this.sirenGain && !enabled) {
+        this.sirenGain.gain.cancelScheduledValues(now);
+        this.sirenGain.gain.setValueAtTime(0, now);
+      }
     }
   }
 
@@ -456,15 +616,31 @@ export class AudioEngine {
     } catch {
       // Ignore disconnect errors
     }
+    try {
+      this.sirenOsc?.stop();
+      this.sirenOsc?.disconnect();
+    } catch {
+      // Ignore siren oscillator already stopped
+    }
+    try {
+      this.sirenFilter?.disconnect();
+      this.sirenGain?.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
     if (this.ctx) {
       this.ctx.close().catch(() => {});
     }
     this.engineOsc = null;
     this.engineGain = null;
+    this.sirenOsc = null;
+    this.sirenFilter = null;
+    this.sirenGain = null;
     this.airBrakeNoiseBuffer = null;
     this.thunderNoiseBuffer = null;
     this.ctx = null;
     this.lastReverseBeepTime = 0;
     this.lastResumeAttemptTime = 0;
+    this.lastTrafficHornAt = -1000;
   }
 }

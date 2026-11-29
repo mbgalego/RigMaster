@@ -13,6 +13,7 @@ export const SAVE_KEYS = {
   licenses: 'rigmaster_licenses',
   garages: 'rigmaster_garages',
   hubReputation: 'rigmaster_hubReputation',
+  economy: 'rigmaster_economy',
   certificates: 'rigmaster_certificates',
   certificateProgress: 'rigmaster_certificateProgress',
   truckFleet: 'rigmaster_truckFleet',

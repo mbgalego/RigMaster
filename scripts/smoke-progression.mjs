@@ -285,9 +285,15 @@ const swapResult = await page.evaluate(() => {
   const activeNow = rig.reputationSystem.getActiveTruck();
   const ivecoNow = rig.reputationSystem.getTruckByType('iveco_daily_4x2');
   const parkedTypes = rig.parkedTruckManager.getAll().map((v) => v.fleet.type);
+  const visibleOn6x4Day = rig.missionSystem
+    .getAvailableMissions('historic')
+    .some((m) => m.id === 'historic_bitrem_tanker_adr');
+  rig.timeOfDaySystem.setPeriod('night', true);
   const visibleOn6x4 = rig.missionSystem
     .getAvailableMissions('historic')
     .some((m) => m.id === 'historic_bitrem_tanker_adr');
+  rig.timeOfDaySystem.setPeriod('day', true);
+  rig.timeOfDaySystem.setAutoCycle(true);
 
   return {
     upgInstalled,
@@ -301,7 +307,7 @@ const swapResult = await page.evaluate(() => {
     ivecoFuelPreserved: Math.abs(ivecoNow.fuel - 321) < 2,
     ivecoWearPreserved: Math.abs(ivecoNow.wear.tires - 77) < 2,
     ivecoIsNowParkedBody: parkedTypes.includes('iveco_daily_4x2') && !parkedTypes.includes('man_tgx_6x4'),
-    visibleOn6x4,
+    visibleOn6x4: !visibleOn6x4Day && visibleOn6x4,
   };
 });
 check(

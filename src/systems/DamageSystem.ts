@@ -11,6 +11,7 @@ export interface RearLightsDamageState {
 
 export interface TruckDamageState {
   engine: number;     // 0..100 (affects torque & top speed)
+  radiator: number;   // 0..100 (front impacts damage cooling; low health accelerates engine wear & derates power)
   steering: number;   // 0..100 (affects steering response & slight pull)
   chassis: number;    // 0..100 (structural integrity)
   lights: number;     // 0..100 (combined front + rear lighting integrity)
@@ -175,6 +176,7 @@ export function createCleanRearLightsDamage(): RearLightsDamageState {
 export function createCleanTruckDamage(): TruckDamageState {
   return {
     engine: 100,
+    radiator: 100,
     steering: 100,
     chassis: 100,
     lights: 100,
@@ -194,7 +196,8 @@ export function computeCombinedLightsHealth(d: TruckDamageState): number {
 }
 
 export function computeTruckOverall(d: TruckDamageState): number {
-  const raw = d.engine * 0.40 + d.steering * 0.25 + d.chassis * 0.25 + d.lights * 0.10;
+  const rad = typeof d.radiator === 'number' ? d.radiator : 100;
+  const raw = d.engine * 0.34 + rad * 0.12 + d.steering * 0.22 + d.chassis * 0.22 + d.lights * 0.10;
   return Math.max(0, Math.min(100, Math.round(raw)));
 }
 
@@ -388,11 +391,13 @@ export function applyTruckImpactDamage(
   if (speedPxS < MIN_TRUCK_DAMAGE_SPEED_PXS) return 0;
 
   const prevOverall = state.overall;
+  if (typeof state.radiator !== 'number') state.radiator = 100;
   const excess = speedPxS - MIN_TRUCK_DAMAGE_SPEED_PXS;
   const baseSeverity = Math.min(28, Math.max(0.8, excess * 0.16));
 
   if (zone === 'front') {
     state.engine = Math.max(0, state.engine - baseSeverity * 0.95);
+    state.radiator = Math.max(0, state.radiator - baseSeverity * 1.35);
     state.chassis = Math.max(0, state.chassis - baseSeverity * 0.85);
     if (sideSign === -1) {
       state.leftLight = Math.max(0, state.leftLight - baseSeverity * 3.6);
@@ -413,6 +418,7 @@ export function applyTruckImpactDamage(
     state.steering = Math.max(0, state.steering - baseSeverity * 0.85);
     state.chassis = Math.max(0, state.chassis - baseSeverity * 0.8);
     state.engine = Math.max(0, state.engine - baseSeverity * 0.2);
+    state.radiator = Math.max(0, state.radiator - baseSeverity * 0.18);
     if (sideSign !== 0) {
       state.steerPull = Math.max(-1, Math.min(1, state.steerPull + sideSign * 0.35));
     }

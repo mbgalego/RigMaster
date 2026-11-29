@@ -19,14 +19,17 @@ import {
   X,
   ClipboardList,
   GraduationCap,
+  Store,
   Truck,
+  Cog,
 } from 'lucide-react';
 import type { TimePeriod } from '../systems/TimeOfDaySystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
 import { CERTIFICATE_CATALOG } from '../systems/ReputationSystem';
-import { TRUCK_CATALOG } from '../systems/TruckCatalog';
+import { TRUCK_CATALOG, type DealershipId } from '../systems/TruckCatalog';
 import { MissionSystem } from '../systems/MissionSystem';
 import { formatGpsDistance, type GpsManeuverType } from '../systems/GpsSystem';
+import { formatEur } from '../systems/EconomyMath';
 import type { GameTelemetry } from '../hooks/useGameTelemetry';
 
 const PERIOD_ICONS: Record<TimePeriod, React.ComponentType<{ className?: string }>> = {
@@ -139,7 +142,20 @@ export const TopDrivingBar: React.FC<TopDrivingBarProps> = React.memo(({ telemet
           )}
         </span>
       )}
-      {telemetry.gameMode === 'sandbox' && (
+      {telemetry.speedKmh >= 8 && telemetry.fuelBurnL100Km > 0 && (
+        <>
+          <div className="hidden sm:block w-px h-3 bg-white/20" />
+          <span
+            data-testid="hud-fuel-consumption"
+            className="hidden sm:inline-flex items-baseline gap-0.5 whitespace-nowrap font-mono tabular-nums text-[11px] font-semibold text-slate-300"
+            title={`Consumo instantâneo (${telemetry.fuelUnit}/100 km)`}
+          >
+            <span>{telemetry.fuelBurnL100Km.toFixed(1)}</span>
+            <span className="text-[9px] text-slate-400">{telemetry.fuelUnit}/100</span>
+          </span>
+        </>
+      )}
+      {telemetry.gameMode === 'sandbox' ? (
         <>
           <div className="w-px h-3 bg-white/20" />
           <span
@@ -148,6 +164,17 @@ export const TopDrivingBar: React.FC<TopDrivingBarProps> = React.memo(({ telemet
             title="Modo Sandbox ativo (Carreira preservada)"
           >
             SANDBOX
+          </span>
+        </>
+      ) : (
+        <>
+          <div className="w-px h-3 bg-white/20" />
+          <span
+            data-testid="hud-money-balance"
+            className="font-mono tabular-nums text-xs font-bold text-emerald-400 whitespace-nowrap"
+            title="Saldo da Carreira"
+          >
+            {formatEur(telemetry.money)}
           </span>
         </>
       )}
@@ -171,6 +198,8 @@ export interface DrivingOverlaysProps {
   onSwapTruck: (truckId: string, teleport: boolean) => void;
   onOpenDrivingSchool: () => void;
   onOpenHubDispatch: (hubId: string) => void;
+  onOpenDealership: (dealershipId: DealershipId) => void;
+  onToggleRigidPto: () => void;
 }
 
 /**
@@ -194,6 +223,8 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
     onSwapTruck,
     onOpenDrivingSchool,
     onOpenHubDispatch,
+    onOpenDealership,
+    onToggleRigidPto,
   }) => {
     const am = telemetry.activeMission;
     const nav = telemetry.missionNavTarget;
@@ -262,6 +293,56 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
             </span>
           </button>
         )}
+
+        {/* RIGID TRUCK PTO / HYDRAULIC MECHANISM TOGGLE (V) — parked below minimap */}
+        {!isEditorMode && !modalOpen && telemetry.isRigidTruck && (() => {
+          const ptoRunning =
+            telemetry.rigidPtoActive ||
+            telemetry.rigidWorkMode === 'loading' ||
+            telemetry.rigidWorkMode === 'unloading';
+          const isAutoCycle =
+            telemetry.rigidWorkMode === 'loading' || telemetry.rigidWorkMode === 'unloading';
+          const isMoving = Math.abs(telemetry.speedKmh) > 5;
+          const label =
+            telemetry.activeTruckType === 'concrete_mixer_8x4'
+              ? 'Calha'
+              : telemetry.activeTruckType === 'tipper_6x4'
+                ? 'Bascular'
+                : telemetry.activeTruckType === 'flatbed_crane_6x2'
+                  ? 'Grua'
+                  : telemetry.activeTruckType === 'school_rigid_4x2'
+                    ? 'Plataforma'
+                    : 'Guincho';
+          return (
+            <button
+              type="button"
+              data-testid="btn-rigid-pto"
+              onClick={onToggleRigidPto}
+              title={`Hidráulica / PTO · ${label} (Tecla V — pare para acionar)`}
+              className={`fixed right-[10px] top-[180px] sm:top-[214px] w-[116px] sm:w-[150px] z-20 px-2 py-1.5 rounded-lg border text-[10px] sm:text-[11px] font-bold flex items-center justify-between gap-1.5 shadow-lg transition backdrop-blur-sm ${
+                ptoRunning
+                  ? 'bg-amber-500/20 border-amber-400/80 text-amber-200 shadow-amber-500/20'
+                  : isMoving
+                    ? 'bg-slate-950/80 border-slate-800 text-slate-500'
+                    : 'bg-slate-950/88 border-slate-700/80 text-slate-200 hover:border-amber-400/60 hover:text-amber-200'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Cog className={`w-3.5 h-3.5 shrink-0 ${ptoRunning ? 'text-amber-300 animate-spin' : 'text-slate-400'}`} />
+                <span className="truncate">
+                  {isAutoCycle
+                    ? telemetry.rigidWorkMode === 'loading'
+                      ? 'A carregar'
+                      : 'A descarregar'
+                    : `PTO · ${label}`}
+                </span>
+              </span>
+              <kbd className="hidden sm:inline-flex px-1 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-[9px] font-mono text-slate-300 leading-none shrink-0">
+                V
+              </kbd>
+            </button>
+          );
+        })()}
 
         {/* TOP-CENTER STACK BELOW TOP HUD: Turn-by-Turn GPS + Active Exam / Mission (kept clear of Minimap) */}
         {!isEditorMode && (hasMissionOrExam || gpsActive) && (
@@ -434,19 +515,50 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                           isPickup ? 'text-amber-400' : 'text-emerald-400'
                         }`}
                       >
-                        <span className="sm:hidden">{isPickup ? '1/2 Recolha' : '2/2 Entrega'}</span>
-                        <span className="hidden sm:inline">{isPickup ? 'Passo 1/2 · Recolha' : 'Passo 2/2 · Entrega'}</span>
+                        {am.isRigidMission ? (
+                          isPickup ? (
+                            <>
+                              <span className="sm:hidden">1/2 Carregar</span>
+                              <span className="hidden sm:inline">Passo 1/2 · Carregar</span>
+                            </>
+                          ) : am.totalStops > 1 ? (
+                            <>
+                              <span className="sm:hidden">Par. {am.currentStopIndex + 1}/{am.totalStops}</span>
+                              <span className="hidden sm:inline">Paragem {am.currentStopIndex + 1}/{am.totalStops} · Entregar</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="sm:hidden">2/2 Entregar</span>
+                              <span className="hidden sm:inline">Passo 2/2 · Entregar</span>
+                            </>
+                          )
+                        ) : (
+                          <>
+                            <span className="sm:hidden">{isPickup ? '1/2 Recolha' : '2/2 Entrega'}</span>
+                            <span className="hidden sm:inline">{isPickup ? 'Passo 1/2 · Recolha' : 'Passo 2/2 · Entrega'}</span>
+                          </>
+                        )}
                       </span>
                       <span className="text-[11px] sm:text-xs font-semibold text-white truncate">
                         {am.mission.title}
                       </span>
                     </div>
                     <div className={`text-[10px] sm:text-[11px] leading-snug truncate ${isPickup ? 'text-amber-200/90' : 'text-slate-300'}`}>
-                      {isPickup
-                        ? nav
-                          ? `${nav.needsPupOnly ? 'Engatar' : 'Recolher'} ${nav.trailerLabel} · ${nav.pickupHubName}${distLabel ? ` · ${distLabel}` : ''}${nav.hasWrongTrailerCoupled ? ' (C deseng.)' : ''}`
-                          : `Recolher em ${am.mission.originHubName}`
-                        : `${am.mission.targetHubName} · ${am.mission.targetDock.label}${distLabel ? ` · ${distLabel}` : ''}`}
+                      {am.isRigidMission
+                        ? isPickup
+                          ? am.inPickupDock && am.loadHoldSec > 0
+                            ? `A carregar ${am.mission.rigidCargoLabel ?? 'carga'} (${am.loadHoldSec.toFixed(1)}s/${am.loadRequiredSec.toFixed(1)}s)`
+                            : `Carregar ${am.mission.rigidCargoLabel ?? 'carga'} · ${am.mission.pickupDock?.label ?? am.mission.originHubName}${distLabel ? ` · ${distLabel}` : ''}`
+                          : am.inTargetDock && am.mission.requireReverseUnload && !am.reversedForUnload
+                            ? 'Engrene marcha-atrás (R) na doca para bascular'
+                            : am.inTargetDock && am.dockHoldSec > 0
+                              ? `A descarregar (${am.dockHoldSec.toFixed(1)}s/${am.unloadRequiredSec.toFixed(1)}s)`
+                              : `${am.mission.targetHubName} · ${am.mission.targetDock.label}${distLabel ? ` · ${distLabel}` : ''}`
+                        : isPickup
+                          ? nav
+                            ? `${nav.needsPupOnly ? 'Engatar' : 'Recolher'} ${nav.trailerLabel} · ${nav.pickupHubName}${distLabel ? ` · ${distLabel}` : ''}${nav.hasWrongTrailerCoupled ? ' (C deseng.)' : ''}`
+                            : `Recolher em ${am.mission.originHubName}`
+                          : `${am.mission.targetHubName} · ${am.mission.targetDock.label}${distLabel ? ` · ${distLabel}` : ''}`}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[10px] sm:text-xs font-mono tabular-nums">
                       <span className="text-slate-300">
@@ -458,10 +570,20 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                       <span className={am.collisions > 0 ? 'text-red-400' : 'text-slate-300'}>
                         Col {am.collisions}
                       </span>
-                      {am.inTargetDock && (
-                        <span className="text-emerald-400 font-semibold">
-                          Doca {am.dockHoldSec.toFixed(1)}s/1.5s
+                      {am.isRigidMission && isPickup && am.inPickupDock && (
+                        <span className="text-amber-300 font-semibold">
+                          Carga {am.loadHoldSec.toFixed(1)}s/{am.loadRequiredSec.toFixed(1)}s
                         </span>
+                      )}
+                      {!isPickup && am.inTargetDock && (
+                        <span className="text-emerald-400 font-semibold">
+                          {am.isRigidMission
+                            ? `Descarga ${am.dockHoldSec.toFixed(1)}s/${am.unloadRequiredSec.toFixed(1)}s`
+                            : `Doca ${am.dockHoldSec.toFixed(1)}s/1.5s`}
+                        </span>
+                      )}
+                      {am.isRigidMission && !isPickup && am.mission.requireReverseUnload && !am.reversedForUnload && (
+                        <span className="text-amber-300 font-semibold">Bascular em R</span>
                       )}
                     </div>
                   </div>
@@ -518,19 +640,39 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
               </div>
 
               <div className="border-t border-b border-slate-800 py-3 space-y-1.5 text-xs font-mono tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Reputação ganha ({telemetry.lastMissionCompletion.mission.originHubName})</span>
-                  <span className="text-emerald-300 font-bold">+{telemetry.lastMissionCompletion.reputationAwarded} rep</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Fórmula</span>
-                  <span>
-                    {telemetry.lastMissionCompletion.baseReputation} × {telemetry.lastMissionCompletion.ratingMultiplier.toFixed(1)} × {telemetry.lastMissionCompletion.riskMultiplier.toFixed(2)}
+                <div className="flex justify-between items-baseline">
+                  <span className="text-slate-300 font-semibold">Pagamento líquido</span>
+                  <span className="text-emerald-400 font-black text-sm">
+                    {telemetry.gameMode === 'sandbox'
+                      ? 'Sandbox'
+                      : `+${formatEur(telemetry.lastMissionCompletion.payoutEur)}`}
                   </span>
                 </div>
+                {telemetry.gameMode !== 'sandbox' &&
+                  (telemetry.lastMissionCompletion.cargoPenaltyEur > 0 ||
+                    telemetry.lastMissionCompletion.collisionPenaltyEur > 0) && (
+                    <div className="flex justify-between text-[11px] text-amber-300/90">
+                      <span>Deduções (dano carga / colisões)</span>
+                      <span>
+                        −{formatEur(
+                          telemetry.lastMissionCompletion.cargoPenaltyEur +
+                            telemetry.lastMissionCompletion.collisionPenaltyEur,
+                        )}
+                      </span>
+                    </div>
+                  )}
+                {telemetry.gameMode !== 'sandbox' && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Saldo atual</span>
+                    <span className="text-slate-100 font-semibold">
+                      {formatEur(telemetry.lastMissionCompletion.balanceAfterEur)}
+                    </span>
+                  </div>
+                )}
+                <div className="h-px bg-slate-800/80 my-1" />
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Total no hub</span>
-                  <span className="text-slate-200">{telemetry.lastMissionCompletion.hubReputationAfter.toLocaleString('pt-PT')} rep</span>
+                  <span className="text-slate-400">Reputação ({telemetry.lastMissionCompletion.mission.originHubName})</span>
+                  <span className="text-cyan-300 font-bold">+{telemetry.lastMissionCompletion.reputationAwarded} rep</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Alinhamento / Colisões / Carga</span>
@@ -704,6 +846,63 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                         style={{ backgroundColor: telemetry.nearbyHubDispatch.hubColor }}
                       >
                         <span>Missões</span>
+                        <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                          E
+                        </kbd>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {/* TRUCK DEALERSHIP / STAND RECEPTION PROMPT */}
+              {!isEditorMode &&
+                !modalOpen &&
+                !examActive &&
+                telemetry.nearbyDealership &&
+                !telemetry.nearbyHubDispatch &&
+                !telemetry.nearbyDrivingSchool &&
+                !telemetry.nearbySwapTruck && (
+                  <div
+                    data-testid="dealership-prompt"
+                    className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden flex items-stretch`}
+                    style={{ borderColor: `${telemetry.nearbyDealership.accentColor}b3` }}
+                  >
+                    <div
+                      className="w-1 shrink-0"
+                      style={{ backgroundColor: telemetry.nearbyDealership.accentColor }}
+                    />
+                    <div className="flex-1 min-w-0 px-3 py-2.5 flex items-center gap-3">
+                      <div
+                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: `${telemetry.nearbyDealership.accentColor}22`,
+                          borderColor: `${telemetry.nearbyDealership.accentColor}66`,
+                          color: telemetry.nearbyDealership.accentColor,
+                        }}
+                      >
+                        <Store className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="text-[10px] font-mono font-bold uppercase tracking-wider leading-none truncate"
+                          style={{ color: telemetry.nearbyDealership.accentColor }}
+                        >
+                          Stand de Camiões
+                        </div>
+                        <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5 leading-tight">
+                          {telemetry.nearbyDealership.name}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight">
+                          {telemetry.nearbyDealership.subtitle}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenDealership(telemetry.nearbyDealership!.dealershipId)}
+                        className="shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-extrabold text-slate-950 shadow-md transition hover:opacity-90 active:scale-95 flex items-center gap-1.5 whitespace-nowrap"
+                        style={{ backgroundColor: telemetry.nearbyDealership.accentColor }}
+                      >
+                        <span>Ver Camiões</span>
                         <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
                           E
                         </kbd>

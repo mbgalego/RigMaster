@@ -3,6 +3,7 @@ import type { ExamStatus } from '../systems/LicenseSystem';
 import { createCleanTruckDamage } from '../systems/DamageSystem';
 import { DEFAULT_TRUCK_UPGRADES } from '../systems/TruckCatalog';
 import { createCleanTruckWear } from '../systems/ReputationSystem';
+import { STARTING_CAREER_MONEY_EUR } from '../systems/EconomyMath';
 
 export type GameTelemetry = MainScene['telemetry'];
 
@@ -23,6 +24,8 @@ export function createInitialTelemetry(): GameTelemetry {
     truckHealth: 100,
     truckDamage: createCleanTruckDamage(),
     trailerHealth: 100,
+    pupTrailerHealth: null,
+    hasCoupledTrailer: false,
     cargoHealth: 100,
     currentGForce: 0,
     peakGForce: 0,
@@ -41,9 +44,12 @@ export function createInitialTelemetry(): GameTelemetry {
     autoTimeCycle: true,
     timeRealTime: false,
     activeLicenseExam: null,
+    money: STARTING_CAREER_MONEY_EUR,
     fuelLevel: 500,
     fuelCapacity: 500,
     fuelPercent: 100,
+    fuelBurnL100Km: 0,
+    fuelUnit: 'L',
     isOutOfFuel: false,
     isRefuelling: false,
     isRepairing: false,
@@ -53,10 +59,15 @@ export function createInitialTelemetry(): GameTelemetry {
     nearbyDrivingSchool: null,
     drivingSchoolPos: null,
     nearbyHubDispatch: null,
+    nearbyDealership: null,
     gameMode: 'career',
     activeTruckId: 'iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
     activeTruckName: 'Iveco Daily 4×2',
+    isRigidTruck: false,
+    rigidPtoActive: false,
+    rigidWorkMode: 'idle',
+    rigidPayloadRatio: 0,
     activeTruckUpgrades: { ...DEFAULT_TRUCK_UPGRADES },
     truckWear: createCleanTruckWear(),
     brakeHeat: 0,
@@ -98,6 +109,7 @@ export function cloneTelemetrySnapshot(t: GameTelemetry): GameTelemetry {
     nearbyDrivingSchool: t.nearbyDrivingSchool ? { ...t.nearbyDrivingSchool } : null,
     drivingSchoolPos: t.drivingSchoolPos ? { ...t.drivingSchoolPos } : null,
     nearbyHubDispatch: t.nearbyHubDispatch ? { ...t.nearbyHubDispatch } : null,
+    nearbyDealership: t.nearbyDealership ? { ...t.nearbyDealership } : null,
     activeTruckUpgrades: { ...t.activeTruckUpgrades },
     truckWear: { ...t.truckWear },
     nearbySwapTruck: t.nearbySwapTruck ? { ...t.nearbySwapTruck } : null,
@@ -133,9 +145,14 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     prev.isReversing !== next.isReversing ||
     prev.truckHealth !== next.truckHealth ||
     prev.trailerHealth !== next.trailerHealth ||
+    prev.pupTrailerHealth !== next.pupTrailerHealth ||
+    prev.hasCoupledTrailer !== next.hasCoupledTrailer ||
     prev.cargoHealth !== next.cargoHealth ||
+    prev.money !== next.money ||
     Math.round(prev.fuelPercent * 10) !== Math.round(next.fuelPercent * 10) ||
     Math.round(prev.fuelLevel * 10) !== Math.round(next.fuelLevel * 10) ||
+    Math.round(prev.fuelBurnL100Km * 2) !== Math.round(next.fuelBurnL100Km * 2) ||
+    prev.fuelUnit !== next.fuelUnit ||
     prev.isOutOfFuel !== next.isOutOfFuel ||
     prev.isRefuelling !== next.isRefuelling ||
     prev.isRepairing !== next.isRepairing ||
@@ -159,6 +176,10 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     prev.timeRealTime !== next.timeRealTime ||
     prev.gameMode !== next.gameMode ||
     prev.activeTruckId !== next.activeTruckId ||
+    prev.isRigidTruck !== next.isRigidTruck ||
+    prev.rigidPtoActive !== next.rigidPtoActive ||
+    prev.rigidWorkMode !== next.rigidWorkMode ||
+    Math.round(prev.rigidPayloadRatio * 20) !== Math.round(next.rigidPayloadRatio * 20) ||
     Math.round(prev.brakeHeat * 20) !== Math.round(next.brakeHeat * 20) ||
     Math.round(prev.altitudeM / 5) !== Math.round(next.altitudeM / 5) ||
     Math.round(prev.gradePercent) !== Math.round(next.gradePercent) ||
@@ -172,6 +193,7 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
   const nd = next.truckDamage;
   if (
     pd.engine !== nd.engine ||
+    Math.round(pd.radiator) !== Math.round(nd.radiator) ||
     pd.steering !== nd.steering ||
     pd.chassis !== nd.chassis ||
     pd.lights !== nd.lights ||
@@ -245,6 +267,16 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     return true;
   }
   if (
+    (prev.nearbyDealership === null) !== (next.nearbyDealership === null) ||
+    (prev.nearbyDealership &&
+      next.nearbyDealership &&
+      (prev.nearbyDealership.dealershipId !== next.nearbyDealership.dealershipId ||
+        prev.nearbyDealership.x !== next.nearbyDealership.x ||
+        prev.nearbyDealership.y !== next.nearbyDealership.y))
+  ) {
+    return true;
+  }
+  if (
     (prev.nearbySwapTruck === null) !== (next.nearbySwapTruck === null) ||
     (prev.nearbySwapTruck &&
       next.nearbySwapTruck &&
@@ -277,6 +309,10 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
         pam.collisions !== nam.collisions ||
         Math.round(pam.minCargoHealth) !== Math.round(nam.minCargoHealth) ||
         pam.inTargetDock !== nam.inTargetDock ||
+        pam.inPickupDock !== nam.inPickupDock ||
+        pam.currentStopIndex !== nam.currentStopIndex ||
+        pam.reversedForUnload !== nam.reversedForUnload ||
+        Math.round(pam.loadHoldSec * 10) !== Math.round(nam.loadHoldSec * 10) ||
         Math.round(pam.dockHoldSec * 10) !== Math.round(nam.dockHoldSec * 10)))
   ) {
     return true;
@@ -292,7 +328,8 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
         Math.round(pnav.distPx / 100) !== Math.round(nnav.distPx / 100) ||
         pnav.pickupHubName !== nnav.pickupHubName ||
         pnav.hasWrongTrailerCoupled !== nnav.hasWrongTrailerCoupled ||
-        pnav.needsPupOnly !== nnav.needsPupOnly))
+        pnav.needsPupOnly !== nnav.needsPupOnly ||
+        pnav.stopIndex !== nnav.stopIndex))
   ) {
     return true;
   }

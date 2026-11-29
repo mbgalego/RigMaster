@@ -1,0 +1,2569 @@
+/**
+ * Pure (Phaser-free) traffic geometry, lane graph, world resource extraction,
+ * traffic-control evaluation, and wide-turn swept-path prediction for AI traffic.
+ *
+ * Coordinate conventions match Truck.ts / RoadNetwork.ts:
+ *  - angle = 0 faces North (0, -1).
+ *  - Forward vector: (sin(angle), -cos(angle)).
+ *  - Right-hand vector: (cos(angle), sin(angle)).
+ */
+
+import { RoadNetwork, type RoadData, type RoadSurface } from './RoadNetwork';
+import type { TrafficHornKind } from './AudioEngine';
+
+export type TrafficVehicleKind =
+  | 'car_compact'
+  | 'car_sedan'
+  | 'van_delivery'
+  | 'truck_rigid'
+  | 'police'
+  | 'ambulance';
+
+export interface TrafficVehicleSpec {
+  kind: TrafficVehicleKind;
+  spriteKey: string;
+  width: number;
+  length: number;
+  cruiseSpeed: number; // px/s on open urban/arterial asphalt
+  emergencySpeed: number; // px/s when emergencyActive
+  accel: number; // px/s^2
+  emergencyAccel: number; // px/s^2
+  decel: number; // px/s^2
+  hornKind: TrafficHornKind;
+  heavy: boolean; // uses PESADOS fuel lanes, skips small car stalls
+  emergencyCapable: boolean;
+}
+
+export const TRAFFIC_VEHICLE_SPECS: Record<TrafficVehicleKind, TrafficVehicleSpec> = {
+  car_compact: {
+    kind: 'car_compact',
+    spriteKey: 'traffic_car_compact',
+    width: 24,
+    length: 48,
+    cruiseSpeed: 118,
+    emergencySpeed: 118,
+    accel: 96,
+    emergencyAccel: 96,
+    decel: 205,
+    hornKind: 'car',
+    heavy: false,
+    emergencyCapable: false,
+  },
+  car_sedan: {
+    kind: 'car_sedan',
+    spriteKey: 'traffic_car_sedan',
+    width: 26,
+    length: 54,
+    cruiseSpeed: 128,
+    emergencySpeed: 128,
+    accel: 102,
+    emergencyAccel: 102,
+    decel: 210,
+    hornKind: 'car',
+    heavy: false,
+    emergencyCapable: false,
+  },
+  van_delivery: {
+    kind: 'van_delivery',
+    spriteKey: 'traffic_van_delivery',
+    width: 28,
+    length: 62,
+    cruiseSpeed: 112,
+    emergencySpeed: 112,
+    accel: 80,
+    emergencyAccel: 80,
+    decel: 180,
+    hornKind: 'van',
+    heavy: false,
+    emergencyCapable: false,
+  },
+  truck_rigid: {
+    kind: 'truck_rigid',
+    spriteKey: 'traffic_truck_rigid',
+    width: 34,
+    length: 84,
+    cruiseSpeed: 102,
+    emergencySpeed: 102,
+    accel: 58,
+    emergencyAccel: 58,
+    decel: 150,
+    hornKind: 'truck',
+    heavy: true,
+    emergencyCapable: false,
+  },
+  police: {
+    kind: 'police',
+    spriteKey: 'traffic_car_sedan',
+    width: 26,
+    length: 54,
+    cruiseSpeed: 128,
+    emergencySpeed: 186,
+    accel: 118,
+    emergencyAccel: 158,
+    decel: 230,
+    hornKind: 'car',
+    heavy: false,
+    emergencyCapable: true,
+  },
+  ambulance: {
+    kind: 'ambulance',
+    spriteKey: 'traffic_van_delivery',
+    width: 28,
+    length: 62,
+    cruiseSpeed: 120,
+    emergencySpeed: 176,
+    accel: 96,
+    emergencyAccel: 142,
+    decel: 210,
+    hornKind: 'van',
+    heavy: false,
+    emergencyCapable: true,
+  },
+};
+
+export const CIVILIAN_CAR_TINTS: readonly number[] = [
+  0xe2e8f0, // pearl silver
+  0x94a3b8, // slate grey
+  0x334155, // charcoal
+  0x2563eb, // cobalt blue
+  0x1d4ed8, // deep blue
+  0xb91c1c, // crimson red
+  0x15803d, // forest green
+  0xd97706, // ochre gold
+  0xf8fafc, // pure white
+  0x0f766e, // teal
+  0x7c2d12, // burnt rust
+  0xfacc15, // taxi yellow
+];
+
+export const DELIVERY_VAN_TINTS: readonly number[] = [
+  0xf8fafc, // white
+  0xe2e8f0, // light silver
+  0xfef08a, // courier yellow
+  0xbfdbfe, // light utility blue
+  0xdbeafe, // pale ice
+  0xfed7aa, // logistics amber
+];
+
+export const RIGID_TRUCK_TINTS: readonly number[] = [
+  0xf8fafc, // white box
+  0xe2e8f0, // silver
+  0xdbeafe, // cool blue
+  0xfecaca, // cargo red tint
+  0xfde68a, // amber logistics
+  0xd1fae5, // fresh produce green
+];
+
+export interface TrafficWorldObjectLike {
+  id: string;
+  type: string;
+  variant?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  angle: number;
+  params?: Record<string, unknown>;
+}
+
+export interface LanePoint {
+  x: number;
+  y: number;
+  s: number; // cumulative arc length from lane start
+  tx: number; // unit forward tangent X
+  ty: number; // unit forward tangent Y
+  angle: number; // vehicle heading angle (0 = North)
+  w: number; // full road width at this sample
+}
+
+export type TurnDirection = 'straight' | 'left' | 'right';
+
+export interface LaneConnection {
+  fromLaneId: string;
+  fromS: number; // station along fromLane where the turn begins
+  toLaneId: string;
+  toS: number; // station along toLane where the vehicle merges
+  turn: TurnDirection;
+  /** Smooth quadratic Bezier arc waypoints bridging fromLane -> toLane. */
+  arc: Array<{ x: number; y: number }>;
+  arcLength: number;
+  isMidRoad: boolean;
+}
+
+export type LaneControlKind =
+  | 'traffic_light'
+  | 'stop'
+  | 'yield'
+  | 'speed_30'
+  | 'crosswalk'
+  | 'roundabout';
+
+export interface LaneControlPoint {
+  id: string;
+  kind: LaneControlKind;
+  s: number; // station along lane where stop line / control zone begins
+  x: number;
+  y: number;
+  group?: 0 | 1; // for traffic_light
+  zoneLength: number; // e.g. 280 px for speed_30, 80 px for crosswalk
+  speedLimitPxS?: number;
+}
+
+export type JunctionControlKind = 'traffic_light' | 'stop' | 'yield' | 'uncontrolled';
+
+export interface JunctionGroup {
+  id: string;
+  isEndOfLane: boolean;
+  /** Earliest station s along the lane where any turn in this junction begins. */
+  entryS: number;
+  /** Approximate world center of the intersection conflict box. */
+  centerX: number;
+  centerY: number;
+  /** Conflict box radius (px). */
+  radius: number;
+  /** Whether continuing straight along the same lane is legal/available past this junction. */
+  canContinueStraight: boolean;
+  /** Governing traffic control on our approach (if any). */
+  controlKind: JunctionControlKind;
+  /** Associated traffic light phase group when controlKind === 'traffic_light'. */
+  lightGroup?: 0 | 1;
+  /** Station s where a yielding vehicle waits before entering the conflict zone. */
+  yieldLineS: number;
+  /** All legal turn/continuation connections departing from this junction. */
+  connections: LaneConnection[];
+}
+
+export interface TrafficLane {
+  id: string;
+  roadId: string;
+  dir: 1 | -1;
+  layer: 0 | 1;
+  oneWay: boolean;
+  surface: RoadSurface;
+  speedLimitPxS: number;
+  points: LanePoint[];
+  totalLength: number;
+  controls: LaneControlPoint[];
+  /** Mid-road + end-of-lane connections sorted by fromS ascending. */
+  connections: LaneConnection[];
+  /** Grouped intersection decision points (mid-road crossroads + end-of-lane junctions) sorted by entryS. */
+  junctions: JunctionGroup[];
+  /** Axis-aligned bounding box for fast spatial queries. */
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export type TrafficResourceKind =
+  | 'gas_station'
+  | 'supermarket_parking'
+  | 'hospital_parking'
+  | 'police_parking'
+  | 'civic_parking'
+  | 'public_parking';
+
+export interface TrafficResourceSpot {
+  id: string;
+  objectId: string;
+  kind: TrafficResourceKind;
+  /** Approach waypoint near road / aisle entrance. */
+  entryX: number;
+  entryY: number;
+  /** Target stop / park center. */
+  stopX: number;
+  stopY: number;
+  /** Vehicle heading angle when stopped / parked (0 = North). */
+  stopAngle: number;
+  /** Exit waypoint back toward aisle / road exit. */
+  exitX: number;
+  exitY: number;
+  /** Whether the vehicle pulls straight through (gas pump) or backs out (parking stall). */
+  driveThrough: boolean;
+  /** Allowed vehicle filters. */
+  heavyOnly: boolean;
+  lightOnly: boolean;
+  preferredKind?: 'police' | 'ambulance';
+  /** Nearest ground road lane to branch from & rejoin. */
+  attachLaneId: string;
+  attachS: number;
+  rejoinLaneId: string;
+  rejoinS: number;
+}
+
+export interface TrafficIntersectionHint {
+  x: number;
+  y: number;
+  radius: number;
+  layer: 0 | 1;
+}
+
+export interface TrafficLaneGraph {
+  lanes: TrafficLane[];
+  laneById: Map<string, TrafficLane>;
+  resources: TrafficResourceSpot[];
+  intersections: TrafficIntersectionHint[];
+}
+
+export interface PlayerRigSegment {
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  length: number;
+}
+
+export interface PlayerRigTelemetry {
+  x: number;
+  y: number;
+  angle: number;
+  vx: number;
+  vy: number;
+  vLong: number;
+  currentSteerAngle: number;
+  wheelbase: number;
+  width: number;
+  length: number;
+  layer: 0 | 1;
+  trailer: PlayerRigSegment | null;
+  pupTrailer: PlayerRigSegment | null;
+}
+
+export interface SweptDisc {
+  x: number;
+  y: number;
+  radius: number;
+  /** 0..1 intensity of wide-turn swing (higher when turning tightly or trailer off-tracking). */
+  swingWeight: number;
+}
+
+export interface WideTurnEnvelope {
+  active: boolean;
+  isWideTurning: boolean;
+  layer: 0 | 1;
+  tractorX: number;
+  tractorY: number;
+  tractorAngle: number;
+  discs: SweptDisc[];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export interface WideTurnYieldDecision {
+  shouldYield: boolean;
+  /** Safe distance (px) remaining along AI heading before entering the swept path. */
+  stopDistancePx: number;
+  /** Recommended extra lateral shift to the right (+px) to open extra room for the truck's swing. */
+  shoulderOffsetPx: number;
+  /** 0..1 urgency for braking response. */
+  urgency: number;
+}
+
+// ----------------------------------------------------------------------------
+// Angle & Math Helpers
+// ----------------------------------------------------------------------------
+
+export function normalizeAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+export function angleDiff(a: number, b: number): number {
+  return normalizeAngle(a - b);
+}
+
+export function tangentToVehicleAngle(tx: number, ty: number): number {
+  return Math.atan2(tx, -ty);
+}
+
+export function vehicleForward(angle: number): { x: number; y: number } {
+  return { x: Math.sin(angle), y: -Math.cos(angle) };
+}
+
+export function vehicleRight(angle: number): { x: number; y: number } {
+  return { x: Math.cos(angle), y: Math.sin(angle) };
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function distSq(ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return dx * dx + dy * dy;
+}
+
+/** Deterministic Catmull-Rom point evaluation matching RoadNetwork.ts. */
+function sampleRoadCenterline(road: RoadData): Array<{ x: number; y: number; w: number }> {
+  const samples = RoadNetwork.sampleRoad(road, 32);
+  if (samples.length < 2) return [];
+  return samples.map((s) => ({ x: s.x, y: s.y, w: s.w }));
+}
+
+function defaultRoadSpeedLimit(road: RoadData, avgWidth: number): number {
+  if (road.surface === 'dirt') return 72;
+  if (road.surface === 'cobble') return 84;
+  if (avgWidth >= 132) return 156; // highway A1 / main arterial
+  if (avgWidth >= 96) return 126; // secondary arterial
+  return 104; // urban street
+}
+
+/** Samples a pose along a TrafficLane at station `s` (clamped). */
+export function sampleLaneAtS(lane: TrafficLane, s: number): LanePoint {
+  const pts = lane.points;
+  if (pts.length === 0) {
+    return { x: 0, y: 0, s: 0, tx: 0, ty: -1, angle: 0, w: 90 };
+  }
+  if (s <= 0 || pts.length === 1) return pts[0];
+  const last = pts[pts.length - 1];
+  if (s >= last.s) return last;
+
+  // Binary search segment containing s
+  let lo = 0;
+  let hi = pts.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid].s <= s) lo = mid;
+    else hi = mid;
+  }
+  const a = pts[lo];
+  const b = pts[hi];
+  const span = Math.max(0.0001, b.s - a.s);
+  const t = clamp((s - a.s) / span, 0, 1);
+  const x = a.x + (b.x - a.x) * t;
+  const y = a.y + (b.y - a.y) * t;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const tx = dx / len;
+  const ty = dy / len;
+  return {
+    x,
+    y,
+    s,
+    tx,
+    ty,
+    angle: tangentToVehicleAngle(tx, ty),
+    w: a.w + (b.w - a.w) * t,
+  };
+}
+
+/** Projects a world point onto a lane, returning nearest station `s` and perpendicular distance. */
+export function projectPointOntoLane(
+  lane: TrafficLane,
+  px: number,
+  py: number,
+): { s: number; dist: number; x: number; y: number; tx: number; ty: number; angle: number } {
+  const pts = lane.points;
+  let bestDistSq = Infinity;
+  let bestS = 0;
+  let bestX = pts[0]?.x ?? 0;
+  let bestY = pts[0]?.y ?? 0;
+  let bestTx = pts[0]?.tx ?? 0;
+  let bestTy = pts[0]?.ty ?? -1;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const lenSq = abx * abx + aby * aby;
+    if (lenSq < 1e-6) continue;
+    const t = clamp(((px - a.x) * abx + (py - a.y) * aby) / lenSq, 0, 1);
+    const qx = a.x + abx * t;
+    const qy = a.y + aby * t;
+    const d2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      bestS = a.s + (b.s - a.s) * t;
+      bestX = qx;
+      bestY = qy;
+      const len = Math.sqrt(lenSq);
+      bestTx = abx / len;
+      bestTy = aby / len;
+    }
+  }
+
+  return {
+    s: bestS,
+    dist: Math.sqrt(bestDistSq),
+    x: bestX,
+    y: bestY,
+    tx: bestTx,
+    ty: bestTy,
+    angle: tangentToVehicleAngle(bestTx, bestTy),
+  };
+}
+
+function buildQuadraticArc(
+  ax: number,
+  ay: number,
+  cx: number,
+  cy: number,
+  bx: number,
+  by: number,
+  steps: number = 8,
+): { arc: Array<{ x: number; y: number }>; length: number } {
+  const arc: Array<{ x: number; y: number }> = [];
+  let length = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const x = u * u * ax + 2 * u * t * cx + t * t * bx;
+    const y = u * u * ay + 2 * u * t * cy + t * t * by;
+    if (i > 0) {
+      length += Math.hypot(x - arc[i - 1].x, y - arc[i - 1].y);
+    }
+    arc.push({ x, y });
+  }
+  return { arc, length };
+}
+
+function classifyTurn(inTx: number, inTy: number, outTx: number, outTy: number): TurnDirection {
+  const cross = inTx * outTy - inTy * outTx; // + = right in screen coords (+Y down), - = left
+  const dot = inTx * outTx + inTy * outTy;
+  if (dot > 0.78 && Math.abs(cross) < 0.48) return 'straight';
+  return cross > 0 ? 'right' : 'left';
+}
+
+function directionParamToTangent(dir: unknown): { tx: number; ty: number } | null {
+  if (dir === 'n') return { tx: 0, ty: -1 };
+  if (dir === 's') return { tx: 0, ty: 1 };
+  if (dir === 'e') return { tx: 1, ty: 0 };
+  if (dir === 'w') return { tx: -1, ty: 0 };
+  return null;
+}
+
+function computeControlApproachTangent(o: TrafficWorldObjectLike): { tx: number; ty: number } | null {
+  const p = o.params;
+  if (p && typeof p.approachAngle === 'number' && Number.isFinite(p.approachAngle)) {
+    return { tx: Math.cos(p.approachAngle), ty: Math.sin(p.approachAngle) };
+  }
+  if (p && typeof p.dir === 'string') {
+    // In RigWorld, traffic_light `dir` faces the oncoming traffic OR indicates travel direction;
+    // try exact dir first, and callers check alignment against lane tangent.
+    return directionParamToTangent(p.dir);
+  }
+  return null;
+}
+
+// ----------------------------------------------------------------------------
+// Build Directed Lane Graph + Connections + Traffic Controls + Resources
+// ----------------------------------------------------------------------------
+
+export function buildTrafficLaneGraph(
+  roads: ReadonlyArray<RoadData>,
+  worldObjects: ReadonlyArray<TrafficWorldObjectLike>,
+): TrafficLaneGraph {
+  const lanes: TrafficLane[] = [];
+  const laneById = new Map<string, TrafficLane>();
+
+  // 1. Build directed right-hand lanes for each road
+  for (const road of roads) {
+    const center = sampleRoadCenterline(road);
+    if (center.length < 2) continue;
+
+    const layer: 0 | 1 = road.layer === 1 ? 1 : 0;
+    const avgW = center.reduce((acc, p) => acc + p.w, 0) / center.length;
+    const speedLimitPxS = defaultRoadSpeedLimit(road, avgW);
+    const dirs: Array<1 | -1> = road.oneWay ? [1] : [1, -1];
+
+    for (const dir of dirs) {
+      const ordered = dir === 1 ? center : [...center].reverse();
+      const lanePts: LanePoint[] = [];
+      let cumS = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (let i = 0; i < ordered.length; i++) {
+        const prev = ordered[Math.max(0, i - 1)];
+        const curr = ordered[i];
+        const next = ordered[Math.min(ordered.length - 1, i + 1)];
+        let dx = next.x - prev.x;
+        let dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+
+        // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
+        const rx = -dy;
+        const ry = dx;
+        const laneOff = road.oneWay ? 0 : clamp(curr.w * 0.25, 16, 44);
+        const lx = curr.x + rx * laneOff;
+        const ly = curr.y + ry * laneOff;
+
+        if (i > 0) {
+          cumS += Math.hypot(lx - lanePts[i - 1].x, ly - lanePts[i - 1].y);
+        }
+        if (lx < minX) minX = lx;
+        if (ly < minY) minY = ly;
+        if (lx > maxX) maxX = lx;
+        if (ly > maxY) maxY = ly;
+
+        lanePts.push({
+          x: lx,
+          y: ly,
+          s: cumS,
+          tx: dx,
+          ty: dy,
+          angle: tangentToVehicleAngle(dx, dy),
+          w: curr.w,
+        });
+      }
+
+      if (cumS < 40) continue;
+
+      // Recompute clean forward tangents from the offset polyline itself
+      for (let i = 0; i < lanePts.length; i++) {
+        const a = lanePts[Math.max(0, i - 1)];
+        const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
+        const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        lanePts[i].tx = (b.x - a.x) / d;
+        lanePts[i].ty = (b.y - a.y) / d;
+        lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
+      }
+
+      const lane: TrafficLane = {
+        id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}`,
+        roadId: road.id,
+        dir,
+        layer,
+        oneWay: !!road.oneWay,
+        surface: road.surface,
+        speedLimitPxS,
+        points: lanePts,
+        totalLength: cumS,
+        controls: [],
+        connections: [],
+        junctions: [],
+        minX,
+        minY,
+        maxX,
+        maxY,
+      };
+      lanes.push(lane);
+      laneById.set(lane.id, lane);
+    }
+  }
+
+  // 2. Discover intersections & connect lanes smoothly (endpoint-to-endpoint AND mid-road crossings)
+  const intersections: TrafficIntersectionHint[] = [];
+  const pushIntersectionHint = (x: number, y: number, radius: number, layer: 0 | 1) => {
+    for (const h of intersections) {
+      if (h.layer === layer && distSq(h.x, h.y, x, y) < 110 * 110) {
+        h.x = (h.x + x) * 0.5;
+        h.y = (h.y + y) * 0.5;
+        h.radius = Math.max(h.radius, radius);
+        return;
+      }
+    }
+    intersections.push({ x, y, radius, layer });
+  };
+
+  // 2a. End-of-lane connections (same-layer junctions AND ground <-> bridge ramp portals at z≈0)
+  for (const laneA of lanes) {
+    const endPt = laneA.points[laneA.points.length - 1];
+    const searchRadius = Math.max(135, endPt.w * 1.15);
+    // Bridge ramp portals are welded directly to their approach roads (never 200px away across an underpass!)
+    const rampPortalRadius = Math.min(78, Math.max(54, endPt.w * 0.55));
+
+    for (const laneB of lanes) {
+      if (laneA.id === laneB.id) continue;
+      // Avoid immediate U-turn onto opposite lane of same road unless nothing else exists (handled below)
+      if (laneA.roadId === laneB.roadId) continue;
+
+      const crossLayer = laneA.layer !== laneB.layer;
+      const effectiveRadius = crossLayer ? rampPortalRadius : searchRadius;
+      if (crossLayer) {
+        // Cross-layer transitions are ONLY allowed at ground-level bridge ramp portals:
+        //  - Leaving a bridge ramp (L1 end -> L0 ground road within tight portal radius)
+        //  - Entering a bridge ramp (L0 end -> L1 start portal ONLY, never onto an elevated mid-deck)
+        if (laneA.layer === 0 && laneB.layer === 1) {
+          const startB = laneB.points[0];
+          if (distSq(endPt.x, endPt.y, startB.x, startB.y) > effectiveRadius * effectiveRadius) {
+            continue;
+          }
+        }
+      }
+
+      // Quick AABB check
+      if (
+        endPt.x < laneB.minX - effectiveRadius ||
+        endPt.x > laneB.maxX + effectiveRadius ||
+        endPt.y < laneB.minY - effectiveRadius ||
+        endPt.y > laneB.maxY + effectiveRadius
+      ) {
+        continue;
+      }
+
+      const proj = projectPointOntoLane(laneB, endPt.x, endPt.y);
+      if (proj.dist > effectiveRadius) continue;
+      // Must leave enough runway on laneB
+      if (proj.s > laneB.totalLength - 45) continue;
+
+      // Ground -> Bridge portal must enter near the foot of the ramp (z <= 0.25), never mid-span
+      if (crossLayer && laneA.layer === 0 && laneB.layer === 1) {
+        const maxRampS = Math.min(85, laneB.totalLength * 0.22);
+        if (proj.s > maxRampS) continue;
+      }
+
+      // Reject sharp U-turns (heading nearly reversed)
+      const dot = endPt.tx * proj.tx + endPt.ty * proj.ty;
+      if (dot < -0.62) continue;
+
+      const entryS = Math.min(laneB.totalLength - 20, proj.s + Math.min(55, laneB.totalLength * 0.25));
+      const exitSample = sampleLaneAtS(laneA, Math.max(0, laneA.totalLength - 28));
+      const targetSample = sampleLaneAtS(laneB, entryS);
+      const pivotX = (endPt.x + proj.x) * 0.5;
+      const pivotY = (endPt.y + proj.y) * 0.5;
+      const { arc, length } = buildQuadraticArc(
+        exitSample.x,
+        exitSample.y,
+        pivotX,
+        pivotY,
+        targetSample.x,
+        targetSample.y,
+        8,
+      );
+
+      laneA.connections.push({
+        fromLaneId: laneA.id,
+        fromS: exitSample.s,
+        toLaneId: laneB.id,
+        toS: entryS,
+        turn: classifyTurn(exitSample.tx, exitSample.ty, targetSample.tx, targetSample.ty),
+        arc,
+        arcLength: length,
+        isMidRoad: false,
+      });
+
+      if (proj.s > 35 || Math.abs(dot) < 0.72) {
+        pushIntersectionHint(pivotX, pivotY, Math.max(endPt.w, targetSample.w) * 0.9, laneA.layer);
+      }
+    }
+  }
+
+  // 2a-bis. Mid-road ground-to-bridge ramp entries (ONLY when a layer-1 bridge ramp has no endpoint approach and tees off a continuous layer-0 road)
+  for (const bridgeLane of lanes) {
+    if (bridgeLane.layer !== 1 || bridgeLane.totalLength < 60) continue;
+    const hasIncoming = lanes.some((src) => src.connections.some((c) => c.toLaneId === bridgeLane.id));
+    if (hasIncoming) continue;
+
+    const startB = bridgeLane.points[0];
+    const rampSearch = Math.min(72, Math.max(48, startB.w * 0.52));
+
+    for (const groundLane of lanes) {
+      if (groundLane.layer !== 0 || groundLane.roadId === bridgeLane.roadId) continue;
+      if (
+        startB.x < groundLane.minX - rampSearch ||
+        startB.x > groundLane.maxX + rampSearch ||
+        startB.y < groundLane.minY - rampSearch ||
+        startB.y > groundLane.maxY + rampSearch
+      ) {
+        continue;
+      }
+      const proj = projectPointOntoLane(groundLane, startB.x, startB.y);
+      if (proj.dist > rampSearch) continue;
+      if (proj.s < 65 || proj.s > groundLane.totalLength - 65) continue;
+
+      const dot = proj.tx * startB.tx + proj.ty * startB.ty;
+      if (dot < -0.58) continue;
+
+      const fromS = Math.max(20, proj.s - 48);
+      const toS = Math.min(bridgeLane.totalLength - 20, 48);
+      const dup = groundLane.connections.some(
+        (c) => c.toLaneId === bridgeLane.id && Math.abs(c.fromS - fromS) < 110,
+      );
+      if (dup) continue;
+
+      const pFrom = sampleLaneAtS(groundLane, fromS);
+      const pTo = sampleLaneAtS(bridgeLane, toS);
+      const pivotX = (proj.x + startB.x) * 0.5;
+      const pivotY = (proj.y + startB.y) * 0.5;
+      const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+      groundLane.connections.push({
+        fromLaneId: groundLane.id,
+        fromS,
+        toLaneId: bridgeLane.id,
+        toS,
+        turn: classifyTurn(pFrom.tx, pFrom.ty, pTo.tx, pTo.ty),
+        arc,
+        arcLength: length,
+        isMidRoad: true,
+      });
+    }
+  }
+
+  // 2b. Mid-road T-junctions & 4-way crossroads (segment-segment crossings between distinct roads on same layer)
+  const segIntersects = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    cx: number,
+    cy: number,
+    dx: number,
+    dy: number,
+  ): { x: number; y: number; t: number; u: number } | null => {
+    const rX = bx - ax;
+    const rY = by - ay;
+    const sX = dx - cx;
+    const sY = dy - cy;
+    const denom = rX * sY - rY * sX;
+    if (Math.abs(denom) < 1e-5) return null;
+    const qpx = cx - ax;
+    const qpy = cy - ay;
+    const t = (qpx * sY - qpy * sX) / denom;
+    const u = (qpx * rY - qpy * rX) / denom;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+      return { x: ax + t * rX, y: ay + t * rY, t, u };
+    }
+    return null;
+  };
+
+  for (let i = 0; i < lanes.length; i++) {
+    const laneA = lanes[i];
+    for (let j = i + 1; j < lanes.length; j++) {
+      const laneB = lanes[j];
+      if (laneA.layer !== laneB.layer || laneA.roadId === laneB.roadId) continue;
+      if (
+        laneA.maxX < laneB.minX - 60 ||
+        laneA.minX > laneB.maxX + 60 ||
+        laneA.maxY < laneB.minY - 60 ||
+        laneA.minY > laneB.maxY + 60
+      ) {
+        continue;
+      }
+
+      // Stride by 2 samples for speed while keeping full accuracy
+      const stepA = Math.max(1, Math.floor(laneA.points.length / 45));
+      const stepB = Math.max(1, Math.floor(laneB.points.length / 45));
+      let foundCrossing: { x: number; y: number; sA: number; sB: number } | null = null;
+
+      for (let a = 0; a < laneA.points.length - 1 && !foundCrossing; a += stepA) {
+        const a2 = Math.min(laneA.points.length - 1, a + stepA);
+        const pa1 = laneA.points[a];
+        const pa2 = laneA.points[a2];
+        for (let b = 0; b < laneB.points.length - 1; b += stepB) {
+          const b2 = Math.min(laneB.points.length - 1, b + stepB);
+          const pb1 = laneB.points[b];
+          const pb2 = laneB.points[b2];
+          const hit = segIntersects(pa1.x, pa1.y, pa2.x, pa2.y, pb1.x, pb1.y, pb2.x, pb2.y);
+          if (hit) {
+            foundCrossing = {
+              x: hit.x,
+              y: hit.y,
+              sA: pa1.s + (pa2.s - pa1.s) * hit.t,
+              sB: pb1.s + (pb2.s - pb1.s) * hit.u,
+            };
+            break;
+          }
+        }
+      }
+
+      if (!foundCrossing) continue;
+
+      pushIntersectionHint(foundCrossing.x, foundCrossing.y, 105, laneA.layer);
+
+      // Allow A -> B turn and B -> A turn if enough distance remains on the target lane
+      const addMidTurn = (fromLane: TrafficLane, fromCrossS: number, toLane: TrafficLane, toCrossS: number) => {
+        if (fromCrossS < 70 || toCrossS > toLane.totalLength - 85) return;
+        const fromS = Math.max(20, fromCrossS - 52);
+        const toS = Math.min(toLane.totalLength - 20, toCrossS + 52);
+        const pFrom = sampleLaneAtS(fromLane, fromS);
+        const pTo = sampleLaneAtS(toLane, toS);
+        const dot = pFrom.tx * pTo.tx + pFrom.ty * pTo.ty;
+        if (dot < -0.58) return;
+
+        // Avoid duplicate connections to same target lane near same station
+        const dup = fromLane.connections.some(
+          (c) => c.toLaneId === toLane.id && Math.abs(c.fromS - fromS) < 110,
+        );
+        if (dup) return;
+
+        const { arc, length } = buildQuadraticArc(
+          pFrom.x,
+          pFrom.y,
+          foundCrossing!.x,
+          foundCrossing!.y,
+          pTo.x,
+          pTo.y,
+          8,
+        );
+        fromLane.connections.push({
+          fromLaneId: fromLane.id,
+          fromS,
+          toLaneId: toLane.id,
+          toS,
+          turn: classifyTurn(pFrom.tx, pFrom.ty, pTo.tx, pTo.ty),
+          arc,
+          arcLength: length,
+          isMidRoad: true,
+        });
+      };
+
+      addMidTurn(laneA, foundCrossing.sA, laneB, foundCrossing.sB);
+      addMidTurn(laneB, foundCrossing.sB, laneA, foundCrossing.sA);
+    }
+  }
+
+  // 2c. Dead-end turnaround fallback: if a lane has NO end connections, allow smooth U-turn to reverse lane
+  for (const lane of lanes) {
+    const hasEndConn = lane.connections.some((c) => !c.isMidRoad);
+    if (!hasEndConn && !lane.oneWay) {
+      const oppId = `${lane.roadId}:${lane.dir > 0 ? 'rev' : 'fwd'}`;
+      const opp = laneById.get(oppId);
+      if (opp && opp.totalLength > 60) {
+        const pFrom = sampleLaneAtS(lane, Math.max(0, lane.totalLength - 20));
+        const pTo = sampleLaneAtS(opp, Math.min(opp.totalLength - 10, 26));
+        const pivotX = (pFrom.x + pTo.x) * 0.5 + pFrom.tx * 28;
+        const pivotY = (pFrom.y + pTo.y) * 0.5 + pFrom.ty * 28;
+        const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+        lane.connections.push({
+          fromLaneId: lane.id,
+          fromS: pFrom.s,
+          toLaneId: opp.id,
+          toS: pTo.s,
+          turn: 'left',
+          arc,
+          arcLength: length,
+          isMidRoad: false,
+        });
+      }
+    }
+    lane.connections.sort((a, b) => a.fromS - b.fromS);
+  }
+
+  // 3. Index traffic lights, STOP/YIELD/speed-30 signs, crosswalks, and roundabouts onto lanes
+  for (const o of worldObjects) {
+    if (o.type === 'traffic_light') {
+      const group: 0 | 1 = o.params?.group === 1 ? 1 : 0;
+      const approach = computeControlApproachTangent(o);
+
+      let bestLane: TrafficLane | null = null;
+      let bestScore = Infinity;
+      let bestProj: ReturnType<typeof projectPointOntoLane> | null = null;
+
+      for (const lane of lanes) {
+        if (lane.layer !== 0) continue;
+        if (
+          o.x < lane.minX - 140 ||
+          o.x > lane.maxX + 140 ||
+          o.y < lane.minY - 140 ||
+          o.y > lane.maxY + 140
+        ) {
+          continue;
+        }
+        const proj = projectPointOntoLane(lane, o.x, o.y);
+        if (proj.dist > Math.max(92, lane.points[0].w * 0.95)) continue;
+        if (approach) {
+          const dot = proj.tx * approach.tx + proj.ty * approach.ty;
+          if (dot < 0.45) continue;
+        }
+        const score = proj.dist;
+        if (score < bestScore) {
+          bestScore = score;
+          bestLane = lane;
+          bestProj = proj;
+        }
+      }
+
+      if (bestLane && bestProj) {
+        // Painted white STOP bar in WorldObjects is 6px upstream of the signal post; stop just behind it
+        const stopS = Math.max(10, bestProj.s - 10);
+        const stopPt = sampleLaneAtS(bestLane, stopS);
+        bestLane.controls.push({
+          id: o.id,
+          kind: 'traffic_light',
+          s: stopS,
+          x: stopPt.x,
+          y: stopPt.y,
+          group,
+          zoneLength: 26,
+        });
+        pushIntersectionHint(o.x, o.y, 110, 0);
+      }
+    } else if (o.type === 'sign') {
+      const variant = String(o.variant ?? o.params?.variant ?? '');
+      if (variant !== 'stop' && variant !== 'yield' && variant !== 'speed_30') continue;
+
+      const approach = computeControlApproachTangent(o);
+      for (const lane of lanes) {
+        if (lane.layer !== 0) continue;
+        if (
+          o.x < lane.minX - 110 ||
+          o.x > lane.maxX + 110 ||
+          o.y < lane.minY - 110 ||
+          o.y > lane.maxY + 110
+        ) {
+          continue;
+        }
+        const proj = projectPointOntoLane(lane, o.x, o.y);
+        if (proj.dist > Math.max(85, lane.points[0].w * 0.85)) continue;
+
+        if (approach) {
+          const dot = proj.tx * approach.tx + proj.ty * approach.ty;
+          if (dot < 0.45) continue;
+        } else {
+          // Road signs stand on the right curb of the lane they govern
+          const rx = -proj.ty;
+          const ry = proj.tx;
+          const sideDot = (o.x - proj.x) * rx + (o.y - proj.y) * ry;
+          if (sideDot < -12) continue;
+        }
+
+        const ctrlS = Math.max(10, proj.s - (variant === 'speed_30' ? 0 : 28));
+        const pt = sampleLaneAtS(lane, ctrlS);
+        lane.controls.push({
+          id: `${o.id}:${lane.id}`,
+          kind: variant,
+          s: ctrlS,
+          x: pt.x,
+          y: pt.y,
+          zoneLength: variant === 'speed_30' ? 320 : 28,
+          speedLimitPxS: variant === 'speed_30' ? 68 : undefined,
+        });
+      }
+    } else if (o.type === 'crosswalk') {
+      for (const lane of lanes) {
+        if (lane.layer !== 0) continue;
+        if (
+          o.x < lane.minX - 100 ||
+          o.x > lane.maxX + 100 ||
+          o.y < lane.minY - 100 ||
+          o.y > lane.maxY + 100
+        ) {
+          continue;
+        }
+        const proj = projectPointOntoLane(lane, o.x, o.y);
+        if (proj.dist > Math.max(70, o.w * 0.65)) continue;
+        const pt = sampleLaneAtS(lane, proj.s);
+        lane.controls.push({
+          id: `${o.id}:${lane.id}`,
+          kind: 'crosswalk',
+          s: Math.max(0, proj.s - 34),
+          x: pt.x,
+          y: pt.y,
+          zoneLength: 82,
+          speedLimitPxS: 76,
+        });
+      }
+    } else if (o.type === 'roundabout') {
+      const r = Math.max(o.w, o.h) * 0.5 + 36;
+      pushIntersectionHint(o.x, o.y, r + 40, 0);
+      for (const lane of lanes) {
+        if (lane.layer !== 0) continue;
+        if (
+          o.x < lane.minX - r - 60 ||
+          o.x > lane.maxX + r + 60 ||
+          o.y < lane.minY - r - 60 ||
+          o.y > lane.maxY + r + 60
+        ) {
+          continue;
+        }
+        const proj = projectPointOntoLane(lane, o.x, o.y);
+        if (proj.dist > r + 48) continue;
+        const pt = sampleLaneAtS(lane, proj.s);
+        lane.controls.push({
+          id: `${o.id}:${lane.id}`,
+          kind: 'roundabout',
+          s: Math.max(0, proj.s - r * 0.7),
+          x: pt.x,
+          y: pt.y,
+          zoneLength: r * 1.6,
+          speedLimitPxS: 74,
+        });
+      }
+    }
+  }
+
+  for (const lane of lanes) {
+    lane.controls.sort((a, b) => a.s - b.s);
+    // Ensure mid-road turns at controlled junctions never trigger BEFORE the stop/yield line
+    for (const conn of lane.connections) {
+      if (!conn.isMidRoad) continue;
+      for (const ctrl of lane.controls) {
+        if (
+          (ctrl.kind === 'traffic_light' || ctrl.kind === 'stop' || ctrl.kind === 'yield') &&
+          conn.fromS >= ctrl.s - 45 &&
+          conn.fromS < ctrl.s + 14
+        ) {
+          conn.fromS = Math.min(lane.totalLength - 10, ctrl.s + 14);
+          // Re-anchor the first waypoint of the arc cleanly to the adjusted fromS
+          if (conn.arc.length >= 2) {
+            const pNew = sampleLaneAtS(lane, conn.fromS);
+            conn.arc[0] = { x: pNew.x, y: pNew.y };
+            let rebuiltLen = 0;
+            for (let k = 0; k < conn.arc.length - 1; k++) {
+              rebuiltLen += Math.hypot(
+                conn.arc[k + 1].x - conn.arc[k].x,
+                conn.arc[k + 1].y - conn.arc[k].y,
+              );
+            }
+            conn.arcLength = Math.max(1, rebuiltLen);
+          }
+        }
+      }
+    }
+    lane.connections.sort((a, b) => a.fromS - b.fromS);
+
+    // Group mid-road & end-of-lane connections into unified JunctionGroups so each vehicle
+    // decides ONCE per intersection among ALL legal directions (straight / left / right)
+    // instead of prematurely locking onto whichever turn's fromS arrives first.
+    const buildGroup = (
+      id: string,
+      isEndOfLane: boolean,
+      conns: LaneConnection[],
+    ): JunctionGroup => {
+      let minS = Infinity;
+      let maxS = -Infinity;
+      let sumX = 0;
+      let sumY = 0;
+      for (const c of conns) {
+        if (c.fromS < minS) minS = c.fromS;
+        if (c.fromS > maxS) maxS = c.fromS;
+        const midPt = c.arc[Math.floor(c.arc.length * 0.5)] ?? c.arc[0];
+        if (midPt) {
+          sumX += midPt.x;
+          sumY += midPt.y;
+        }
+      }
+      const entryS = Number.isFinite(minS) ? minS : Math.max(0, lane.totalLength - 28);
+      const entryPose = sampleLaneAtS(lane, entryS);
+      let centerX = conns.length > 0 ? sumX / conns.length : entryPose.x + entryPose.tx * 52;
+      let centerY = conns.length > 0 ? sumY / conns.length : entryPose.y + entryPose.ty * 52;
+      let radius = Math.max(85, entryPose.w * 0.85);
+
+      // Snap center to the closest pre-indexed intersection hint on the same layer if nearby
+      for (const h of intersections) {
+        if (h.layer !== lane.layer) continue;
+        if (distSq(h.x, h.y, centerX, centerY) < 120 * 120) {
+          centerX = h.x;
+          centerY = h.y;
+          radius = Math.max(radius, h.radius);
+          break;
+        }
+      }
+
+      // Match governing control point (priority: traffic_light > stop > yield > uncontrolled)
+      let controlKind: JunctionControlKind = 'uncontrolled';
+      let lightGroup: 0 | 1 | undefined;
+      let yieldLineS = Math.max(0, entryS - 18);
+      const prio = (k: JunctionControlKind): number =>
+        k === 'traffic_light' ? 3 : k === 'stop' ? 2 : k === 'yield' ? 1 : 0;
+
+      for (const ctrl of lane.controls) {
+        if (ctrl.kind !== 'traffic_light' && ctrl.kind !== 'stop' && ctrl.kind !== 'yield') {
+          continue;
+        }
+        if (ctrl.s >= entryS - 125 && ctrl.s <= maxS + 30) {
+          if (prio(ctrl.kind) > prio(controlKind)) {
+            controlKind = ctrl.kind;
+            lightGroup = ctrl.group;
+            yieldLineS = ctrl.s;
+          }
+        }
+      }
+
+      const canContinueStraight = !isEndOfLane && maxS < lane.totalLength - 90;
+
+      return {
+        id,
+        isEndOfLane,
+        entryS,
+        centerX,
+        centerY,
+        radius,
+        canContinueStraight,
+        controlKind,
+        lightGroup,
+        yieldLineS,
+        connections: conns,
+      };
+    };
+
+    const midConns = lane.connections.filter((c) => c.isMidRoad);
+    const midClusters: LaneConnection[][] = [];
+    for (const c of midConns) {
+      const last = midClusters[midClusters.length - 1];
+      if (last && c.fromS - last[0].fromS <= 115) {
+        last.push(c);
+      } else {
+        midClusters.push([c]);
+      }
+    }
+    for (let idx = 0; idx < midClusters.length; idx++) {
+      lane.junctions.push(buildGroup(`${lane.id}:j${idx}`, false, midClusters[idx]));
+    }
+
+    const endConns = lane.connections.filter((c) => !c.isMidRoad);
+    if (endConns.length > 0) {
+      lane.junctions.push(buildGroup(`${lane.id}:end`, true, endConns));
+    }
+    lane.junctions.sort((a, b) => a.entryS - b.entryS);
+  }
+
+  // 4. Extract world resource spots (gas stations, supermarkets, civic/public parking)
+  const resources = extractTrafficResources(worldObjects, lanes);
+
+  return {
+    lanes,
+    laneById,
+    resources,
+    intersections,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// World Resource Extraction (Gas Stations & Unoccupied Parking Stalls)
+// ----------------------------------------------------------------------------
+
+function findNearestGroundLane(
+  lanes: ReadonlyArray<TrafficLane>,
+  x: number,
+  y: number,
+  maxDist: number = 420,
+  preferTx?: number,
+  preferTy?: number,
+): { lane: TrafficLane; s: number; dist: number } | null {
+  let best: { lane: TrafficLane; s: number; dist: number; score: number } | null = null;
+  for (const lane of lanes) {
+    if (lane.layer !== 0) continue;
+    if (
+      x < lane.minX - maxDist ||
+      x > lane.maxX + maxDist ||
+      y < lane.minY - maxDist ||
+      y > lane.maxY + maxDist
+    ) {
+      continue;
+    }
+    const proj = projectPointOntoLane(lane, x, y);
+    if (proj.dist > maxDist) continue;
+    let score = proj.dist;
+    if (preferTx !== undefined && preferTy !== undefined) {
+      const dot = proj.tx * preferTx + proj.ty * preferTy;
+      score -= dot * 40;
+    }
+    if (!best || score < best.score) {
+      best = { lane, s: proj.s, dist: proj.dist, score };
+    }
+  }
+  return best ? { lane: best.lane, s: best.s, dist: best.dist } : null;
+}
+
+/**
+ * Pure mirror of `getGasCanopyCore()` in WorldObjects.ts so AI vehicles align
+ * pixel-perfectly with the painted LIGEIROS / PESADOS fuel lanes.
+ */
+function extractGasStationSpots(
+  o: TrafficWorldObjectLike,
+  lanes: ReadonlyArray<TrafficLane>,
+): TrafficResourceSpot[] {
+  const spots: TrafficResourceSpot[] = [];
+  const rawAccess = o.params?.accessSide;
+  const accessSide: 'top' | 'bottom' | 'left' | 'right' =
+    rawAccess === 'top' || rawAccess === 'bottom' || rawAccess === 'left' || rawAccess === 'right'
+      ? rawAccess
+      : o.h > o.w
+        ? 'right'
+        : 'bottom';
+
+  let extraRot = 0;
+  if (accessSide === 'top') extraRot = Math.PI;
+  else if (accessSide === 'right') extraRot = -Math.PI / 2;
+  else if (accessSide === 'left') extraRot = Math.PI / 2;
+
+  const frameAngle = (o.angle || 0) + extraRot;
+  const swapped = accessSide === 'left' || accessSide === 'right';
+  const spanW = swapped ? o.h : o.w;
+  const depthH = swapped ? o.w : o.h;
+  const halfSpan = spanW / 2;
+  const halfDepth = depthH / 2;
+
+  const isHighway = spanW >= 780 && depthH >= 560;
+  const marginX = isHighway ? 90 : 34;
+  const padTop = isHighway ? 26 : 16;
+  const padBottom = isHighway ? 24 : 18;
+  const deckLeft = -halfSpan + marginX;
+  const deckRight = halfSpan - marginX;
+  const deckTop = -halfDepth + padTop;
+  const deckBottom = halfDepth - padBottom;
+  const deckH = deckBottom - deckTop;
+
+  const shopH = isHighway ? Math.min(138, Math.max(96, deckH * 0.24)) : Math.min(92, Math.max(66, deckH * 0.25));
+  const shopBottom = deckTop + shopH;
+  const forecourtTop = shopBottom + (isHighway ? 16 : 10);
+  const forecourtBottom = deckBottom - (isHighway ? 14 : 10);
+  const forecourtH = forecourtBottom - forecourtTop;
+
+  const laneSpecs: Array<{ yLocal: number; heavy: boolean }> = [];
+  if (isHighway) {
+    const island1Y = forecourtTop + forecourtH * 0.28;
+    const island2Y = forecourtTop + forecourtH * 0.72;
+    laneSpecs.push({ yLocal: (forecourtTop + island1Y) * 0.5, heavy: false });
+    laneSpecs.push({ yLocal: (island1Y + island2Y) * 0.5, heavy: false });
+    laneSpecs.push({ yLocal: (island2Y + forecourtBottom) * 0.5, heavy: true });
+  } else {
+    const islandY = forecourtTop + forecourtH * 0.5;
+    laneSpecs.push({ yLocal: (forecourtTop + islandY) * 0.5, heavy: false });
+    laneSpecs.push({ yLocal: (islandY + forecourtBottom) * 0.5, heavy: true });
+  }
+
+  const cosA = Math.cos(frameAngle);
+  const sinA = Math.sin(frameAngle);
+  const toWorld = (lx: number, ly: number) => ({
+    x: o.x + lx * cosA - ly * sinA,
+    y: o.y + lx * sinA + ly * cosA,
+  });
+
+  // Drive through from deckLeft -> center -> deckRight
+  const dirTx = cosA;
+  const dirTy = sinA;
+  const stopAngle = tangentToVehicleAngle(dirTx, dirTy);
+
+  laneSpecs.forEach((ls, idx) => {
+    const entry = toWorld(deckLeft - 24, ls.yLocal);
+    const stop = toWorld(0, ls.yLocal);
+    const exit = toWorld(deckRight + 24, ls.yLocal);
+
+    const attach = findNearestGroundLane(lanes, entry.x, entry.y, 480, dirTx, dirTy);
+    const rejoin = findNearestGroundLane(lanes, exit.x, exit.y, 480, dirTx, dirTy);
+    if (!attach || !rejoin) return;
+
+    spots.push({
+      id: `gas:${o.id}:${idx}`,
+      objectId: o.id,
+      kind: 'gas_station',
+      entryX: entry.x,
+      entryY: entry.y,
+      stopX: stop.x,
+      stopY: stop.y,
+      stopAngle,
+      exitX: exit.x,
+      exitY: exit.y,
+      driveThrough: true,
+      heavyOnly: ls.heavy,
+      lightOnly: !ls.heavy,
+      attachLaneId: attach.lane.id,
+      attachS: attach.s,
+      rejoinLaneId: rejoin.lane.id,
+      rejoinS: rejoin.s,
+    });
+  });
+
+  return spots;
+}
+
+/**
+ * Pure mirror of `getBuildingApronExtent` + `drawParkingRow` deterministic
+ * empty bays in WorldObjects.ts so AI vehicles park ONLY in visibly empty stalls.
+ */
+function extractBuildingParkingSpots(
+  o: TrafficWorldObjectLike,
+  lanes: ReadonlyArray<TrafficLane>,
+): TrafficResourceSpot[] {
+  const spots: TrafficResourceSpot[] = [];
+  const v = String(o.variant ?? o.params?.variant ?? 'commercial');
+  const hasParking = o.params?.exteriorParking === true;
+  const hasGarage = o.params?.garage === true;
+
+  let front = 0;
+  let side = 10;
+  if (v === 'police_station') {
+    front = 94 + (hasParking ? 68 : 0);
+  } else if (v === 'hospital') {
+    front = 98 + (hasParking ? 82 : 0);
+  } else if (v === 'hypermarket') {
+    front = 188;
+    side = 16;
+  } else if (hasParking) {
+    front = hasGarage ? 126 : 118;
+    side = 12;
+  } else {
+    return spots;
+  }
+
+  const halfW = o.w / 2;
+  const halfH = o.h / 2;
+  const fullLeft = -halfW - side;
+  const fullW = o.w + side * 2;
+  const frontY = halfH;
+
+  const cosA = Math.cos(o.angle || 0);
+  const sinA = Math.sin(o.angle || 0);
+  const toWorld = (lx: number, ly: number) => ({
+    x: o.x + lx * cosA - ly * sinA,
+    y: o.y + lx * sinA + ly * cosA,
+  });
+
+  // Vehicle parked nose-in faces local -Y (towards building facade)
+  const noseTx = sinA;
+  const noseTy = -cosA;
+  const noseAngle = tangentToVehicleAngle(noseTx, noseTy);
+
+  const num = parseInt(o.id.replace(/\D/g, ''), 10) || 1;
+  const rnd = (k: number) => {
+    const s = Math.sin(num * 12.9898 + k * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  const addParkingRowEmptyStalls = (
+    leftX: number,
+    topY: number,
+    totalW: number,
+    bayDepth: number,
+    aisleH: number,
+    seedOffset: number,
+    allowDisabled: boolean,
+    kind: TrafficResourceKind,
+  ) => {
+    const bayW = 42;
+    const count = Math.max(2, Math.floor((totalW - 16) / bayW));
+    const usedW = count * bayW;
+    const startX = leftX + (totalW - usedW) / 2;
+
+    for (let i = 0; i < count; i++) {
+      // Skip disabled bay (i=0) and skip slots already painted with static cars!
+      if (allowDisabled && count >= 4 && i === 0) continue;
+      const isStaticEmpty = rnd(seedOffset + i * 7 + 1) < 0.42;
+      if (!isStaticEmpty) continue;
+
+      const bayCx = startX + (i + 0.5) * bayW;
+      const bayCy = topY + bayDepth * 0.56;
+      const aisleCy = topY + bayDepth + Math.max(24, aisleH * 0.55);
+
+      const entry = toWorld(bayCx, aisleCy);
+      const stop = toWorld(bayCx, bayCy);
+      const exit = toWorld(bayCx, aisleCy + 16);
+
+      const attach = findNearestGroundLane(lanes, entry.x, entry.y, 400);
+      if (!attach) continue;
+
+      spots.push({
+        id: `bpark:${o.id}:${seedOffset}:${i}`,
+        objectId: o.id,
+        kind,
+        entryX: entry.x,
+        entryY: entry.y,
+        stopX: stop.x,
+        stopY: stop.y,
+        stopAngle: noseAngle,
+        exitX: exit.x,
+        exitY: exit.y,
+        driveThrough: false,
+        heavyOnly: false,
+        lightOnly: true,
+        attachLaneId: attach.lane.id,
+        attachS: attach.s,
+        rejoinLaneId: attach.lane.id,
+        rejoinS: Math.min(attach.lane.totalLength - 10, attach.s + 24),
+      });
+    }
+  };
+
+  // Special civic emergency bays
+  if (v === 'police_station') {
+    const bayW = 44;
+    const bayH = 66;
+    const rightBayX = halfW - 14 - bayW;
+    const stop = toWorld(rightBayX + bayW * 0.5, frontY + 12 + bayH * 0.5);
+    const entry = toWorld(rightBayX + bayW * 0.5, frontY + 104);
+    const attach = findNearestGroundLane(lanes, entry.x, entry.y, 420);
+    if (attach) {
+      spots.push({
+        id: `policebay:${o.id}`,
+        objectId: o.id,
+        kind: 'police_parking',
+        entryX: entry.x,
+        entryY: entry.y,
+        stopX: stop.x,
+        stopY: stop.y,
+        stopAngle: noseAngle,
+        exitX: entry.x,
+        exitY: entry.y,
+        driveThrough: false,
+        heavyOnly: false,
+        lightOnly: true,
+        preferredKind: 'police',
+        attachLaneId: attach.lane.id,
+        attachS: attach.s,
+        rejoinLaneId: attach.lane.id,
+        rejoinS: Math.min(attach.lane.totalLength - 10, attach.s + 24),
+      });
+    }
+    if (hasParking) {
+      addParkingRowEmptyStalls(fullLeft, frontY + 94, fullW, 54, 12, 53, false, 'police_parking');
+    }
+  } else if (v === 'hospital') {
+    // Dedicated emergency ambulance bay right in front of the red cross entrance
+    const ambStop = toWorld(0, frontY + 52);
+    const ambEntry = toWorld(-58, frontY + 96);
+    const ambExit = toWorld(58, frontY + 96);
+    const attach = findNearestGroundLane(lanes, ambEntry.x, ambEntry.y, 420);
+    if (attach) {
+      spots.push({
+        id: `hospbay:${o.id}`,
+        objectId: o.id,
+        kind: 'hospital_parking',
+        entryX: ambEntry.x,
+        entryY: ambEntry.y,
+        stopX: ambStop.x,
+        stopY: ambStop.y,
+        stopAngle: tangentToVehicleAngle(cosA, sinA),
+        exitX: ambExit.x,
+        exitY: ambExit.y,
+        driveThrough: true,
+        heavyOnly: false,
+        lightOnly: true,
+        preferredKind: 'ambulance',
+        attachLaneId: attach.lane.id,
+        attachS: attach.s,
+        rejoinLaneId: attach.lane.id,
+        rejoinS: Math.min(attach.lane.totalLength - 10, attach.s + 30),
+      });
+    }
+    if (hasParking) {
+      addParkingRowEmptyStalls(fullLeft, frontY + 98, fullW, 66, 16, 67, true, 'hospital_parking');
+    }
+  } else if (v === 'hypermarket') {
+    const row1Top = frontY + 26;
+    addParkingRowEmptyStalls(fullLeft, row1Top, fullW, 66, 34, 191, true, 'supermarket_parking');
+    const row2Top = row1Top + 100;
+    const row2Rem = frontY + front - row2Top;
+    if (row2Rem >= 68) {
+      addParkingRowEmptyStalls(
+        fullLeft,
+        row2Top,
+        fullW,
+        Math.min(62, row2Rem * 0.68),
+        row2Rem - Math.min(62, row2Rem * 0.68),
+        229,
+        false,
+        'supermarket_parking',
+      );
+    }
+  } else if (hasParking) {
+    const sidewalkH = 18;
+    const lotTop = frontY + sidewalkH;
+    const lotH = front - sidewalkH;
+    const kind: TrafficResourceKind =
+      v === 'supermarket' ? 'supermarket_parking' : 'civic_parking';
+    if (!hasGarage) {
+      const bayD = Math.min(76, lotH * 0.56);
+      const aisleH = lotH - bayD;
+      addParkingRowEmptyStalls(fullLeft, lotTop, fullW, bayD, aisleH, 101, true, kind);
+    } else {
+      const rampW = Math.min(92, Math.max(66, o.w * 0.27));
+      const rampX = halfW + side - rampW - 6;
+      const parkW = rampX - fullLeft - 4;
+      const bayD = Math.min(78, lotH * 0.57);
+      const aisleH = lotH - bayD;
+      if (parkW >= 92) {
+        addParkingRowEmptyStalls(fullLeft, lotTop, parkW, bayD, aisleH, 127, true, kind);
+      }
+    }
+  }
+
+  return spots;
+}
+
+/** Pure mirror of `parking_lot` empty slots in WorldObjects.ts. */
+function extractParkingLotSpots(
+  o: TrafficWorldObjectLike,
+  lanes: ReadonlyArray<TrafficLane>,
+): TrafficResourceSpot[] {
+  const spots: TrafficResourceSpot[] = [];
+  const along = Math.max(o.w, o.h);
+  const depth = Math.min(o.w, o.h);
+  const horizontal = o.w >= o.h;
+  if (depth / 2 - 14 < 56) return spots;
+
+  const slot = 100;
+  const slots = Math.floor(along / slot);
+  if (slots < 1) return spots;
+  const start = -along / 2 + (along - slots * slot) / 2 + slot;
+  const x0 = o.x - o.w / 2;
+  const y0 = o.y - o.h / 2;
+
+  const num = parseInt(o.id.replace(/\D/g, ''), 10) || 0;
+  const rnd = (k: number) => {
+    const s = Math.sin(num * 12.9898 + k * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  for (let k = 0; k < slots; k++) {
+    const centre = start + k * slot - slot / 2;
+    const fillRoll = rnd(k * 3 + 1);
+    const hasStaticCars = o.params?.cars !== false && depth / 2 - 14 >= 72;
+    const topEmpty = !hasStaticCars || fillRoll < 0.28;
+    const botEmpty = !hasStaticCars || fillRoll < 0.28 || rnd(k * 3 + 5) <= 0.3;
+
+    const addSlot = (side: 0 | 1) => {
+      const stopX = horizontal ? o.x + centre : x0 + depth * (side === 0 ? 0.27 : 0.73);
+      const stopY = horizontal ? y0 + depth * (side === 0 ? 0.27 : 0.73) : o.y + centre;
+      const entryX = horizontal ? o.x + centre : o.x;
+      const entryY = horizontal ? o.y : o.y + centre;
+      // Face horizontally when horizontal lot, vertically when vertical lot
+      const stopAngle = horizontal ? (side === 0 ? Math.PI / 2 : -Math.PI / 2) : side === 0 ? 0 : Math.PI;
+
+      const attach = findNearestGroundLane(lanes, entryX, entryY, 440);
+      if (!attach) return;
+
+      spots.push({
+        id: `lot:${o.id}:${k}:${side}`,
+        objectId: o.id,
+        kind: 'public_parking',
+        entryX,
+        entryY,
+        stopX,
+        stopY,
+        stopAngle,
+        exitX: entryX,
+        exitY: entryY,
+        driveThrough: false,
+        heavyOnly: false,
+        lightOnly: true,
+        attachLaneId: attach.lane.id,
+        attachS: attach.s,
+        rejoinLaneId: attach.lane.id,
+        rejoinS: Math.min(attach.lane.totalLength - 10, attach.s + 22),
+      });
+    };
+
+    if (topEmpty) addSlot(0);
+    if (botEmpty) addSlot(1);
+  }
+
+  return spots;
+}
+
+export function extractTrafficResources(
+  worldObjects: ReadonlyArray<TrafficWorldObjectLike>,
+  lanes: ReadonlyArray<TrafficLane>,
+): TrafficResourceSpot[] {
+  const spots: TrafficResourceSpot[] = [];
+  for (const o of worldObjects) {
+    if (o.type === 'gas_canopy') {
+      spots.push(...extractGasStationSpots(o, lanes));
+    } else if (o.type === 'building') {
+      spots.push(...extractBuildingParkingSpots(o, lanes));
+    } else if (o.type === 'parking_lot') {
+      spots.push(...extractParkingLotSpots(o, lanes));
+    }
+  }
+  return spots;
+}
+
+// ----------------------------------------------------------------------------
+// Wide-Turn Swept-Path Prediction for Heavy Trucks + Trailers / Bitrens
+// ----------------------------------------------------------------------------
+
+/**
+ * Predicts the swept corridor of the player's tractor + trailer(s), widening
+ * laterally whenever the truck is steering significantly, articulated, or
+ * swinging through an intersection so oncoming AI traffic anticipates the
+ * truck crossing the center line.
+ */
+export function buildPlayerWideTurnEnvelope(
+  rig: PlayerRigTelemetry,
+  intersections: ReadonlyArray<TrafficIntersectionHint>,
+): WideTurnEnvelope {
+  const absSteer = Math.abs(rig.currentSteerAngle);
+  const speed = Math.hypot(rig.vx, rig.vy);
+  const hasTrailer = rig.trailer !== null;
+  const trailerLen = (rig.trailer?.length ?? 0) + (rig.pupTrailer?.length ?? 0) * 0.7;
+
+  // Measure tractor-trailer articulation angle (off-tracking indicator)
+  let artRad = 0;
+  if (rig.trailer) {
+    artRad = Math.abs(angleDiff(rig.angle, rig.trailer.angle));
+  }
+  if (rig.pupTrailer && rig.trailer) {
+    artRad = Math.max(artRad, Math.abs(angleDiff(rig.trailer.angle, rig.pupTrailer.angle)));
+  }
+
+  // Check proximity to any same-layer intersection
+  let nearIntersection = false;
+  for (const inter of intersections) {
+    if (inter.layer !== rig.layer) continue;
+    const d2 = distSq(rig.x, rig.y, inter.x, inter.y);
+    const r = inter.radius + 150;
+    if (d2 <= r * r) {
+      nearIntersection = true;
+      break;
+    }
+  }
+
+  const isMoving = speed > 6 || Math.abs(rig.vLong) > 6;
+  const isWideTurning =
+    isMoving &&
+    (absSteer > 0.12 ||
+      artRad > 0.14 ||
+      (hasTrailer && nearIntersection && (absSteer > 0.06 || speed > 10)) ||
+      rig.vLong < -4);
+
+  const discs: SweptDisc[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const pushDisc = (x: number, y: number, radius: number, swingWeight: number) => {
+    discs.push({ x, y, radius, swingWeight });
+    if (x - radius < minX) minX = x - radius;
+    if (y - radius < minY) minY = y - radius;
+    if (x + radius > maxX) maxX = x + radius;
+    if (y + radius > maxY) maxY = y + radius;
+  };
+
+  // Current physical footprint discs for tractor + trailer + pup
+  const addSegmentDiscs = (seg: PlayerRigSegment, extraMargin: number, swingWeight: number) => {
+    const fwd = vehicleForward(seg.angle);
+    const halfL = seg.length * 0.5;
+    const r = seg.width * 0.56 + extraMargin;
+    const steps = seg.length > 90 ? 3 : 2;
+    for (let i = 0; i < steps; i++) {
+      const frac = -0.68 + (1.36 * i) / (steps - 1);
+      pushDisc(seg.x + fwd.x * halfL * frac, seg.y + fwd.y * halfL * frac, r, swingWeight);
+    }
+  };
+
+  const baseSwing = clamp(absSteer / 0.42 + artRad / 0.5 + (nearIntersection && hasTrailer ? 0.35 : 0), 0, 1);
+
+  addSegmentDiscs(
+    { x: rig.x, y: rig.y, angle: rig.angle, width: rig.width, length: rig.length },
+    isWideTurning ? 12 : 4,
+    baseSwing,
+  );
+  if (rig.trailer) {
+    addSegmentDiscs(rig.trailer, isWideTurning ? 14 : 5, Math.max(baseSwing, 0.45));
+  }
+  if (rig.pupTrailer) {
+    addSegmentDiscs(rig.pupTrailer, isWideTurning ? 16 : 6, Math.max(baseSwing, 0.55));
+  }
+
+  // Forward (or reversing) kinematic bicycle arc prediction (only while actually moving!)
+  if (isWideTurning || speed > 14) {
+    const dirSign = rig.vLong < -4 ? -1 : 1;
+    // Project smoothly ahead while moving through a wide turn so oncoming cars stop early
+    const projSpeed = Math.max(Math.abs(rig.vLong), isWideTurning ? 64 : 35);
+    const totalHorizonSec = isWideTurning ? (hasTrailer ? 2.4 : 1.8) : 1.1;
+    const steps = 6;
+    const stepDt = totalHorizonSec / steps;
+
+    let simX = rig.x;
+    let simY = rig.y;
+    let simAng = rig.angle;
+    const wb = Math.max(36, rig.wheelbase);
+    const tanSteer = Math.tan(clamp(rig.currentSteerAngle, -0.62, 0.62));
+
+    for (let i = 1; i <= steps; i++) {
+      const ds = dirSign * projSpeed * stepDt;
+      const dAng = (ds / wb) * tanSteer;
+      simAng += dAng * 0.5;
+      simX += Math.sin(simAng) * ds;
+      simY += -Math.cos(simAng) * ds;
+      simAng += dAng * 0.5;
+
+      // Extra lateral swept clearance for trailer off-tracking & wide nose swing across opposing lane
+      const tNorm = i / steps;
+      const offTrackMargin =
+        (hasTrailer ? Math.min(44, trailerLen * 0.14 * (Math.abs(tanSteer) + artRad * 0.6)) : 12 * Math.abs(tanSteer)) *
+        (0.45 + 0.55 * tNorm);
+      const discRadius = rig.width * 0.62 + offTrackMargin + (nearIntersection ? 10 : 0);
+
+      // Offset slightly toward the inside of the turn where trailer axles cut across
+      const right = vehicleRight(simAng);
+      const insideShift = hasTrailer ? Math.sign(rig.currentSteerAngle) * offTrackMargin * 0.32 : 0;
+
+      pushDisc(
+        simX + right.x * insideShift,
+        simY + right.y * insideShift,
+        discRadius,
+        clamp(baseSwing * (0.7 + 0.3 * tNorm), 0.25, 1),
+      );
+    }
+  }
+
+  return {
+    active: discs.length > 0,
+    isWideTurning,
+    layer: rig.layer,
+    tractorX: rig.x,
+    tractorY: rig.y,
+    tractorAngle: rig.angle,
+    discs,
+    minX,
+    minY,
+    maxX,
+    maxY,
+  };
+}
+
+/**
+ * Evaluates whether an AI vehicle should yield early and edge toward the right
+ * shoulder to accommodate the player truck's wide-turn swept path.
+ */
+export function evaluateWideTurnYield(
+  aiX: number,
+  aiY: number,
+  aiAngle: number,
+  aiHalfLen: number,
+  aiHalfW: number,
+  aiLayer: 0 | 1,
+  envelope: WideTurnEnvelope,
+): WideTurnYieldDecision {
+  if (!envelope.active || !envelope.isWideTurning || aiLayer !== envelope.layer) {
+    return { shouldYield: false, stopDistancePx: Infinity, shoulderOffsetPx: 0, urgency: 0 };
+  }
+
+  const lookahead = 260;
+  // Fast AABB reject
+  if (
+    aiX + lookahead < envelope.minX ||
+    aiX - lookahead > envelope.maxX ||
+    aiY + lookahead < envelope.minY ||
+    aiY - lookahead > envelope.maxY
+  ) {
+    return { shouldYield: false, stopDistancePx: Infinity, shoulderOffsetPx: 0, urgency: 0 };
+  }
+
+  const fwd = vehicleForward(aiAngle);
+  const right = vehicleRight(aiAngle);
+  let minStopDist = Infinity;
+  let maxSwing = 0;
+
+  for (const d of envelope.discs) {
+    const rx = d.x - aiX;
+    const ry = d.y - aiY;
+    const along = rx * fwd.x + ry * fwd.y;
+    // Ignore discs behind our bumper or beyond our lookahead corridor
+    if (along < -aiHalfLen * 0.4 || along > lookahead + d.radius) continue;
+
+    const lateral = Math.abs(rx * right.x + ry * right.y);
+    const corridorHalfW = aiHalfW + d.radius + 10;
+    if (lateral <= corridorHalfW) {
+      const clearDist = Math.max(0, along - aiHalfLen - d.radius - 26);
+      if (clearDist < minStopDist) {
+        minStopDist = clearDist;
+      }
+      if (d.swingWeight > maxSwing) {
+        maxSwing = d.swingWeight;
+      }
+    }
+  }
+
+  if (!Number.isFinite(minStopDist)) {
+    return { shouldYield: false, stopDistancePx: Infinity, shoulderOffsetPx: 0, urgency: 0 };
+  }
+
+  const urgency = clamp(1 - minStopDist / 220, 0.25, 1);
+  // Gently shift right (+8..14 px) to open lane margin for the wide-turning truck
+  const shoulderOffsetPx = clamp(7 + 7 * maxSwing, 6, 14);
+  return {
+    shouldYield: true,
+    stopDistancePx: minStopDist,
+    shoulderOffsetPx,
+    urgency,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Traffic Signal & Sign Obedience Helper (Pure & Unit-Testable)
+// ----------------------------------------------------------------------------
+
+export interface TrafficControlEvalInput {
+  lane: TrafficLane;
+  currentS: number;
+  currentSpeed: number;
+  halfLength: number;
+  emergencyActive: boolean;
+  /** ID of STOP sign the vehicle has already completed a full stop for. */
+  clearedStopId: string | null;
+  getLightState: (group: 0 | 1) => 'green' | 'yellow' | 'red';
+}
+
+export interface TrafficControlEvalResult {
+  targetSpeedPxS: number;
+  mustStopAtDistPx: number | null;
+  activeStopSignId: string | null;
+  reason: 'clear' | 'red_light' | 'stop_sign' | 'yield_sign' | 'speed_zone' | 'emergency_caution';
+}
+
+/**
+ * Evaluates upcoming traffic lights, STOP/YIELD/speed_30 signs, crosswalks,
+ * and roundabouts along the vehicle's current lane.
+ */
+export function evaluateTrafficControls(input: TrafficControlEvalInput): TrafficControlEvalResult {
+  const { lane, currentS, currentSpeed, halfLength, emergencyActive, clearedStopId, getLightState } = input;
+  let targetSpeedPxS = lane.speedLimitPxS;
+  let mustStopAtDistPx: number | null = null;
+  let activeStopSignId: string | null = null;
+  let reason: TrafficControlEvalResult['reason'] = 'clear';
+
+  for (const ctrl of lane.controls) {
+    // Active zone check (speed_30, crosswalk, roundabout)
+    if (
+      (ctrl.kind === 'speed_30' || ctrl.kind === 'crosswalk' || ctrl.kind === 'roundabout') &&
+      currentS >= ctrl.s - 95 &&
+      currentS <= ctrl.s + ctrl.zoneLength
+    ) {
+      const cap = ctrl.speedLimitPxS ?? 76;
+      const effectiveCap = emergencyActive ? Math.max(cap * 1.45, 118) : cap;
+      if (effectiveCap < targetSpeedPxS) {
+        targetSpeedPxS = effectiveCap;
+        if (reason === 'clear') reason = 'speed_zone';
+      }
+      continue;
+    }
+
+    const distToLine = ctrl.s - (currentS + halfLength);
+    // Once front bumper crosses 6px past the stop bar, always let vehicle finish clearing the junction
+    if (distToLine < -6 || distToLine > 250) continue;
+
+    if (ctrl.kind === 'traffic_light') {
+      const phase = getLightState(ctrl.group ?? 0);
+      if (phase === 'green') continue;
+
+      if (emergencyActive) {
+        // Emergency vehicles with siren & strobes slow cautiously through red lights
+        const cautionCap = 72;
+        if (cautionCap < targetSpeedPxS) {
+          targetSpeedPxS = cautionCap;
+          reason = 'emergency_caution';
+        }
+        continue;
+      }
+
+      // Yellow point-of-no-return: if very close & moving fast, clear the junction cleanly
+      if (phase === 'yellow' && distToLine < 26 && currentSpeed > 75) {
+        continue;
+      }
+
+      const stopDist = Math.max(0, distToLine);
+      if (mustStopAtDistPx === null || stopDist < mustStopAtDistPx) {
+        mustStopAtDistPx = stopDist;
+        reason = 'red_light';
+      }
+    } else if (ctrl.kind === 'stop') {
+      if (clearedStopId === ctrl.id) continue;
+      if (emergencyActive) {
+        const cautionCap = 76;
+        if (cautionCap < targetSpeedPxS) {
+          targetSpeedPxS = cautionCap;
+          reason = 'emergency_caution';
+        }
+        continue;
+      }
+      const stopDist = Math.max(0, distToLine);
+      if (mustStopAtDistPx === null || stopDist < mustStopAtDistPx) {
+        mustStopAtDistPx = stopDist;
+        activeStopSignId = ctrl.id;
+        reason = 'stop_sign';
+      }
+    } else if (ctrl.kind === 'yield') {
+      const cap = emergencyActive ? 108 : 54;
+      if (distToLine < 140 && cap < targetSpeedPxS) {
+        targetSpeedPxS = cap;
+        if (reason === 'clear') reason = 'yield_sign';
+      }
+    }
+  }
+
+  return {
+    targetSpeedPxS,
+    mustStopAtDistPx,
+    activeStopSignId,
+    reason,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Emergency Vehicle Overtaking Planner (Police & Ambulance in Urgent Mode)
+// ----------------------------------------------------------------------------
+
+export interface EmergencyOvertakeObstacle {
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  length: number;
+  speed: number;
+  isPlayer?: boolean;
+}
+
+export interface EmergencyOvertakeInput {
+  x: number;
+  y: number;
+  laneAngle: number;
+  width: number;
+  length: number;
+  emergencySpeed: number;
+  currentLateralOffset: number;
+  roadWidth: number;
+  obstacles: ReadonlyArray<EmergencyOvertakeObstacle>;
+}
+
+export interface EmergencyOvertakeDecision {
+  active: boolean;
+  /** Desired lateral offset from our normal right-hand lane center (negative = shift left to pass). */
+  targetLateralOffset: number;
+  /** True when oncoming traffic physically blocks the passing corridor right now. */
+  oncomingBlocked: boolean;
+  /** Optional speed cap when threading a narrow gap or waiting for oncoming clearance. */
+  passSpeedCap: number | null;
+  turnSignal: 'none' | 'left' | 'right';
+}
+
+/**
+ * Plans left-side overtaking for urgent police cars and ambulances when slower
+ * or yielding vehicles occupy their lane. Checks oncoming traffic for safety
+ * and threads the center corridor when both sides yield right.
+ */
+export function evaluateEmergencyOvertake(
+  input: EmergencyOvertakeInput,
+): EmergencyOvertakeDecision {
+  const {
+    x,
+    y,
+    laneAngle,
+    width,
+    length,
+    emergencySpeed,
+    currentLateralOffset,
+    roadWidth,
+    obstacles,
+  } = input;
+
+  const fwd = vehicleForward(laneAngle);
+  const right = vehicleRight(laneAngle);
+  const egoHalfW = width * 0.5;
+  const egoHalfL = length * 0.5;
+
+  // Recover the unshifted right-hand lane center point directly beside the emergency vehicle
+  const laneOriginX = x - right.x * currentLateralOffset;
+  const laneOriginY = y - right.y * currentLateralOffset;
+
+  let hasSlowAhead = false;
+  let leftmostSlowEdge = Infinity; // lane-frame lateral coordinate of blocking vehicle's left edge
+
+  const oncomingHits: Array<{ along: number; rightEdge: number; leftEdge: number }> = [];
+
+  for (const obs of obstacles) {
+    const rx = obs.x - laneOriginX;
+    const ry = obs.y - laneOriginY;
+    const along = rx * fwd.x + ry * fwd.y;
+    const obsLaneLat = rx * right.x + ry * right.y;
+    const obsHalfW = obs.width * 0.5;
+    const obsHalfL = obs.length * 0.5;
+
+    const obsFwd = vehicleForward(obs.angle);
+    const headingDot = fwd.x * obsFwd.x + fwd.y * obsFwd.y;
+
+    if (headingDot > 0.35) {
+      // Same-direction vehicle: check from slightly behind (still passing!) up to 275px ahead
+      const minAlong = -(egoHalfL + obsHalfL + 28);
+      const maxAlong = egoHalfL + obsHalfL + 275;
+      if (along < minAlong || along > maxAlong) continue;
+
+      // Does this slower vehicle intrude into our normal right-hand lane?
+      const isSlower = obs.speed < emergencySpeed * 0.82 || along < egoHalfL + obsHalfL + 45;
+      if (!isSlower) continue;
+
+      const leftEdge = obsLaneLat - obsHalfW;
+      const rightEdge = obsLaneLat + obsHalfW;
+      if (leftEdge < egoHalfW + 8 && rightEdge > -egoHalfW - 6) {
+        hasSlowAhead = true;
+        if (leftEdge < leftmostSlowEdge) {
+          leftmostSlowEdge = leftEdge;
+        }
+      }
+    } else if (headingDot < -0.35) {
+      // Oncoming vehicle in opposing lane
+      if (along < -(egoHalfL + obsHalfL + 20) || along > egoHalfL + obsHalfL + 250) continue;
+      oncomingHits.push({
+        along,
+        leftEdge: obsLaneLat - obsHalfW,
+        rightEdge: obsLaneLat + obsHalfW,
+      });
+    }
+  }
+
+  if (!hasSlowAhead) {
+    return {
+      active: false,
+      targetLateralOffset: 0,
+      oncomingBlocked: false,
+      passSpeedCap: null,
+      turnSignal: currentLateralOffset < -6 ? 'right' : 'none',
+    };
+  }
+
+  // Compute safe left-passing offset clearing the slow vehicle's left side with cushion
+  const maxLeftSwing = Math.min(58, Math.max(34, roadWidth * 0.56));
+  const rawDesired = leftmostSlowEdge - egoHalfW - 10;
+  let desiredLat = clamp(rawDesired, -maxLeftSwing, -16);
+
+  // Verify oncoming lane clearance along the desired pass corridor
+  let oncomingBlocked = false;
+  let passSpeedCap: number | null = null;
+  let rightmostOncomingEdge = -Infinity;
+
+  for (const inc of oncomingHits) {
+    // Check overlap between our passing strip [desiredLat - egoHalfW - 4, desiredLat + egoHalfW + 4]
+    // and the oncoming vehicle's strip [inc.leftEdge, inc.rightEdge]
+    const overlaps =
+      desiredLat - egoHalfW - 4 < inc.rightEdge && desiredLat + egoHalfW + 4 > inc.leftEdge;
+    if (overlaps) {
+      if (inc.rightEdge > rightmostOncomingEdge) {
+        rightmostOncomingEdge = inc.rightEdge;
+      }
+    }
+  }
+
+  if (rightmostOncomingEdge > -Infinity) {
+    // Check if there is a safe center corridor between the pulled-over slow car and oncoming car
+    const centerGap = leftmostSlowEdge - rightmostOncomingEdge;
+    if (centerGap >= width + 8) {
+      // Thread smoothly down the center corridor at controlled passing speed
+      desiredLat = clamp((leftmostSlowEdge + rightmostOncomingEdge) * 0.5, -maxLeftSwing, -12);
+      passSpeedCap = Math.min(emergencySpeed, 128);
+    } else {
+      // Wait briefly just left of center until the oncoming vehicle passes
+      oncomingBlocked = true;
+      desiredLat = Math.max(-12, desiredLat);
+      passSpeedCap = 65;
+    }
+  }
+
+  const turnSignal: 'none' | 'left' | 'right' =
+    currentLateralOffset > desiredLat + 5 ? 'left' : 'none';
+
+  return {
+    active: true,
+    targetLateralOffset: desiredLat,
+    oncomingBlocked,
+    passSpeedCap,
+    turnSignal,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Per-Intersection Maneuver Decision & Right-of-Way Rules (Código da Estrada)
+// ----------------------------------------------------------------------------
+
+export interface JunctionManeuverInput {
+  junction: JunctionGroup;
+  isHeavy: boolean;
+  emergencyActive: boolean;
+  /** Optional deterministic RNG in [0, 1) for unit testing (defaults to Math.random). */
+  rng?: () => number;
+}
+
+export interface JunctionManeuverDecision {
+  junctionId: string;
+  direction: TurnDirection;
+  /** Non-null when turning onto another lane (or taking an end-of-lane continuation); null when continuing straight on the current lane. */
+  connection: LaneConnection | null;
+}
+
+/**
+ * Decides ONCE per intersection which legal direction a vehicle will take
+ * (straight, left, or right), respecting one-way streets and lane topology
+ * with balanced weights and zero bias toward right turns.
+ */
+export function chooseJunctionManeuver(
+  input: JunctionManeuverInput,
+): JunctionManeuverDecision {
+  const { junction, isHeavy, emergencyActive } = input;
+  const rng = input.rng ?? Math.random;
+
+  const straightConns = junction.connections.filter((c) => c.turn === 'straight');
+  const leftConns = junction.connections.filter((c) => c.turn === 'left');
+  const rightConns = junction.connections.filter((c) => c.turn === 'right');
+
+  const options: Array<{ dir: TurnDirection; weight: number; conns: Array<LaneConnection | null> }> = [];
+
+  // Straight option: either staying on the current lane (mid-road) or taking an explicit straight end connection
+  if (junction.canContinueStraight) {
+    const w = emergencyActive ? 55 : isHeavy ? 52 : 44;
+    options.push({ dir: 'straight', weight: w, conns: [null] });
+  } else if (straightConns.length > 0) {
+    const w = emergencyActive ? 55 : isHeavy ? 52 : 44;
+    options.push({ dir: 'straight', weight: w, conns: straightConns });
+  }
+
+  if (leftConns.length > 0) {
+    const w = emergencyActive ? 22.5 : isHeavy ? 22 : 28;
+    options.push({ dir: 'left', weight: w, conns: leftConns });
+  }
+
+  if (rightConns.length > 0) {
+    const w = emergencyActive ? 22.5 : isHeavy ? 26 : 28;
+    options.push({ dir: 'right', weight: w, conns: rightConns });
+  }
+
+  if (options.length === 0) {
+    return { junctionId: junction.id, direction: 'straight', connection: null };
+  }
+
+  const totalWeight = options.reduce((acc, o) => acc + o.weight, 0);
+  let roll = clamp(rng(), 0, 0.999999) * totalWeight;
+  let chosen = options[options.length - 1];
+  for (const opt of options) {
+    roll -= opt.weight;
+    if (roll <= 0) {
+      chosen = opt;
+      break;
+    }
+  }
+
+  const pickIdx =
+    chosen.conns.length <= 1
+      ? 0
+      : Math.min(chosen.conns.length - 1, Math.floor(clamp(rng(), 0, 0.999999) * chosen.conns.length));
+
+  return {
+    junctionId: junction.id,
+    direction: chosen.dir,
+    connection: chosen.conns[pickIdx] ?? null,
+  };
+}
+
+export interface JunctionOtherVehicle {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  speed: number;
+  width: number;
+  length: number;
+  emergencyActive?: boolean;
+  isPlayer?: boolean;
+  inJunctionArc?: boolean;
+}
+
+export interface IntersectionRightOfWayInput {
+  x: number;
+  y: number;
+  laneAngle: number;
+  halfLength: number;
+  currentS: number;
+  junction: JunctionGroup;
+  chosenTurn: TurnDirection;
+  /** Target connection when turning onto another lane (used to align the left-turn wait point). */
+  plannedConn: LaneConnection | null;
+  emergencyActive: boolean;
+  /** Active traffic light color on our approach when junction.controlKind === 'traffic_light'. */
+  lightState: 'green' | 'yellow' | 'red' | null;
+  /** Seconds already spent waiting for right-of-way at this junction (prevents 4-way deadlock). */
+  waitTimerSec: number;
+  others: ReadonlyArray<JunctionOtherVehicle>;
+}
+
+export interface IntersectionRightOfWayDecision {
+  shouldYield: boolean;
+  /** Distance (px) from ego front bumper to the waiting/yield line when shouldYield is true. */
+  stopDistancePx: number | null;
+  reason:
+    | 'clear'
+    | 'left_turn_oncoming'
+    | 'stop_cross_traffic'
+    | 'yield_cross_traffic'
+    | 'right_hand_priority'
+    | 'junction_occupied'
+    | 'emergency_priority';
+}
+
+/**
+ * Enforces European / Portuguese Highway Code right-of-way rules at intersections:
+ *  - Left turns MUST yield to oncoming traffic (even on green traffic lights!).
+ *  - STOP / YIELD signs yield to cross-traffic with priority (both sides for straight/left, left side for right turn).
+ *  - Uncontrolled crossroads enforce right-hand priority ("prioridade à direita").
+ *  - All vehicles yield to approaching urgent emergency vehicles and never T-bone a vehicle already inside the junction box.
+ */
+export function evaluateIntersectionRightOfWay(
+  input: IntersectionRightOfWayInput,
+): IntersectionRightOfWayDecision {
+  const {
+    laneAngle,
+    halfLength,
+    currentS,
+    junction,
+    chosenTurn,
+    plannedConn,
+    emergencyActive,
+    lightState,
+    waitTimerSec,
+    others,
+  } = input;
+
+  // On a red traffic light, evaluateTrafficControls already holds us at the stop line
+  if (!emergencyActive && junction.controlKind === 'traffic_light' && lightState === 'red') {
+    return { shouldYield: false, stopDistancePx: null, reason: 'clear' };
+  }
+
+  // Left-turning vehicles on green can creep slightly closer to their turn entry point before waiting
+  const waitLineS =
+    chosenTurn === 'left' && junction.controlKind === 'traffic_light' && plannedConn
+      ? Math.max(junction.yieldLineS, plannedConn.fromS - 12)
+      : junction.yieldLineS;
+
+  const frontS = currentS + halfLength;
+  const distToWaitLine = waitLineS - frontS;
+
+  // Only enforce entry yielding while approaching the junction (not far away, and not once committed inside)
+  if (distToWaitLine > 175 || distToWaitLine < -26) {
+    return { shouldYield: false, stopDistancePx: null, reason: 'clear' };
+  }
+
+  const fwd = vehicleForward(laneAngle);
+  const right = vehicleRight(laneAngle);
+  const boxRadius = junction.radius * 0.68;
+
+  let yieldReason: IntersectionRightOfWayDecision['reason'] = 'clear';
+  const setYield = (r: IntersectionRightOfWayDecision['reason']) => {
+    if (yieldReason === 'clear') yieldReason = r;
+  };
+
+  for (const other of others) {
+    const ox = other.x - junction.centerX;
+    const oy = other.y - junction.centerY;
+    const distToCenter = Math.hypot(ox, oy);
+    if (distToCenter > 290) continue;
+
+    const otherFwd = vehicleForward(other.angle);
+    const headingDot = fwd.x * otherFwd.x + fwd.y * otherFwd.y;
+    const posFwd = ox * fwd.x + oy * fwd.y;
+    const posRight = ox * right.x + oy * right.y;
+
+    // Positive approachDot means the other vehicle is headed toward the intersection center
+    const approachDot =
+      distToCenter > 4
+        ? (-ox * otherFwd.x - oy * otherFwd.y) / distToCenter
+        : 1;
+
+    // 1. Always yield to an urgent emergency vehicle approaching or crossing the junction
+    if (!emergencyActive && other.emergencyActive) {
+      if (distToCenter < 260 && (approachDot > 0.22 || distToCenter < junction.radius)) {
+        setYield('emergency_priority');
+        break;
+      }
+    }
+
+    // 2. Anti-T-bone protection: never enter onto a vehicle already physically inside the junction box
+    //    (skip same-direction vehicles straight ahead, which car-following already handles)
+    const occRadius = emergencyActive ? junction.radius * 0.52 : boxRadius;
+    if (distToCenter < occRadius && headingDot < 0.55) {
+      // If we are turning right and an oncoming vehicle is far on the opposite side of the box, no conflict
+      if (!(chosenTurn === 'right' && headingDot < -0.55 && posRight < -18)) {
+        setYield('junction_occupied');
+        continue;
+      }
+    }
+
+    // Urgent emergency vehicles proceed cautiously as long as the physical box is not blocked
+    if (emergencyActive) continue;
+
+    // 3. Anti-deadlock tie-breaker after waiting > 4.8s when box is empty and no fast imminent threat
+    if (waitTimerSec > 4.8 && !other.isPlayer && distToCenter > junction.radius * 0.85) {
+      continue;
+    }
+
+    const movingOrNear = other.speed > 8 || distToCenter < junction.radius * 0.9 || Boolean(other.inJunctionArc);
+
+    // 4. Left turn MUST yield to oncoming traffic (applies at green lights, STOP, YIELD, and uncontrolled junctions!)
+    if (chosenTurn === 'left' && headingDot < -0.52) {
+      if (
+        posFwd > -28 &&
+        distToCenter < 220 &&
+        (approachDot > 0.25 || distToCenter < junction.radius) &&
+        movingOrNear
+      ) {
+        setYield('left_turn_oncoming');
+        continue;
+      }
+    }
+
+    // 5. STOP / YIELD signs: yield to priority cross-traffic before entering
+    if (junction.controlKind === 'stop' || junction.controlKind === 'yield') {
+      const isCrossTraffic = Math.abs(headingDot) < 0.55;
+      if (isCrossTraffic && distToCenter < 225 && (approachDot > 0.28 || distToCenter < junction.radius) && movingOrNear) {
+        // Right turn only conflicts with cross-traffic approaching from our LEFT (entering our destination lane);
+        // straight and left turns conflict with BOTH left and right cross-traffic.
+        const fromLeft = posRight < -12;
+        const fromRight = posRight > 12;
+        if (chosenTurn === 'right' ? fromLeft : fromLeft || fromRight) {
+          setYield(junction.controlKind === 'stop' ? 'stop_cross_traffic' : 'yield_cross_traffic');
+          continue;
+        }
+      }
+    }
+
+    // 6. Uncontrolled intersection: Right-Hand Priority ("Prioridade à Direita")
+    if (junction.controlKind === 'uncontrolled') {
+      const isFromRight = posRight > 16 && Math.abs(headingDot) < 0.55;
+      if (isFromRight && distToCenter < 190 && approachDot > 0.3 && movingOrNear) {
+        setYield('right_hand_priority');
+        continue;
+      }
+    }
+  }
+
+  if (yieldReason === 'clear') {
+    return { shouldYield: false, stopDistancePx: null, reason: 'clear' };
+  }
+
+  return {
+    shouldYield: true,
+    stopDistancePx: Math.max(0, distToWaitLine),
+    reason: yieldReason,
+  };
+}
+
+// ============================================================================
+// 11. Time-of-Day Traffic Density & Rush-Hour Curve (24h Cycle)
+// ============================================================================
+
+export type TrafficTimePeriodTag =
+  | 'late_night'
+  | 'early_morning'
+  | 'morning_rush'
+  | 'midday'
+  | 'lunch_peak'
+  | 'afternoon'
+  | 'evening_rush'
+  | 'evening';
+
+export interface TrafficTimeDensityProfile {
+  /** Normalized fractional hour in [0, 24). */
+  hourOfDay: number;
+  /** Smoothly interpolated traffic intensity in [0, 1]. */
+  densityFactor: number;
+  /** Target simultaneous active AI vehicles in the player's streaming bubble. */
+  targetMaxVehicles: number;
+  /** Initial road traffic seed count on scene start. */
+  initialSeedVehicles: number;
+  /** Spawn cadence in seconds when topping up below targetMaxVehicles. */
+  spawnIntervalSec: number;
+  /** Minimum spawn clearance between vehicles in world px (tighter at rush hour). */
+  minSpawnClearancePx: number;
+  /** Relative fleet weight for civilian commuter cars (compact + sedan). */
+  commuterWeight: number;
+  /** Relative fleet weight for commercial vehicles (delivery vans + rigid trucks). */
+  commercialWeight: number;
+  /** Probability that a spawned police/ambulance unit runs in urgent siren mode. */
+  emergencyUrgentChance: number;
+  /** Semantic time-of-day traffic regime. */
+  periodTag: TrafficTimePeriodTag;
+}
+
+interface TrafficHourKeyframe {
+  hour: number;
+  density: number;
+  commuterWeight: number;
+  commercialWeight: number;
+}
+
+/**
+ * Realistic European / Portuguese urban-regional 24h traffic demand curve:
+ * - 00:00–04:30: quiet late night (sparse cruisers + overnight freight)
+ * - 05:30–07:00: early deliveries & waking commute
+ * - 07:30–09:30: morning rush hour peak (~08:30)
+ * - 10:30–12:00: moderate late-morning commercial flow
+ * - 12:30–14:00: mild lunch-hour bump (~13:00)
+ * - 14:30–16:00: steady afternoon flow
+ * - 17:00–19:30: strongest daily evening rush hour peak (~18:00)
+ * - 20:30–23:30: smooth evening wind-down into calm night
+ */
+const TRAFFIC_HOUR_KEYFRAMES: readonly TrafficHourKeyframe[] = [
+  { hour: 0.0, density: 0.22, commuterWeight: 0.42, commercialWeight: 0.38 },
+  { hour: 3.0, density: 0.14, commuterWeight: 0.30, commercialWeight: 0.50 },
+  { hour: 5.0, density: 0.26, commuterWeight: 0.40, commercialWeight: 0.52 },
+  { hour: 6.5, density: 0.54, commuterWeight: 0.56, commercialWeight: 0.42 },
+  { hour: 7.5, density: 0.85, commuterWeight: 0.72, commercialWeight: 0.28 },
+  { hour: 8.5, density: 0.98, commuterWeight: 0.76, commercialWeight: 0.24 },
+  { hour: 9.75, density: 0.72, commuterWeight: 0.58, commercialWeight: 0.40 },
+  { hour: 11.5, density: 0.62, commuterWeight: 0.54, commercialWeight: 0.44 },
+  { hour: 13.0, density: 0.76, commuterWeight: 0.66, commercialWeight: 0.34 },
+  { hour: 14.75, density: 0.60, commuterWeight: 0.54, commercialWeight: 0.44 },
+  { hour: 16.5, density: 0.82, commuterWeight: 0.68, commercialWeight: 0.32 },
+  { hour: 18.0, density: 1.0, commuterWeight: 0.78, commercialWeight: 0.22 },
+  { hour: 19.25, density: 0.86, commuterWeight: 0.72, commercialWeight: 0.26 },
+  { hour: 20.75, density: 0.52, commuterWeight: 0.62, commercialWeight: 0.34 },
+  { hour: 22.5, density: 0.28, commuterWeight: 0.48, commercialWeight: 0.38 },
+  { hour: 24.0, density: 0.22, commuterWeight: 0.42, commercialWeight: 0.38 },
+];
+
+function classifyTrafficPeriod(hour: number): TrafficTimePeriodTag {
+  if (hour < 5.25 || hour >= 22.5) return 'late_night';
+  if (hour < 7.25) return 'early_morning';
+  if (hour < 9.75) return 'morning_rush';
+  if (hour < 12.25) return 'midday';
+  if (hour < 14.0) return 'lunch_peak';
+  if (hour < 16.75) return 'afternoon';
+  if (hour < 19.75) return 'evening_rush';
+  return 'evening';
+}
+
+/**
+ * Pure, deterministic evaluator mapping any fractional hour of the day
+ * (`0..24`, safely wrapping negatives and values >= 24) to a smooth AI traffic
+ * density, spawn cadence, spacing, and fleet composition profile.
+ */
+export function evaluateTrafficDensityForHour(hourOfDay: number): TrafficTimeDensityProfile {
+  const safeHour = Number.isFinite(hourOfDay) ? ((hourOfDay % 24) + 24) % 24 : 12;
+
+  let a = TRAFFIC_HOUR_KEYFRAMES[0];
+  let b = TRAFFIC_HOUR_KEYFRAMES[TRAFFIC_HOUR_KEYFRAMES.length - 1];
+  for (let i = 0; i < TRAFFIC_HOUR_KEYFRAMES.length - 1; i++) {
+    const k0 = TRAFFIC_HOUR_KEYFRAMES[i];
+    const k1 = TRAFFIC_HOUR_KEYFRAMES[i + 1];
+    if (safeHour >= k0.hour && safeHour <= k1.hour) {
+      a = k0;
+      b = k1;
+      break;
+    }
+  }
+
+  const span = Math.max(0.0001, b.hour - a.hour);
+  const u = Math.max(0, Math.min(1, (safeHour - a.hour) / span));
+  // Smoothstep Hermite interpolation for organic rush-hour transitions
+  const s = u * u * (3 - 2 * u);
+
+  const densityFactor = Math.max(0, Math.min(1, a.density + (b.density - a.density) * s));
+  const commuterWeight = a.commuterWeight + (b.commuterWeight - a.commuterWeight) * s;
+  const commercialWeight = a.commercialWeight + (b.commercialWeight - a.commercialWeight) * s;
+
+  // Ranges smoothly from ~7 vehicles at 03:00 (madrugada) to 32 at 18:00 (hora de ponta)
+  const targetMaxVehicles = Math.max(5, Math.round(3 + densityFactor * 29));
+  const initialSeedVehicles = Math.max(4, Math.round(targetMaxVehicles * 0.72));
+  // Faster replenishment during peak hours (0.35s) vs relaxed cadence at late night (1.30s)
+  const spawnIntervalSec = Number((1.45 - densityFactor * 1.1).toFixed(2));
+  // Closer platoons during rush hour (140px) vs wide open gaps at night (240px)
+  const minSpawnClearancePx = Math.round(255 - densityFactor * 115);
+  const emergencyUrgentChance = Number((0.28 + densityFactor * 0.24).toFixed(2));
+
+  return {
+    hourOfDay: safeHour,
+    densityFactor: Number(densityFactor.toFixed(4)),
+    targetMaxVehicles,
+    initialSeedVehicles,
+    spawnIntervalSec,
+    minSpawnClearancePx,
+    commuterWeight: Number(commuterWeight.toFixed(3)),
+    commercialWeight: Number(commercialWeight.toFixed(3)),
+    emergencyUrgentChance,
+    periodTag: classifyTrafficPeriod(safeHour),
+  };
+}
+
+
+

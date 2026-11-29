@@ -606,7 +606,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   onChange={(e) => setForm((p) => ({ ...p, nightRecommended: e.target.checked }))}
                   className="rounded border-slate-600 bg-slate-900 accent-indigo-400"
                 />
-                <span>Recomendada Noturna 22h–06h (+10% risco)</span>
+                <span>Missão Noturna 22h–06h (+10% risco)</span>
               </label>
             </div>
 

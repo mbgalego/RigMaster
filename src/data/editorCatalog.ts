@@ -335,6 +335,11 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'building', w: 370, h: 220, variant: 'hub_hq_industrial', params: { hubId: 'industrial' }, label: 'Despacho Industrial' }, icon: Flame },
       { spec: { type: 'building', w: 340, h: 235, variant: 'hub_hq_historic', params: { hubId: 'historic' }, label: 'Despacho Histórico' }, icon: Landmark },
       { spec: { type: 'building', w: 330, h: 225, variant: 'hub_hq_serra', params: { hubId: 'serra' }, label: 'Despacho Serra' }, icon: Mountain },
+      { spec: { type: 'building', w: 380, h: 240, variant: 'dealership_euro', label: 'Stand Ibérico EuroTruck' }, icon: Store },
+      { spec: { type: 'building', w: 380, h: 240, variant: 'dealership_nordic', label: 'Stand Nórdico Heavy' }, icon: Store },
+      { spec: { type: 'building', w: 380, h: 240, variant: 'dealership_american', label: 'Stand Atlântico American' }, icon: Store },
+      { spec: { type: 'building', w: 420, h: 250, variant: 'dealership_heavy', label: 'Stand Obras & Serra' }, icon: Store },
+      { spec: { type: 'building', w: 420, h: 250, variant: 'dealership_custom', label: 'Stand Clássicos & Especiais' }, icon: Store },
       { spec: { type: 'gas_pump', w: 48, h: 116, label: 'Bomba Combustível' }, icon: Fuel },
       {
         spec: {

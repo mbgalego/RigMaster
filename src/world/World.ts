@@ -33,7 +33,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 9;
+  private static readonly OFFICIAL_VERSION = 11;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -78,6 +78,7 @@ export class World {
     this.terrain.fromPaintJSON([]);
     GarageSystem.getInstance().syncFromWorld(this.objects);
     MissionSystem.getInstance().setCustomMissions([]);
+    MissionSystem.getInstance().refreshActiveMissionDock();
     this.terrain.invalidateChunks();
     this.version++;
   }
@@ -136,6 +137,7 @@ export class World {
   public get repairBays() { return this.objects.repairBays; }
   public get drivingSchoolZones() { return this.objects.drivingSchoolZones; }
   public get hubDispatchZones() { return this.objects.hubDispatchZones; }
+  public get dealershipZones() { return this.objects.dealershipZones; }
   public get parkingPads() { return this.objects.parkingPads; }
 
   public update(delta: number) {
@@ -254,6 +256,20 @@ export class World {
               typeof o?.variant === 'string' &&
               o.variant.startsWith('hub_hq_'),
           );
+          const hasDealerships = objects.some(
+            (o: any) =>
+              o?.type === 'building' &&
+              typeof o?.variant === 'string' &&
+              o.variant.startsWith('dealership_'),
+          );
+          const LEGACY_DOCK_IDS = new Set([
+            'wo_6', 'wo_17', 'wo_18', 'wo_19', 'wo_24', 'wo_25', 'wo_26', 'wo_31', 'wo_32', 'wo_33',
+          ]);
+          const objById = new Map<string, any>();
+          for (const existing of objects) {
+            if (typeof existing?.id === 'string') objById.set(existing.id, existing);
+          }
+
           for (const o of official.objects) {
             const inNw = Number(o?.x) < -100 || Number(o?.y) < -100;
             const isMissingOfficialHubSign =
@@ -264,11 +280,37 @@ export class World {
               !hasDrivingSchool && typeof o?.id === 'string' && o.id.startsWith('wo_ds_');
             const isHubHqAsset =
               !hasHubDispatchHq && typeof o?.id === 'string' && o.id.startsWith('wo_hq_');
-            if ((inNw || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset) && !existingObjIds.has(o.id)) {
+            const isDealershipAsset =
+              !hasDealerships && typeof o?.id === 'string' && o.id.startsWith('wo_stand_');
+            const isDockPadAsset =
+              draftVer < 10 && typeof o?.id === 'string' && o.id.startsWith('wo_dock_pad_');
+            if ((inNw || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset) && !existingObjIds.has(o.id)) {
               objects.push(o);
               existingObjIds.add(o.id);
+              objById.set(o.id, o);
               if (isMissingOfficialHubSign) existingHubIds.add(o.params.hubId);
               migrated = true;
+            } else if (draftVer < 10 && typeof o?.id === 'string' && existingObjIds.has(o.id)) {
+              const cur = objById.get(o.id);
+              if (cur && LEGACY_DOCK_IDS.has(o.id) && cur.type === 'dock' && Number(cur.h) <= 130) {
+                cur.x = o.x;
+                cur.y = o.y;
+                cur.w = o.w;
+                cur.h = o.h;
+                cur.angle = o.angle ?? 0;
+                migrated = true;
+              } else if (cur && o.id === 'wo_301' && cur.type === 'dock' && Number(cur.w) === 96) {
+                cur.w = o.w;
+                migrated = true;
+              } else if (cur && o.id === 'wo_304' && cur.type === 'pad_asphalt' && Number(cur.h) === 520) {
+                cur.y = o.y;
+                cur.h = o.h;
+                migrated = true;
+              } else if (cur && o.id === 'wo_47' && cur.type === 'jersey_barrier' && Number(cur.w) >= 500) {
+                cur.x = o.x;
+                cur.w = o.w;
+                migrated = true;
+              }
             }
           }
         }
@@ -340,6 +382,7 @@ export class World {
       MissionSystem.getInstance().setCustomMissions(
         Array.isArray(d.customMissions) ? d.customMissions : [],
       );
+      MissionSystem.getInstance().refreshActiveMissionDock();
       this.terrain.invalidateChunks();
       this.version++;
       return true;

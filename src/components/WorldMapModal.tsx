@@ -31,6 +31,7 @@ interface WorldMapModalProps {
   gps?: GpsHudState | null;
   initialFocusTruckId?: string | null;
   initialFocusPoint?: { x: number; y: number; zoom?: number } | null;
+  initialPoiFilter?: 'all' | GpsPoiCategory;
   onSwapTruck: (truckId: string, remoteSandbox: boolean) => void;
   onSetGpsDestination: (dest: {
     x: number;
@@ -95,6 +96,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   gps,
   initialFocusTruckId,
   initialFocusPoint,
+  initialPoiFilter,
   onSwapTruck,
   onSetGpsDestination,
   onCancelGps,
@@ -131,6 +133,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     if (open) {
       setHasOpened(true);
       setSelectedTruckId(initialFocusTruckId ?? null);
+      if (initialPoiFilter) {
+        setPoiFilter(initialPoiFilter);
+        setSidebarTab('destinations');
+      }
       if (initialFocusPoint) {
         setCamera(clampCamera(initialFocusPoint.zoom ?? 2.6, initialFocusPoint.x, initialFocusPoint.y));
       } else {
@@ -141,7 +147,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       pinchStartRef.current = null;
       setIsDragging(false);
     }
-  }, [open, initialFocusTruckId, initialFocusPoint]);
+  }, [open, initialFocusTruckId, initialFocusPoint, initialPoiFilter]);
 
   const [hubsVersion, setHubsVersion] = useState(0);
   useEffect(() => GarageSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
@@ -164,10 +170,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const isSandbox = gameMode === 'sandbox';
   const hubs = useMemo(() => GarageSystem.getInstance().getHubs(), [open, hubsVersion]);
-  const fleet = useMemo(
-    () => (open ? ReputationSystem.getInstance().getFleet() : []),
-    [open, gameMode, activeTruckId, hubReputation],
-  );
+  const fleet = useMemo(() => {
+    if (!open) return [];
+    const rep = ReputationSystem.getInstance();
+    return isSandbox ? rep.getFleet() : rep.getAcquiredFleet();
+  }, [open, gameMode, isSandbox, activeTruckId, hubReputation]);
 
   const roadPaths = useMemo(() => {
     if (!open || !scene?.world?.roads) return [];
@@ -198,6 +205,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const hubDispatchZones = useMemo(
     () => (open && scene?.world?.objects ? scene.world.objects.hubDispatchZones : []),
+    [open, scene],
+  );
+
+  const dealershipZones = useMemo(
+    () => (open && scene?.world?.objects ? scene.world.objects.dealershipZones : []),
     [open, scene],
   );
 
@@ -980,6 +992,61 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </g>
               ))}
 
+              {/* Truck Dealerships (Stands) markers */}
+              {dealershipZones.map((stand) => (
+                <g
+                  key={`stand-${stand.buildingId}`}
+                  data-testid={`world-map-stand-${stand.dealershipId}`}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    if (suppressClickRef.current) return;
+                    onSetGpsDestination({
+                      x: Math.round(stand.x),
+                      y: Math.round(stand.y),
+                      label: stand.name,
+                      subtitle: stand.subtitle,
+                      kind: 'poi',
+                      colorHex: Number.parseInt(stand.accentColor.replace('#', ''), 16) || 0xf59e0b,
+                      poiId: `dealership:${stand.dealershipId}`,
+                    });
+                    setGpsTick((t) => t + 1);
+                  }}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <polygon
+                    points={`${stand.x},${stand.y - 185 * s} ${stand.x + 185 * s},${stand.y} ${stand.x},${stand.y + 185 * s} ${stand.x - 185 * s},${stand.y}`}
+                    fill="#0f172a"
+                    stroke={stand.accentColor}
+                    strokeWidth={38 * s}
+                  />
+                  <text
+                    x={stand.x}
+                    y={stand.y + 68 * s}
+                    textAnchor="middle"
+                    fill={stand.accentColor}
+                    fontSize={195 * s}
+                    fontWeight="900"
+                    fontFamily="monospace"
+                  >
+                    S
+                  </text>
+                  <text
+                    x={stand.x}
+                    y={stand.y - 250 * s}
+                    textAnchor="middle"
+                    fill={stand.accentColor}
+                    fontSize={220 * s}
+                    fontWeight="800"
+                    style={{ paintOrder: 'stroke' }}
+                    stroke="#0b1927"
+                    strokeWidth={50 * s}
+                    strokeLinejoin="round"
+                  >
+                    {stand.shortName}
+                  </text>
+                </g>
+              ))}
+
               {/* Active License Exam Route & Target (Emerald dock or Amber recouple) */}
               {activeExam?.active && (() => {
                 const enav = examNavTarget ?? scene?.getActiveExamNavTarget() ?? null;
@@ -1167,7 +1234,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         fontSize={240 * s}
                         fontWeight="700"
                       >
-                        1. Recolha
+                        {activeMission.isRigidMission ? '1. Carregar' : '1. Recolha'}
                       </text>
                     </g>
                   );
@@ -1312,7 +1379,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         strokeWidth={36}
                       />
                     )}
-                    {spec.axleConfig === '6x4' && (
+                    {(spec.axleConfig === '6x4' || spec.axleConfig === '6x2') && (
                       <rect
                         x={-180}
                         y={-180}
@@ -1528,6 +1595,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     {(
                       [
                         { id: 'all', label: 'Todos' },
+                        { id: 'dealership', label: 'Stands' },
                         { id: 'hub', label: 'Hubs' },
                         { id: 'special', label: 'Especiais' },
                         { id: 'service', label: 'Serviços' },
@@ -1624,6 +1692,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <div>Traço âmbar — Viadutos (Piso 1)</div>
                   <div>Verde / Âmbar — Oficinas / Bombas</div>
                   <div>Ícone azul/amarelo [E] — Escola de Camionagem</div>
+                  <div>Losango colorido [S] — Stands de Camiões (5)</div>
                   <div>Hélice branca — Torres Eólicas (Serra NW)</div>
                   <div>Índigo / Azul / Névoa — Trovoada, chuva, nevoeiro</div>
                 </div>
@@ -1652,7 +1721,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               return (
                 <div className="border-t border-slate-800 px-3 py-2.5 text-xs space-y-0.5 shrink-0 bg-slate-950">
                   <div className={`font-semibold ${activeMission.phase === 'pickup' ? 'text-amber-300' : 'text-emerald-300'}`}>
-                    {activeMission.phase === 'pickup' ? 'Missão Ativa · 1/2 Recolha' : 'Missão Ativa · 2/2 Entrega'}
+                    {activeMission.phase === 'pickup'
+                      ? activeMission.isRigidMission
+                        ? 'Missão Ativa · 1/2 Carregar'
+                        : 'Missão Ativa · 1/2 Recolha'
+                      : activeMission.isRigidMission && activeMission.totalStops > 1
+                        ? `Missão Ativa · Paragem ${activeMission.currentStopIndex + 1}/${activeMission.totalStops}`
+                        : 'Missão Ativa · 2/2 Entrega'}
                   </div>
                   <div className="text-slate-200 truncate">{activeMission.mission.title}</div>
                   <div className="text-[11px] text-slate-400 truncate">

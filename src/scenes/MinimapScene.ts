@@ -295,6 +295,7 @@ export class MinimapScene extends Phaser.Scene {
       else if (o.type === 'parking_pad') color = '#94a3b8';
       else if (o.type === 'building' && o.variant === 'driving_school') { color = '#facc15'; sz = px + 3; }
       else if (o.type === 'building' && o.variant?.startsWith('hub_hq_')) { color = '#f8fafc'; sz = px + 3; }
+      else if (o.type === 'building' && o.variant?.startsWith('dealership_')) { color = '#38bdf8'; sz = px + 4; }
       else if (o.type === 'building' || o.type === 'silo') color = '#475569';
       else if (o.type === 'gas_pump') { color = '#34d058'; sz = px + 1; }
       else if (o.type === 'wind_turbine') { color = '#e0f2fe'; sz = px + 2; }
@@ -627,6 +628,34 @@ export class MinimapScene extends Phaser.Scene {
       g.fillRect(lx - 1.8, ly - 1.8, 3.6, 3.6);
     }
 
+    // Active AI traffic vehicles inside local radar window (with flashing beacons for urgent emergency units)
+    const trafficDots = mainScene.getMinimapTrafficVehicles?.() ?? [];
+    const emFlash = Math.floor(time / 160) % 2 === 0;
+    for (const tv of trafficDots) {
+      const tx = toMapX(tv.x);
+      const ty = toMapY(tv.y);
+      if (!isInside(tx, ty, 3)) continue;
+      if (tv.emergencyActive) {
+        const emCol = emFlash ? 0x38bdf8 : 0xef4444;
+        g.lineStyle(1.4, emCol, 0.9);
+        g.strokeCircle(tx, ty, 4.2);
+        g.fillStyle(emCol, 1);
+        g.fillCircle(tx, ty, 2.3);
+      } else if (tv.kind === 'police') {
+        g.fillStyle(0x60a5fa, 0.9);
+        g.fillCircle(tx, ty, 1.9);
+      } else if (tv.kind === 'ambulance') {
+        g.fillStyle(0xf87171, 0.9);
+        g.fillCircle(tx, ty, 1.9);
+      } else if (tv.kind === 'truck_rigid') {
+        g.fillStyle(0xfde68a, 0.85);
+        g.fillRect(tx - 1.6, ty - 1.6, 3.2, 3.2);
+      } else {
+        g.fillStyle(0xcbd5e1, 0.72);
+        g.fillCircle(tx, ty, 1.5);
+      }
+    }
+
     // Unlocked parked fleet trucks inside local radar window
     const parkedFleet = mainScene.reputationSystem?.getParkedTrucks() ?? [];
     for (const ft of parkedFleet) {
@@ -675,6 +704,23 @@ export class MinimapScene extends Phaser.Scene {
       g.lineStyle(1.4, 0x0f172a, 1);
       g.fillRoundedRect(hx - 4, hy - 4, 8, 8, 2);
       g.strokeRoundedRect(hx - 4, hy - 4, 8, 8, 2);
+    }
+
+    // Truck Dealership ("Stand") diamond beacons inside local radar window
+    for (const stand of mainScene.world.dealershipZones) {
+      const sx = toMapX(stand.x);
+      const sy = toMapY(stand.y);
+      if (!isInside(sx, sy, 6)) continue;
+      g.fillStyle(stand.accentHex, 0.96);
+      g.lineStyle(1.4, 0xf8fafc, 0.95);
+      g.beginPath();
+      g.moveTo(sx, sy - 5.2);
+      g.lineTo(sx + 5.2, sy);
+      g.lineTo(sx, sy + 5.2);
+      g.lineTo(sx - 5.2, sy);
+      g.closePath();
+      g.fillPath();
+      g.strokePath();
     }
 
     // Active mission objective marker (suppressed while an exam is active so only exam GPS shows)

@@ -1,5 +1,14 @@
 export type TimePeriod = 'dawn' | 'day' | 'dusk' | 'night';
 
+/** Official night-operations schedule window (22:00–06:00). */
+export const NIGHT_WINDOW_START_HOUR = 22;
+export const NIGHT_WINDOW_END_HOUR = 6;
+
+export function isHourInNightWindow(hour: number): boolean {
+  const normalized = ((hour % 24) + 24) % 24;
+  return normalized >= NIGHT_WINDOW_START_HOUR || normalized < NIGHT_WINDOW_END_HOUR;
+}
+
 interface TimeKeyframe {
   t: number; // 0..1 (0 = 00:00, 0.5 = 12:00)
   r: number;
@@ -38,6 +47,8 @@ export interface TimeOfDaySnapshot {
   ambientColor: number;
   ambientRgb: { r: number; g: number; b: number };
   lampFactor: number;
+  /** True when in-game clock is within the 22:00–06:00 night operations window (or forced night). */
+  isNightWindow: boolean;
 }
 
 export class TimeOfDaySystem {
@@ -53,6 +64,7 @@ export class TimeOfDaySystem {
   private listeners: Array<() => void> = [];
   private lastNotifiedPeriod: TimePeriod = 'day';
   private lastNotifiedMinute: number = -1;
+  private lastNotifiedNightWindow: boolean = false;
 
   private constructor() {}
 
@@ -114,6 +126,26 @@ export class TimeOfDaySystem {
     return (now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()) / 86400;
   }
 
+  public getHourOfDay(): number {
+    return (((this.dayProgress % 1) + 1) % 1) * 24;
+  }
+
+  /** Sets the exact in-game clock hour (0..24) immediately and notifies listeners. */
+  public setHourOfDay(hour: number): void {
+    const normalized = ((hour % 24) + 24) % 24;
+    this.autoCycle = false;
+    this.realTime = false;
+    this.targetProgress = null;
+    this.dayProgress = normalized / 24;
+    this.notify();
+  }
+
+  /** Returns true when clock is inside 22:00–06:00 (or forced night modifier is active). */
+  public isWithinNightWindow(forceNight = false): boolean {
+    if (forceNight) return true;
+    return isHourInNightWindow(this.getHourOfDay());
+  }
+
   public getPeriod(): TimePeriod {
     const p = this.dayProgress;
     if (p >= 0.21 && p < 0.34) return 'dawn';
@@ -151,11 +183,17 @@ export class TimeOfDaySystem {
 
     if (changed) {
       const period = this.getPeriod();
+      const nightWin = this.isWithinNightWindow(false);
       const totalMinutes = Math.floor(this.dayProgress * 24 * 60);
       const rounded15 = Math.floor(totalMinutes / 15);
-      if (period !== this.lastNotifiedPeriod || rounded15 !== this.lastNotifiedMinute) {
+      if (
+        period !== this.lastNotifiedPeriod ||
+        rounded15 !== this.lastNotifiedMinute ||
+        nightWin !== this.lastNotifiedNightWindow
+      ) {
         this.lastNotifiedPeriod = period;
         this.lastNotifiedMinute = rounded15;
+        this.lastNotifiedNightWindow = nightWin;
         this.notify();
       }
     }
@@ -222,6 +260,7 @@ export class TimeOfDaySystem {
       ambientColor: info.ambientColor,
       ambientRgb: info.ambientRgb,
       lampFactor: info.lampFactor,
+      isNightWindow: this.isWithinNightWindow(forceNight),
     };
   }
 

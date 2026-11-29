@@ -4,6 +4,7 @@ import { WorldTerrain } from './WorldTerrain';
 import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
 import type { FlatSurfacePatterns, SolidSpriteImages } from './StaticWorldChunks';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
+import { DEALERSHIP_CATALOG, type DealershipId } from '../systems/TruckCatalog';
 import { getSchoolTruckSpec } from '../systems/SchoolTruckCatalog';
 import { IntersectionSystem } from '../systems/IntersectionSystem';
 
@@ -242,6 +243,50 @@ export interface HubDispatchZone {
   buildingW: number;
   buildingH: number;
   variant: HubHqVariant;
+}
+
+export const DEALERSHIP_VARIANTS = [
+  'dealership_euro',
+  'dealership_nordic',
+  'dealership_american',
+  'dealership_heavy',
+  'dealership_custom',
+] as const;
+
+export type DealershipVariant = (typeof DEALERSHIP_VARIANTS)[number];
+
+export function isDealershipVariant(variant?: string): variant is DealershipVariant {
+  return (
+    variant === 'dealership_euro' ||
+    variant === 'dealership_nordic' ||
+    variant === 'dealership_american' ||
+    variant === 'dealership_heavy' ||
+    variant === 'dealership_custom'
+  );
+}
+
+export interface DealershipZone {
+  dealershipId: DealershipId;
+  name: string;
+  shortName: string;
+  subtitle: string;
+  accentColor: string;
+  accentHex: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle: number;
+  /** Safe delivery bay beside the reception pad where acquired trucks are parked/spawned. */
+  deliveryX: number;
+  deliveryY: number;
+  deliveryAngle: number;
+  buildingId: string;
+  buildingX: number;
+  buildingY: number;
+  buildingW: number;
+  buildingH: number;
+  variant: DealershipVariant;
 }
 
 const OBJ_CELL = 1024;
@@ -574,6 +619,8 @@ export class WorldObjects {
   private cachedDrivingSchoolZonesVersion = -1;
   private cachedHubDispatchZones: HubDispatchZone[] = [];
   private cachedHubDispatchZonesVersion = -1;
+  private cachedDealershipZones: DealershipZone[] = [];
+  private cachedDealershipZonesVersion = -1;
   private cachedHubSigns: WorldObject[] = [];
   private cachedHubSignsVersion = -1;
   private cachedGasPumps: WorldObject[] = [];
@@ -791,7 +838,14 @@ export class WorldObjects {
   public get dockZones(): DockZone[] {
     const zones: DockZone[] = this.objects
       .filter((o) => o.type === 'dock' || o.type === 'exam_dock')
-      .map((o) => ({ x: o.x, y: o.y, width: o.w, height: o.h, requiredAngle: 0, id: o.id }));
+      .map((o) => ({
+        x: o.x,
+        y: o.y,
+        width: o.w,
+        height: o.h,
+        requiredAngle: Math.round(((o.angle || 0) * 180) / Math.PI),
+        id: o.id,
+      }));
     // Buildings with functional dock doors ('warehouse_docks'): one virtual dock
     // zone in front of each door (local +y / south wall). These behave exactly
     // like plain docks — capture triggers for coupling / exam logic later.
@@ -983,6 +1037,70 @@ export class WorldObjects {
 
     this.cachedHubDispatchZones = zones;
     this.cachedHubDispatchZonesVersion = this.version;
+    return zones;
+  }
+
+  /**
+   * Truck Dealership ("Stand") reception & delivery zones anchored to every `dealership_*` building.
+   */
+  public get dealershipZones(): DealershipZone[] {
+    if (this.cachedDealershipZonesVersion === this.version) {
+      return this.cachedDealershipZones;
+    }
+    const zones: DealershipZone[] = [];
+
+    const pushDealership = (dObj: WorldObject) => {
+      if (dObj.type !== 'building' || !isDealershipVariant(dObj.variant)) return;
+      const spec = DEALERSHIP_CATALOG[dObj.variant];
+      const c = Math.cos(dObj.angle);
+      const s = Math.sin(dObj.angle);
+      const bayDepth = 128;
+      const ly = dObj.h / 2 + bayDepth * 0.5 + 14;
+      const bayW = Math.min(Math.max(200, dObj.w - 36), 300);
+
+      // Delivery spot sits cleanly beside the reception bay along local +X (facing out toward the road)
+      const delivLx = Math.min(dObj.w * 0.34, 128);
+      const delivLy = ly;
+      zones.push({
+        dealershipId: spec.id,
+        name: spec.name,
+        shortName: spec.shortName,
+        subtitle: spec.subtitle,
+        accentColor: spec.accentColor,
+        accentHex: spec.accentHex,
+        x: Math.round(dObj.x - s * ly),
+        y: Math.round(dObj.y + c * ly),
+        width: bayW,
+        height: bayDepth,
+        angle: dObj.angle,
+        deliveryX: Math.round(dObj.x + c * delivLx - s * delivLy),
+        deliveryY: Math.round(dObj.y + s * delivLx + c * delivLy),
+        deliveryAngle: dObj.angle + Math.PI,
+        buildingId: dObj.id,
+        buildingX: dObj.x,
+        buildingY: dObj.y,
+        buildingW: dObj.w,
+        buildingH: dObj.h,
+        variant: dObj.variant,
+      });
+    };
+
+    for (const o of this.objects) {
+      if (o.type === 'building' && isDealershipVariant(o.variant)) {
+        pushDealership(o);
+      } else if (o.type === 'compound') {
+        const parts = compoundParts(o);
+        for (let i = 0; i < parts.length; i++) {
+          if (parts[i].type === 'building' && isDealershipVariant(parts[i].variant)) {
+            const partObj = compoundPartWorldObject(o, i);
+            if (partObj) pushDealership(partObj);
+          }
+        }
+      }
+    }
+
+    this.cachedDealershipZones = zones;
+    this.cachedDealershipZonesVersion = this.version;
     return zones;
   }
 
@@ -1465,7 +1583,8 @@ export class WorldObjects {
     this.clear();
 
     // ---- Hub 1: Porto (NW coast) ----
-    for (let i = 0; i < 6; i++) this.add('dock', 512 + i * 128, 704, 118, 118, { variant: 'port' });
+    for (let i = 0; i < 5; i++) this.add('dock', 509 + i * 128, 798, 112, 304, { variant: 'port' });
+    this.add('dock', 1306, 795, 112, 300, { variant: 'port' });
     this.add('crane', 448, 230, 110, 280);
     this.add('crane', 896, 230, 110, 280);
     this.add('crane', 1344, 230, 110, 280);
@@ -1476,24 +1595,27 @@ export class WorldObjects {
     this.add('building', 1400, 640, 300, 190, { variant: 'warehouse' });
 
     // ---- Hub 2: Estaleiro (NE) ----
+    this.add('pad_asphalt', 10860, 730, 780, 500);
     this.add('container_stack', 11064, 340, 200, 150, { variant: 'blue' });
     this.add('container_stack', 11330, 340, 200, 150, { variant: 'rust' });
-    for (let i = 0; i < 3; i++) this.add('dock', 10752 + i * 128, 620, 118, 118, { variant: 'port' });
+    for (let i = 0; i < 3; i++) this.add('dock', 10752 + i * 128, 665, 112, 300, { variant: 'port' });
     this.add('building', 11400, 850, 320, 200, { variant: 'garage' });
     // Dirt staging yard for the construction site
     this.add('pad_dirt', 10900, 1250, 420, 300);
 
     // ---- Hub 3: Zona Industrial (SE) ----
+    this.add('pad_asphalt', 12295, 8810, 630, 720);
     this.add('silo', 11840, 8512, 128, 128);
     this.add('silo', 11840, 8896, 128, 128);
-    for (let i = 0; i < 3; i++) this.add('dock', 12160 + i * 128, 8560, 118, 118, { variant: 'factory' });
+    for (let i = 0; i < 3; i++) this.add('dock', 12160 + i * 128, 8650, 112, 300, { variant: 'factory' });
     this.add('building', 10900, 8000, 420, 180, { variant: 'warehouse' });
     this.add('building', 11380, 8000, 300, 180, { variant: 'warehouse' });
 
     // ---- Hub 4: Centro Histórico (SW) ----
+    this.add('pad_asphalt', 780, 9520, 720, 480);
     this.add('building', 512, 9100, 220, 170, { variant: 'church' });
     this.add('building', 900, 9250, 260, 160, { variant: 'archway' });
-    for (let i = 0; i < 3; i++) this.add('dock', 576 + i * 128, 9450, 118, 118, { variant: 'port' });
+    for (let i = 0; i < 3; i++) this.add('dock', 576 + i * 128, 9530, 112, 300, { variant: 'port' });
 
     // ---- Universal trailer parking bays (agnostic of license/trailer type) ----
     // Nose faces SOUTH (angle PI) — the classic depot posture.
@@ -5405,6 +5527,22 @@ export class WorldObjects {
                 g.fillStyle(accent, 1);
                 g.fillCircle(bx, y0 + o.h + 6, 4);
               }
+            } else if (isDealershipVariant(o.variant)) {
+              const accent = DEALERSHIP_CATALOG[o.variant].accentHex;
+              const svcW = Math.min(Math.max(200, o.w - 36), 300);
+              const svcH = 128;
+              // Dealership showroom visitor & delivery bay on the +Y entrance side
+              g.fillStyle(accent, 0.15);
+              g.fillRect(o.x - svcW / 2, y0 + o.h + 14, svcW, svcH);
+              g.lineStyle(2.2, accent, 0.78);
+              g.strokeRect(o.x - svcW / 2, y0 + o.h + 14, svcW, svcH);
+              g.lineStyle(1.5, 0xf8fafc, 0.5);
+              g.strokeRect(o.x - svcW / 2 + 8, y0 + o.h + 22, svcW - 16, svcH - 16);
+              // Decorative showroom bollards
+              for (const bx of [o.x - svcW / 2 - 7, o.x + svcW / 2 + 7]) {
+                g.fillStyle(accent, 1);
+                g.fillCircle(bx, y0 + o.h + 8, 4.5);
+              }
             } else if (o.variant === 'convenience_store') {
               const doorW = Math.min(54, o.w * 0.24);
               for (const bx of [o.x - doorW / 2 - 12, o.x + doorW / 2 + 12, x0 + 52, x0 + o.w - 52]) {
@@ -5417,6 +5555,7 @@ export class WorldObjects {
               o.variant === 'garage' ||
               o.variant === 'driving_school' ||
               isHubHqVariant(o.variant) ||
+              isDealershipVariant(o.variant) ||
               o.variant === 'warehouse_docks' ||
               o.variant === 'convenience_store' ||
               o.variant === 'restaurant' ||

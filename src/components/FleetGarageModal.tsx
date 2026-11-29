@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { CheckCircle, Compass, Lock, MapPin, Truck, Wrench, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { CheckCircle, Compass, Lock, MapPin, Store, Truck, Wrench, X } from 'lucide-react';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
 import {
   CERTIFICATE_CATALOG,
@@ -13,7 +13,10 @@ import {
   TIRES_UPGRADES,
   TRUCK_LIST,
 } from '../systems/TruckCatalog';
+import type { GpsPoiCategory } from '../systems/GpsSystem';
 import { TruckPreviewStage } from './TruckPreviewStage';
+
+type FleetFilterTab = 'all' | '4x2' | '6x' | '8x4' | 'rigid';
 
 interface FleetGarageModalProps {
   open: boolean;
@@ -25,7 +28,7 @@ interface FleetGarageModalProps {
   hubReputation: Record<HubId, number>;
   onSwapTruck: (truckId: string, remoteSandbox: boolean) => void;
   onOpenWorkshop: () => void;
-  onOpenWorldMap: (focusTruckId?: string) => void;
+  onOpenWorldMap: (focusTruckId?: string, initialPoiFilter?: 'all' | GpsPoiCategory) => void;
 }
 
 function getHubDisplayName(hubId: HubId): string {
@@ -47,15 +50,28 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
 }) => {
   const repSys = ReputationSystem.getInstance();
   const isSandbox = gameMode === 'sandbox';
+  const [filterTab, setFilterTab] = useState<FleetFilterTab>('all');
 
   const fleet = useMemo(
-    () => (open ? repSys.getFleet() : []),
-    [open, gameMode, activeTruckId, hubReputation],
+    () => (open ? (isSandbox ? repSys.getFleet() : repSys.getAcquiredFleet()) : []),
+    [open, gameMode, isSandbox, activeTruckId, hubReputation],
   );
+
+  const visibleSpecs = useMemo(() => {
+    const ownedTypes = new Set(fleet.map((f) => f.type));
+    const base = TRUCK_LIST.filter((spec) => ownedTypes.has(spec.id));
+    if (filterTab === 'all') return base;
+    if (filterTab === '4x2') return base.filter((s) => s.axleConfig === '4x2');
+    if (filterTab === '6x') return base.filter((s) => s.axleConfig === '6x2' || s.axleConfig === '6x4');
+    if (filterTab === '8x4') return base.filter((s) => s.axleConfig === '8x4');
+    return base.filter((s) => Boolean(s.isRigid));
+  }, [fleet, filterTab]);
 
   if (!open) return null;
 
   const isStopped = Math.abs(speedKmh) <= 5;
+  const totalModels = TRUCK_LIST.length;
+  const ownedCount = fleet.length;
 
   return (
     <div
@@ -72,12 +88,14 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
           <div className="min-w-0 flex items-start justify-between gap-2 sm:block">
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
-                Frota & Localização Física
+                {isSandbox
+                  ? `Frota Completa (${totalModels} Camiões)`
+                  : `Minha Frota Adquirida (${ownedCount}/${totalModels})`}
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 leading-relaxed">
                 {isSandbox
-                  ? 'Modo Sandbox — todos os 6 camiões disponíveis para troca imediata.'
-                  : 'Conduza até ≤ 160 px de um camião desbloqueado (parado) para assumir o volante.'}
+                  ? `Modo Sandbox — todos os ${totalModels} camiões disponíveis para troca imediata.`
+                  : 'Apenas os camiões que já adquiriste aparecem aqui. Visita os 5 Stands no mapa para ver e adquirir novos modelos.'}
               </p>
             </div>
             <button
@@ -90,16 +108,30 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
             </button>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {!isSandbox && (
+              <button
+                type="button"
+                data-testid="btn-fleet-find-stands"
+                onClick={() => {
+                  onClose();
+                  onOpenWorldMap(undefined, 'dealership');
+                }}
+                className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/45 transition-colors whitespace-nowrap flex items-center gap-1.5"
+              >
+                <Store className="w-3.5 h-3.5" />
+                Ver Stands no Mapa
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onOpenWorldMap();
               }}
-              className="w-full sm:w-auto justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
+              className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
             >
               <Compass className="w-3.5 h-3.5" />
-              Mapa da Frota
+              Mapa
             </button>
             <button
               type="button"
@@ -112,10 +144,62 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
           </div>
         </div>
 
+        {/* Filter bar (shown when player has multiple trucks or in Sandbox) */}
+        {(isSandbox || ownedCount > 4) && (
+          <div className="px-4 sm:px-6 py-2 border-b border-slate-800/80 bg-slate-950/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+            {(
+              [
+                { id: 'all', label: `Todos (${ownedCount})` },
+                { id: '4x2', label: '4×2' },
+                { id: '6x', label: '6×2 / 6×4' },
+                { id: '8x4', label: '8×4 / 8×8' },
+                { id: 'rigid', label: 'Especiais & Obras' },
+              ] as Array<{ id: FleetFilterTab; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterTab(tab.id)}
+                className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  filterTab === tab.id
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Fleet Grid */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-4 sm:py-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-4 sm:py-5 space-y-4">
+          {!isSandbox && ownedCount < totalModels && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                  <Store className="w-4 h-4 text-amber-400 shrink-0" />
+                  Faltam {totalModels - ownedCount} camiões nos 5 Stands da região
+                </div>
+                <p className="text-[11px] text-amber-100/75 mt-0.5 leading-relaxed">
+                  Conduz até um Stand (Ibérico, Nórdico, Atlântico, Obras &amp; Serra ou Clássicos) para conheceres e adquirires novos camiões para a tua frota.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWorldMap(undefined, 'dealership');
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap"
+              >
+                Encontrar Stands
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-          {TRUCK_LIST.map((spec) => {
+          {visibleSpecs.map((spec) => {
             const state = fleet.find((f) => f.type === spec.id);
             if (!state) return null;
 

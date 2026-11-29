@@ -27,7 +27,8 @@ import {
   type TerrainPaintMaterial,
   type TerrainPaintSoftness,
 } from './world/WorldTerrain';
-import type { UpgradeSlot } from './systems/TruckCatalog';
+import type { DealershipId, TruckType, UpgradeSlot } from './systems/TruckCatalog';
+import type { GpsPoiCategory } from './systems/GpsSystem';
 import { ReputationSystem, type GameMode } from './systems/ReputationSystem';
 import { MissionSystem } from './systems/MissionSystem';
 import { SpriteRegistry } from './systems/SpriteRegistry';
@@ -37,7 +38,8 @@ import { TopDrivingBar, DrivingOverlays } from './components/GameHUD';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { MissionsModal } from './components/MissionsModal';
 import { FleetGarageModal } from './components/FleetGarageModal';
-import { WorkshopUpgradesModal } from './components/WorkshopUpgradesModal';
+import { DealershipModal } from './components/DealershipModal';
+import { WorkshopUpgradesModal, type WorkshopTab } from './components/WorkshopUpgradesModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { MissionEditorModal } from './components/MissionEditorModal';
 import { LicensesModal } from './components/LicensesModal';
@@ -130,10 +132,13 @@ export default function App() {
   const [missionEditorHubId, setMissionEditorHubId] = useState<string | null>(null);
   const [customMissionCount, setCustomMissionCount] = useState<number>(0);
   const [showFleetModal, setShowFleetModal] = useState<boolean>(false);
+  const [activeDealershipId, setActiveDealershipId] = useState<DealershipId | null>(null);
   const [showWorkshopModal, setShowWorkshopModal] = useState<boolean>(false);
+  const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTab>('repairs');
   const [showWorldMapModal, setShowWorldMapModal] = useState<boolean>(false);
   const [mapFocusTruckId, setMapFocusTruckId] = useState<string | null>(null);
   const [mapFocusPoint, setMapFocusPoint] = useState<{ x: number; y: number; zoom?: number } | null>(null);
+  const [mapInitialPoiFilter, setMapInitialPoiFilter] = useState<'all' | GpsPoiCategory>('all');
   const [showJsonModal, setShowJsonModal] = useState<boolean>(false);
   const [jsonContent, setJsonContent] = useState<string>('');
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -213,6 +218,7 @@ export default function App() {
   const prevNearbyRepairBay = useRef(telemetry.nearbyRepairBay);
   const prevNearbyDrivingSchool = useRef(telemetry.nearbyDrivingSchool);
   const prevNearbyHubDispatch = useRef(telemetry.nearbyHubDispatch);
+  const prevNearbyDealership = useRef(telemetry.nearbyDealership);
   const prevJackknifed = useRef(telemetry.isJackknifed);
   const prevCargoHealth = useRef(telemetry.cargoHealth);
   const prevEngineHealth = useRef(telemetry.truckDamage.engine);
@@ -254,7 +260,7 @@ export default function App() {
       telemetry.nearbyRepairBay &&
       (telemetry.truckHealth < 100 || telemetry.trailerHealth < 100)
     ) {
-      addToast('Oficina por perto — toque ou E para reparar', 'info');
+      addToast('Oficina por perto — toque ou E para orçamento de reparação', 'info');
     }
     prevNearbyRepairBay.current = telemetry.nearbyRepairBay;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -278,6 +284,16 @@ export default function App() {
     prevNearbyHubDispatch.current = cur;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [telemetry.nearbyHubDispatch]);
+
+  // Nearby Truck Dealership (Stand) → toast
+  useEffect(() => {
+    const cur = telemetry.nearbyDealership;
+    if (cur && prevNearbyDealership.current?.dealershipId !== cur.dealershipId) {
+      addToast(`${cur.name} — prima E ou toque no stand para ver e adquirir camiões`, 'info', 3800);
+    }
+    prevNearbyDealership.current = cur;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telemetry.nearbyDealership]);
 
   // Jackknife → toast
   useEffect(() => {
@@ -329,6 +345,7 @@ export default function App() {
       showMissionsModal ||
       showMissionEditorModal ||
       showFleetModal ||
+      Boolean(activeDealershipId) ||
       showWorkshopModal ||
       showWorldMapModal ||
       showJsonModal ||
@@ -357,6 +374,7 @@ export default function App() {
         setShowMissionsModal(false);
         setShowMissionEditorModal(false);
         setShowFleetModal(false);
+        setActiveDealershipId(null);
         setShowWorkshopModal(false);
         setShowWorldMapModal(false);
         setShowLicenseModal(false);
@@ -374,6 +392,7 @@ export default function App() {
         e.preventDefault();
         setMapFocusTruckId(null);
         setMapFocusPoint(null);
+        setMapInitialPoiFilter('all');
         setShowWorldMapModal((v) => !v);
       }
     };
@@ -429,6 +448,15 @@ export default function App() {
       setMissionsDispatchHubId(hubId);
       setShowMissionsModal(true);
     };
+    const onOpenDealership = (dealershipId: DealershipId) => {
+      setIsMenuOpen(false);
+      setActiveDealershipId(dealershipId);
+    };
+    const onOpenWorkshop = (tab?: WorkshopTab) => {
+      setIsMenuOpen(false);
+      setWorkshopInitialTab(tab === 'upgrades' ? 'upgrades' : 'repairs');
+      setShowWorkshopModal(true);
+    };
     const interval = setInterval(() => {
       const scene = getMainScene();
       const edScene = getEditorScene();
@@ -436,8 +464,12 @@ export default function App() {
         if (attachedSchoolScene !== scene) {
           attachedSchoolScene?.events.off('open-driving-school', onOpenDrivingSchool);
           attachedSchoolScene?.events.off('open-hub-missions', onOpenHubMissions);
+          attachedSchoolScene?.events.off('open-dealership', onOpenDealership);
+          attachedSchoolScene?.events.off('open-workshop', onOpenWorkshop);
           scene.events.on('open-driving-school', onOpenDrivingSchool);
           scene.events.on('open-hub-missions', onOpenHubMissions);
+          scene.events.on('open-dealership', onOpenDealership);
+          scene.events.on('open-workshop', onOpenWorkshop);
           attachedSchoolScene = scene;
         }
         if (scene.world?.restoredFromDraft) {
@@ -472,6 +504,8 @@ export default function App() {
       clearInterval(interval);
       attachedSchoolScene?.events.off('open-driving-school', onOpenDrivingSchool);
       attachedSchoolScene?.events.off('open-hub-missions', onOpenHubMissions);
+      attachedSchoolScene?.events.off('open-dealership', onOpenDealership);
+      attachedSchoolScene?.events.off('open-workshop', onOpenWorkshop);
       attachedSchoolScene = null;
       for (const timerId of toastTimersRef.current) {
         window.clearTimeout(timerId);
@@ -587,6 +621,12 @@ export default function App() {
     // In Career mode, trailers are coupled physically in parks or via accepted missions.
     if (!force && !ReputationSystem.getInstance().isSandbox()) {
       addToast('Seleção direta de atrelado disponível apenas no modo Sandbox — acople fisicamente nos parques ou missões', 'blocked');
+      return;
+    }
+
+    // Rigid vocational trucks have no fifth wheel — never allow spawning semi-trailers onto them even in Sandbox
+    if (!force && type !== 'solo' && (getMainScene()?.truck?.isRigid ?? telemetry.isRigidTruck)) {
+      addToast('Camião rígido não aceita semi-reboques — troque para um trator na Frota', 'blocked', 3600);
       return;
     }
 
@@ -730,6 +770,16 @@ export default function App() {
     const scene = getMainScene();
     if (!scene) return;
     scene.trySwapTruck(truckId, remoteSandbox);
+  };
+
+  const handleAcquireTruckFromDealership = (
+    dealershipId: DealershipId,
+    truckType: TruckType,
+    swapNow: boolean,
+  ) => {
+    const scene = getMainScene();
+    if (!scene) return;
+    scene.acquireTruckFromDealership(dealershipId, truckType, swapNow);
   };
 
   const handleInstallUpgrade = (slot: UpgradeSlot, value: string) => {
@@ -1032,7 +1082,7 @@ export default function App() {
                   {telemetry.gameMode === 'sandbox' ? (
                     <div className="flex flex-col gap-0.5 mt-1">
                       {([
-                        { id: 'solo', name: 'Solo 4x2 (Camião Rígido)', badge: 'SOLO', req: 'C' },
+                        { id: 'solo', name: telemetry.isRigidTruck ? `${telemetry.activeTruckName} (Solo)` : 'Solo (Sem Atrelado)', badge: 'SOLO', req: 'C' },
                         { id: 'standard', name: 'Standard 13.6m', badge: 'C', req: 'C' },
                         { id: 'reefer', name: 'Frigorífico 13.6m', badge: 'C', req: 'C' },
                         { id: 'container', name: 'Porta-Contentores ISO 40ft', badge: 'C', req: 'C' },
@@ -1048,6 +1098,7 @@ export default function App() {
                       ] as Array<{ id: VehicleConfigType; name: string; badge: string; req: LicenseId }>).map((v) => {
                         const unlocked = v.req === 'C' || (licenses.find((l) => l.id === v.req)?.unlocked ?? false);
                         const lockedByExam = Boolean(activeExam?.active);
+                        const lockedByRigid = telemetry.isRigidTruck && v.id !== 'solo';
                         const previewUrl =
                           v.id === 'solo'
                             ? SpriteRegistry.getTruckMenuPreview(telemetry.activeTruckType).url
@@ -1061,16 +1112,23 @@ export default function App() {
                         return (
                           <button
                             key={v.id}
+                            disabled={lockedByRigid}
                             onClick={() => {
                               handleSelectVehicle(v.id);
                               setIsMenuOpen(false);
                             }}
-                            title={lockedByExam ? 'Troca de veículo bloqueada durante exame ativo' : undefined}
-                            className={`text-left px-2 py-1 rounded flex items-center justify-between gap-2 transition ${
-                              vehicleConfig === v.id
-                                ? 'bg-cyan-500 text-black font-bold'
+                            title={
+                              lockedByRigid
+                                ? 'Camião rígido não possui quinta-roda para semi-reboques'
                                 : lockedByExam
-                                  ? 'text-slate-600 opacity-60 cursor-not-allowed'
+                                  ? 'Troca de veículo bloqueada durante exame ativo'
+                                  : undefined
+                            }
+                            className={`text-left px-2 py-1 rounded flex items-center justify-between gap-2 transition ${
+                              vehicleConfig === v.id && !lockedByRigid
+                                ? 'bg-cyan-500 text-black font-bold'
+                                : lockedByExam || lockedByRigid
+                                  ? 'text-slate-600 opacity-50 cursor-not-allowed'
                                   : unlocked
                                     ? 'text-slate-300 hover:bg-slate-900'
                                     : 'text-slate-500 hover:bg-slate-900/70'
@@ -1079,7 +1137,7 @@ export default function App() {
                             <span className="flex items-center gap-2 min-w-0">
                               <span
                                 className={`w-12 h-6 rounded px-1 py-0.5 flex items-center justify-center shrink-0 ${
-                                  vehicleConfig === v.id ? 'bg-slate-950/25' : 'bg-slate-900/90 border border-slate-800/80'
+                                  vehicleConfig === v.id && !lockedByRigid ? 'bg-slate-950/25' : 'bg-slate-900/90 border border-slate-800/80'
                                 }`}
                               >
                                 <img
@@ -1094,10 +1152,16 @@ export default function App() {
                               <span className="truncate">{v.name}</span>
                             </span>
                             <span className="flex items-center gap-1 ml-1 shrink-0">
-                              {(!unlocked || lockedByExam) && (
+                              {(!unlocked || lockedByExam || lockedByRigid) && (
                                 <span
                                   className="text-[9px]"
-                                  title={lockedByExam ? 'Bloqueado durante exame ativo' : `Requer licença ${v.badge}`}
+                                  title={
+                                    lockedByRigid
+                                      ? 'Incompatível com camião rígido'
+                                      : lockedByExam
+                                        ? 'Bloqueado durante exame ativo'
+                                        : `Requer licença ${v.badge}`
+                                  }
                                 >
                                   🔒
                                 </span>
@@ -1156,19 +1220,27 @@ export default function App() {
                       type="button"
                       data-testid="btn-open-workshop"
                       onClick={() => {
+                        const hasAnyDamage =
+                          telemetry.truckHealth < 100 ||
+                          telemetry.truckWear.engine < 99.5 ||
+                          telemetry.truckWear.brakes < 99.5 ||
+                          telemetry.truckWear.tires < 99.5 ||
+                          (telemetry.hasCoupledTrailer && telemetry.trailerHealth < 100);
+                        setWorkshopInitialTab(hasAnyDamage ? 'repairs' : 'upgrades');
                         setShowWorkshopModal(true);
                         setIsMenuOpen(false);
                       }}
                       className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
                     >
                       <Wrench className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span>Oficina de Upgrades</span>
+                      <span>Oficina (Reparações & Melhorias)</span>
                     </button>
                     <button
                       type="button"
                       data-testid="btn-open-worldmap"
                       onClick={() => {
                         setMapFocusTruckId(null);
+                        setMapInitialPoiFilter('all');
                         setShowWorldMapModal(true);
                         setIsMenuOpen(false);
                       }}
@@ -1512,6 +1584,7 @@ export default function App() {
         onOpenWorldMap={() => {
           setMapFocusTruckId(null);
           setMapFocusPoint(null);
+          setMapInitialPoiFilter('all');
           setShowWorldMapModal(true);
           setIsMenuOpen(false);
         }}
@@ -1529,6 +1602,11 @@ export default function App() {
           setMissionsDispatchHubId(hubId as HubId);
           setShowMissionsModal(true);
         }}
+        onOpenDealership={(dealershipId) => {
+          setIsMenuOpen(false);
+          setActiveDealershipId(dealershipId);
+        }}
+        onToggleRigidPto={() => getMainScene()?.toggleRigidPto()}
       />
 
 
@@ -2772,6 +2850,7 @@ export default function App() {
         dispatchHubId={missionsDispatchHubId}
         activeTruckType={telemetry.activeTruckType}
         gameMode={telemetry.gameMode}
+        money={telemetry.money}
         activeMission={telemetry.activeMission}
         hubReputation={telemetry.hubReputation}
         onAcceptMission={handleAcceptMission}
@@ -2807,10 +2886,38 @@ export default function App() {
         speedKmh={telemetry.speedKmh}
         hubReputation={telemetry.hubReputation}
         onSwapTruck={handleSwapTruck}
-        onOpenWorkshop={() => setShowWorkshopModal(true)}
-        onOpenWorldMap={(focusId) => {
+        onOpenWorkshop={() => {
+          setWorkshopInitialTab('upgrades');
+          setShowWorkshopModal(true);
+        }}
+        onOpenWorldMap={(focusId, initialPoi) => {
           setMapFocusTruckId(focusId ?? null);
           setMapFocusPoint(null);
+          setMapInitialPoiFilter(initialPoi ?? 'all');
+          setShowWorldMapModal(true);
+        }}
+      />
+
+      <DealershipModal
+        open={Boolean(activeDealershipId)}
+        dealershipId={activeDealershipId}
+        onClose={() => setActiveDealershipId(null)}
+        gameMode={telemetry.gameMode}
+        money={telemetry.money}
+        activeTruckId={telemetry.activeTruckId}
+        activeTruckPos={{
+          x: getMainScene()?.truck?.body?.position?.x ?? 5760,
+          y: getMainScene()?.truck?.body?.position?.y ?? 4700,
+        }}
+        speedKmh={telemetry.speedKmh}
+        hubReputation={telemetry.hubReputation}
+        onAcquireTruck={handleAcquireTruckFromDealership}
+        onSwapTruck={handleSwapTruck}
+        onOpenFleet={() => setShowFleetModal(true)}
+        onOpenWorldMapStands={() => {
+          setMapFocusTruckId(null);
+          setMapFocusPoint(null);
+          setMapInitialPoiFilter('dealership');
           setShowWorldMapModal(true);
         }}
       />
@@ -2818,18 +2925,25 @@ export default function App() {
       <WorkshopUpgradesModal
         open={showWorkshopModal}
         onClose={() => setShowWorkshopModal(false)}
+        initialTab={workshopInitialTab}
         gameMode={telemetry.gameMode}
+        money={telemetry.money}
+        activeTruckId={telemetry.activeTruckId}
         activeTruckType={telemetry.activeTruckType}
         installedUpgrades={telemetry.activeTruckUpgrades}
+        truckDamage={telemetry.truckDamage}
         truckWear={telemetry.truckWear}
         brakeHeat={telemetry.brakeHeat}
         truckHealth={telemetry.truckHealth}
+        hasCoupledTrailer={telemetry.hasCoupledTrailer}
+        trailerHealth={telemetry.trailerHealth}
+        pupTrailerHealth={telemetry.pupTrailerHealth}
         inRepairBay={Boolean(telemetry.nearbyRepairBay)}
         speedKmh={telemetry.speedKmh}
         onInstallUpgrade={handleInstallUpgrade}
-        onRepairNow={() => {
+        onRepairParts={(parts) => {
           const scene = getMainScene();
-          if (scene) scene.tryRepair();
+          if (scene) scene.repairSelectedParts(parts);
         }}
       />
 
@@ -2838,6 +2952,7 @@ export default function App() {
         onClose={() => {
           setShowWorldMapModal(false);
           setMapFocusPoint(null);
+          setMapInitialPoiFilter('all');
         }}
         scene={getMainScene()}
         gameMode={telemetry.gameMode}
@@ -2856,6 +2971,7 @@ export default function App() {
         gps={telemetry.gps}
         initialFocusTruckId={mapFocusTruckId}
         initialFocusPoint={mapFocusPoint}
+        initialPoiFilter={mapInitialPoiFilter}
         onSwapTruck={handleSwapTruck}
         onSetGpsDestination={(dest) => getMainScene()?.setManualGpsDestination(dest)}
         onCancelGps={() => getMainScene()?.cancelGpsDestination()}

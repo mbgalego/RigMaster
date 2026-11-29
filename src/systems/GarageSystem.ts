@@ -91,9 +91,12 @@ export class GarageSystem {
         exclusiveTrailers: ['standard', 'container', 'reefer', 'tanker_milk'],
         garageIds: ['wo_73'],
         docks: [
-          { id: 'wo_1', label: 'Cais Porto 1', x: 512, y: 704, width: 92, height: 260, requiredAngleDeg: 0 },
-          { id: 'wo_3', label: 'Cais Porto 3', x: 768, y: 704, width: 92, height: 260, requiredAngleDeg: 0 },
-          { id: 'wo_5', label: 'Cais Porto 5', x: 1024, y: 704, width: 92, height: 260, requiredAngleDeg: 0 },
+          { id: 'wo_1', label: 'Cais Porto 1', x: 509, y: 795, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_2', label: 'Cais Porto 2', x: 632, y: 797, width: 102, height: 303, requiredAngleDeg: 0 },
+          { id: 'wo_3', label: 'Cais Porto 3', x: 765, y: 798, width: 112, height: 306, requiredAngleDeg: 0 },
+          { id: 'wo_4', label: 'Cais Porto 4', x: 897, y: 800, width: 119, height: 309, requiredAngleDeg: 0 },
+          { id: 'wo_5', label: 'Cais Porto 5', x: 1022, y: 799, width: 113, height: 308, requiredAngleDeg: 0 },
+          { id: 'wo_6', label: 'Cais Porto 6', x: 1306, y: 795, width: 112, height: 300, requiredAngleDeg: 0 },
         ],
         progress: 100, // Starting dominant hub
         isDominant: true,
@@ -110,7 +113,7 @@ export class GarageSystem {
             rewardProgress: 50,
             completed: true,
             targetX: 10880,
-            targetY: 620,
+            targetY: 665,
           },
           {
             id: 'harbor_02',
@@ -121,7 +124,7 @@ export class GarageSystem {
             rewardProgress: 50,
             completed: true,
             targetX: 12288,
-            targetY: 8560,
+            targetY: 8650,
           },
         ],
       },
@@ -131,15 +134,15 @@ export class GarageSystem {
         badge: 'SHIP',
         color: '#f97316',
         neonColorHex: 0xf97316,
-        locationWorld: { x: 11400, y: 1200 },
+        locationWorld: { x: 11200, y: 1200 },
         regionRadius: 2400,
         specialization: 'Industrial / Pesado (Médio Curso)',
         exclusiveTrailers: ['long_cargo', 'flatbed_heavy', 'timber', 'tanker_fuel', 'bitrem_lead'],
         garageIds: ['wo_20', 'wo_77', 'wo_81'],
         docks: [
-          { id: 'wo_17', label: 'Doca Estaleiro A', x: 10752, y: 620, width: 96, height: 300, requiredAngleDeg: 0 },
-          { id: 'wo_18', label: 'Doca Estaleiro B', x: 10880, y: 620, width: 96, height: 300, requiredAngleDeg: 0 },
-          { id: 'wo_19', label: 'Doca Estaleiro C', x: 11008, y: 620, width: 96, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_17', label: 'Doca Estaleiro A', x: 10752, y: 665, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_18', label: 'Doca Estaleiro B', x: 10880, y: 665, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_19', label: 'Doca Estaleiro C', x: 11008, y: 665, width: 112, height: 300, requiredAngleDeg: 0 },
         ],
         progress: 40,
         isDominant: false,
@@ -156,7 +159,7 @@ export class GarageSystem {
             rewardProgress: 60,
             completed: false,
             targetX: 704,
-            targetY: 9450,
+            targetY: 9530,
           },
         ],
       },
@@ -166,15 +169,15 @@ export class GarageSystem {
         badge: 'IND',
         color: '#eab308',
         neonColorHex: 0xeab308,
-        locationWorld: { x: 11600, y: 8200 },
+        locationWorld: { x: 11470, y: 8310 },
         regionRadius: 2600,
         specialization: 'Petroquímico / Bitrem & ADR',
         exclusiveTrailers: ['bitrem_lead', 'bitrem_tanker_lead', 'tanker_fuel', 'tanker_hazmat', 'container'],
         garageIds: ['wo_97', 'wo_103', 'wo_94'],
         docks: [
-          { id: 'wo_24', label: 'Terminal Sul 1', x: 12160, y: 8560, width: 96, height: 340, requiredAngleDeg: 0 },
-          { id: 'wo_25', label: 'Terminal Sul 2', x: 12288, y: 8560, width: 96, height: 340, requiredAngleDeg: 0 },
-          { id: 'wo_26', label: 'Terminal Sul 3', x: 12416, y: 8560, width: 96, height: 340, requiredAngleDeg: 0 },
+          { id: 'wo_24', label: 'Terminal Sul 1', x: 12160, y: 8650, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_25', label: 'Terminal Sul 2', x: 12288, y: 8650, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_26', label: 'Terminal Sul 3', x: 12416, y: 8650, width: 112, height: 300, requiredAngleDeg: 0 },
         ],
         progress: 25,
         isDominant: false,
@@ -190,8 +193,8 @@ export class GarageSystem {
             cargoDescription: 'Cisterna isotérmica pressurizada.',
             rewardProgress: 75,
             completed: false,
-            targetX: 768,
-            targetY: 704,
+            targetX: 765,
+            targetY: 798,
           },
         ],
       },
@@ -201,15 +204,15 @@ export class GarageSystem {
         badge: 'HIST',
         color: '#ec4899',
         neonColorHex: 0xec4899,
-        locationWorld: { x: 1600, y: 8900 },
+        locationWorld: { x: 1510, y: 8770 },
         regionRadius: 2600,
         specialization: 'Sensível / Noturno & Transversal',
         exclusiveTrailers: ['fragile_glass', 'tanker_hazmat', 'reefer', 'bitrem_tanker_lead', 'timber'],
         garageIds: ['wo_99', 'wo_100', 'wo_82'],
         docks: [
-          { id: 'wo_31', label: 'Doca Histórica 1', x: 576, y: 9450, width: 92, height: 280, requiredAngleDeg: 0 },
-          { id: 'wo_32', label: 'Doca Histórica 2', x: 704, y: 9450, width: 92, height: 280, requiredAngleDeg: 0 },
-          { id: 'wo_33', label: 'Doca Histórica 3', x: 832, y: 9450, width: 92, height: 280, requiredAngleDeg: 0 },
+          { id: 'wo_31', label: 'Doca Histórica 1', x: 576, y: 9530, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_32', label: 'Doca Histórica 2', x: 704, y: 9530, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_33', label: 'Doca Histórica 3', x: 832, y: 9530, width: 112, height: 300, requiredAngleDeg: 0 },
         ],
         progress: 0,
         isDominant: false,
@@ -226,7 +229,7 @@ export class GarageSystem {
             rewardProgress: 100,
             completed: false,
             targetX: 12160,
-            targetY: 8560,
+            targetY: 8650,
           },
         ],
       },
@@ -236,13 +239,13 @@ export class GarageSystem {
         badge: 'SERRA',
         color: '#10b981',
         neonColorHex: 0x10b981,
-        locationWorld: { x: -2350, y: -550 },
+        locationWorld: { x: -2320, y: -600 },
         regionRadius: 3400,
         specialization: 'Montanha / Parque Eólico & Madeireiros',
         exclusiveTrailers: ['timber', 'long_cargo', 'flatbed_heavy', 'tanker_fuel', 'standard'],
         garageIds: ['wo_310'],
         docks: [
-          { id: 'wo_301', label: 'Serraria — Pátio Madeireiro', x: -2520, y: -720, width: 96, height: 280, requiredAngleDeg: 0 },
+          { id: 'wo_301', label: 'Serraria — Pátio Madeireiro', x: -2520, y: -720, width: 108, height: 280, requiredAngleDeg: 0 },
           { id: 'wo_302', label: 'Parque Eólico — Cume Norte', x: -3500, y: -3050, width: 104, height: 320, requiredAngleDeg: 0 },
           { id: 'wo_303', label: 'Parque Eólico — Subestação', x: -3220, y: -3050, width: 100, height: 300, requiredAngleDeg: 0 },
         ],
@@ -314,85 +317,85 @@ export class GarageSystem {
    */
   public syncFromWorld(objects: WorldObjects): void {
     const signs = objects.hubSigns;
-    if (signs.length === 0) return;
+    if (signs.length > 0) {
+      const seenIds = new Set<string>();
+      for (const sign of signs) {
+        const rawId = typeof sign.params?.hubId === 'string' && sign.params.hubId.trim().length > 0
+          ? sign.params.hubId.trim()
+          : sign.id;
+        // Defensive collision guard if two signs share the same hubId
+        let hubId = rawId;
+        if (seenIds.has(hubId)) {
+          hubId = `${rawId}_${sign.id}`;
+        }
+        seenIds.add(hubId);
 
-    const seenIds = new Set<string>();
-    for (const sign of signs) {
-      const rawId = typeof sign.params?.hubId === 'string' && sign.params.hubId.trim().length > 0
-        ? sign.params.hubId.trim()
-        : sign.id;
-      // Defensive collision guard if two signs share the same hubId
-      let hubId = rawId;
-      if (seenIds.has(hubId)) {
-        hubId = `${rawId}_${sign.id}`;
+        const existing = this.hubs[hubId];
+        const color =
+          typeof sign.params?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(sign.params.color.trim())
+            ? sign.params.color.trim()
+            : existing?.color ?? '#38bdf8';
+        const neonColorHex = parseHexColor(color, existing?.neonColorHex ?? 0x38bdf8);
+        const name =
+          typeof sign.params?.name === 'string' && sign.params.name.trim().length > 0
+            ? sign.params.name.trim()
+            : existing?.name ?? 'Novo HUB';
+        const badge =
+          typeof sign.params?.badge === 'string' && sign.params.badge.trim().length > 0
+            ? sign.params.badge.trim().toUpperCase().slice(0, 8)
+            : existing?.badge ?? 'HUB';
+        const regionRadius = Math.max(
+          400,
+          Math.min(8000, Math.round(Number(sign.params?.regionRadius) || existing?.regionRadius || 2200)),
+        );
+        const specialization =
+          typeof sign.params?.specialization === 'string' && sign.params.specialization.trim().length > 0
+            ? sign.params.specialization.trim()
+            : existing?.specialization ?? 'HUB Personalizado (Editor)';
+        const description =
+          typeof sign.params?.description === 'string' && sign.params.description.trim().length > 0
+            ? sign.params.description.trim()
+            : existing?.description ?? 'HUB criado no editor de mapas. Associe docas, baías e oficinas nas proximidades.';
+
+        if (existing) {
+          existing.name = name;
+          existing.badge = badge;
+          existing.color = color;
+          existing.neonColorHex = neonColorHex;
+          existing.locationWorld = { x: Math.round(sign.x), y: Math.round(sign.y) };
+          existing.regionRadius = regionRadius;
+          existing.specialization = specialization;
+          existing.description = description;
+        } else {
+          const saved = this.savedHubState[hubId];
+          this.hubs[hubId] = {
+            id: hubId,
+            name,
+            badge,
+            color,
+            neonColorHex,
+            locationWorld: { x: Math.round(sign.x), y: Math.round(sign.y) },
+            regionRadius,
+            specialization,
+            exclusiveTrailers: ['standard', 'container', 'reefer'],
+            garageIds: [],
+            docks: [],
+            progress: saved?.progress ?? 0,
+            isDominant: saved?.isDominant ?? false,
+            unlockedBiomeTiles: [],
+            unlockedModifier: 'clear',
+            description,
+            contracts: [],
+            isCustom: !OFFICIAL_HUB_SET.has(hubId),
+          };
+        }
       }
-      seenIds.add(hubId);
 
-      const existing = this.hubs[hubId];
-      const color =
-        typeof sign.params?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(sign.params.color.trim())
-          ? sign.params.color.trim()
-          : existing?.color ?? '#38bdf8';
-      const neonColorHex = parseHexColor(color, existing?.neonColorHex ?? 0x38bdf8);
-      const name =
-        typeof sign.params?.name === 'string' && sign.params.name.trim().length > 0
-          ? sign.params.name.trim()
-          : existing?.name ?? 'Novo HUB';
-      const badge =
-        typeof sign.params?.badge === 'string' && sign.params.badge.trim().length > 0
-          ? sign.params.badge.trim().toUpperCase().slice(0, 8)
-          : existing?.badge ?? 'HUB';
-      const regionRadius = Math.max(
-        400,
-        Math.min(8000, Math.round(Number(sign.params?.regionRadius) || existing?.regionRadius || 2200)),
-      );
-      const specialization =
-        typeof sign.params?.specialization === 'string' && sign.params.specialization.trim().length > 0
-          ? sign.params.specialization.trim()
-          : existing?.specialization ?? 'HUB Personalizado (Editor)';
-      const description =
-        typeof sign.params?.description === 'string' && sign.params.description.trim().length > 0
-          ? sign.params.description.trim()
-          : existing?.description ?? 'HUB criado no editor de mapas. Associe docas, baías e oficinas nas proximidades.';
-
-      if (existing) {
-        existing.name = name;
-        existing.badge = badge;
-        existing.color = color;
-        existing.neonColorHex = neonColorHex;
-        existing.locationWorld = { x: Math.round(sign.x), y: Math.round(sign.y) };
-        existing.regionRadius = regionRadius;
-        existing.specialization = specialization;
-        existing.description = description;
-      } else {
-        const saved = this.savedHubState[hubId];
-        this.hubs[hubId] = {
-          id: hubId,
-          name,
-          badge,
-          color,
-          neonColorHex,
-          locationWorld: { x: Math.round(sign.x), y: Math.round(sign.y) },
-          regionRadius,
-          specialization,
-          exclusiveTrailers: ['standard', 'container', 'reefer'],
-          garageIds: [],
-          docks: [],
-          progress: saved?.progress ?? 0,
-          isDominant: saved?.isDominant ?? false,
-          unlockedBiomeTiles: [],
-          unlockedModifier: 'clear',
-          description,
-          contracts: [],
-          isCustom: !OFFICIAL_HUB_SET.has(hubId),
-        };
-      }
-    }
-
-    // Remove deleted custom hubs (keep the 5 official hubs registered so Career saves never break)
-    for (const id of Object.keys(this.hubs)) {
-      if (!OFFICIAL_HUB_SET.has(id) && !seenIds.has(id)) {
-        delete this.hubs[id];
+      // Remove deleted custom hubs (keep the 5 official hubs registered so Career saves never break)
+      for (const id of Object.keys(this.hubs)) {
+        if (!OFFICIAL_HUB_SET.has(id) && !seenIds.has(id)) {
+          delete this.hubs[id];
+        }
       }
     }
 
@@ -507,10 +510,27 @@ export class GarageSystem {
       label: `Zona ${hub.name}`,
       x: hub.locationWorld.x,
       y: hub.locationWorld.y,
-      width: 96,
-      height: 280,
+      width: 112,
+      height: 300,
       requiredAngleDeg: 0,
     };
+  }
+
+  /** Resolves the freshest live world geometry for a hub dock (tracks editor edits or world reloads). */
+  public resolveLiveDock(hubId: HubId, dockId: string | undefined, fallbackIndex: number = 0, fallback?: HubDockSpec): HubDockSpec {
+    const hub = this.getHub(hubId);
+    if (dockId) {
+      const exact = hub.docks.find((d) => d.id === dockId);
+      if (exact) return exact;
+      for (const h of Object.values(this.hubs)) {
+        const match = h.docks.find((d) => d.id === dockId);
+        if (match) return match;
+      }
+    }
+    if (hub.docks.length > 0) {
+      return hub.docks[Math.abs(fallbackIndex) % hub.docks.length];
+    }
+    return fallback ?? this.getHubDock(hubId, fallbackIndex);
   }
 
   /** Convenience delegate to ReputationSystem for current reputation in a hub. */

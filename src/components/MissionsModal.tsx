@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Award, CheckCircle, ClipboardList, Compass, X } from 'lucide-react';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
 import {
+  isNightMissionTemplate,
   MissionSystem,
   TRAILER_TYPE_LABELS,
   type ActiveMissionState,
@@ -16,6 +17,8 @@ import {
 import { TRUCK_CATALOG, type TruckType } from '../systems/TruckCatalog';
 import { LicenseSystem } from '../systems/LicenseSystem';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
+import { formatEur } from '../systems/EconomyMath';
+import { TimeOfDaySystem } from '../systems/TimeOfDaySystem';
 
 interface MissionsModalProps {
   open: boolean;
@@ -25,6 +28,7 @@ interface MissionsModalProps {
   dispatchHubId?: HubId | null;
   activeTruckType: TruckType;
   gameMode: GameMode;
+  money: number;
   activeMission: ActiveMissionState | null;
   hubReputation: Record<HubId, number>;
   onAcceptMission: (missionId: string) => void;
@@ -39,6 +43,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   dispatchHubId = null,
   activeTruckType,
   gameMode,
+  money,
   activeMission,
   hubReputation,
   onAcceptMission,
@@ -58,20 +63,29 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
   const [hubsVersion, setHubsVersion] = useState(0);
   const [missionsVersion, setMissionsVersion] = useState(0);
+  const [timeVersion, setTimeVersion] = useState(0);
   useEffect(() => GarageSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
   useEffect(() => MissionSystem.getInstance().subscribe(() => setMissionsVersion((v) => v + 1)), []);
+  useEffect(() => TimeOfDaySystem.getInstance().subscribe(() => setTimeVersion((v) => v + 1)), []);
 
   const hubs = useMemo(() => GarageSystem.getInstance().getHubs(), [open, hubsVersion]);
   const repSys = ReputationSystem.getInstance();
   const misSys = MissionSystem.getInstance();
   const licSys = LicenseSystem.getInstance();
+  const todSys = TimeOfDaySystem.getInstance();
 
   const activeSpec = TRUCK_CATALOG[activeTruckType];
   const isSandbox = gameMode === 'sandbox';
+  const forceNightMod = GarageSystem.getInstance().getActiveModifier() === 'night';
+  const timeSnap = useMemo(
+    () => todSys.getSnapshot(forceNightMod),
+    [open, timeVersion, hubsVersion, forceNightMod],
+  );
+  const isNightWindow = timeSnap.isNightWindow;
 
   const availableMissions = useMemo(
     () => (open ? misSys.getAvailableMissions(selectedHub) : []),
-    [open, selectedHub, activeTruckType, gameMode, hubReputation, activeMission, hubsVersion, missionsVersion],
+    [open, selectedHub, activeTruckType, gameMode, hubReputation, activeMission, hubsVersion, missionsVersion, timeVersion],
   );
 
   const allHubMissions = useMemo(
@@ -93,12 +107,35 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
   const getLockReasons = (offer: MissionOffer): string[] => {
     const reasons: string[] = [];
+    // Physical vehicle-type compatibility is ALWAYS enforced (even in Sandbox)
+    if (offer.vehicleMode === 'rigid') {
+      const allowed = offer.allowedRigidTypes ?? [];
+      if (!activeSpec.isRigid || (allowed.length > 0 && !allowed.includes(activeSpec.id))) {
+        const names =
+          allowed.length > 0
+            ? allowed.map((id) => TRUCK_CATALOG[id]?.name ?? id).join(' / ')
+            : 'Camião Rígido';
+        reasons.push(names);
+      }
+    } else if (activeSpec.isRigid) {
+      reasons.push('Trator c/ Quinta-Roda');
+    }
+
+    // Night operations window (22:00–06:00) is ALWAYS enforced (even in Sandbox)
+    if (isNightMissionTemplate(offer) && !isNightWindow) {
+      reasons.push(`Horário noturno 22:00–06:00 (agora ${timeSnap.clockText})`);
+    }
+
+    if (isSandbox) return reasons;
+
     if (!licSys.isUnlocked(offer.requiredLicense)) {
       reasons.push(`Carta ${offer.requiredLicense}`);
     }
-    const reqRank = offer.requiredAxleConfig === '8x4' ? 3 : offer.requiredAxleConfig === '6x4' ? 2 : 1;
-    if (activeSpec.axleRank < reqRank) {
-      reasons.push(`Trator ${offer.requiredAxleConfig}`);
+    if (offer.vehicleMode !== 'rigid' && !activeSpec.isRigid) {
+      const reqRank = offer.requiredAxleConfig === '8x4' ? 3 : offer.requiredAxleConfig === '6x4' ? 2 : 1;
+      if (activeSpec.axleRank < reqRank) {
+        reasons.push(`Trator ${offer.requiredAxleConfig}`);
+      }
     }
     for (const c of offer.requiredCertificates) {
       if (!repSys.hasCertificate(c)) {
@@ -130,7 +167,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span className="whitespace-nowrap">
-                  <strong className="text-slate-200">{activeSpec.name}</strong> ({activeSpec.axleConfig})
+                  <strong className="text-slate-200">{activeSpec.name}</strong> ({activeSpec.isRigid ? 'Rígido · Carga Própria' : `Trator ${activeSpec.axleConfig}`})
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="whitespace-nowrap">
@@ -140,7 +177,21 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums whitespace-nowrap">
+                  {isSandbox ? (
+                    <strong className="text-amber-300">Fundos Ilimitados</strong>
+                  ) : (
+                    <>
+                      Saldo: <strong className="text-emerald-400">{formatEur(money)}</strong>
+                    </>
+                  )}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums whitespace-nowrap">
                   {repSys.getTotalReputation().toLocaleString('pt-PT')} rep
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className={`font-mono tabular-nums whitespace-nowrap ${isNightWindow ? 'text-indigo-300' : 'text-slate-400'}`}>
+                  {timeSnap.clockText}{isNightWindow ? ' · Noturno aberto' : ''}
                 </span>
               </p>
             </div>
@@ -205,7 +256,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     Balcão de Despacho · {selectedHubObj.name}
                   </span>
                   <span className="text-slate-400 hidden sm:inline">
-                    · Atrelados disponíveis no pátio deste HUB
+                    · {activeSpec.isRigid ? 'Serviços de carga própria neste HUB' : 'Atrelados disponíveis no pátio deste HUB'}
                   </span>
                 </div>
               ) : (
@@ -234,13 +285,19 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                 </div>
               )}
 
-              {!isSandbox && lockedCount > 0 && (
+              {lockedCount > 0 && (
                 <button
                   type="button"
                   onClick={() => setShowLocked((v) => !v)}
                   className="hidden sm:inline-block text-xs text-slate-400 hover:text-slate-200 transition-colors whitespace-nowrap"
                 >
-                  {showLocked ? 'Ocultar bloqueadas' : `Ver +${lockedCount} bloqueada${lockedCount > 1 ? 's' : ''}`}
+                  {showLocked
+                    ? isSandbox
+                      ? 'Ocultar indisponíveis'
+                      : 'Ocultar bloqueadas'
+                    : isSandbox
+                      ? `Ver +${lockedCount} indisponíve${lockedCount > 1 ? 'is' : 'l'}`
+                      : `Ver +${lockedCount} bloqueada${lockedCount > 1 ? 's' : ''}`}
                 </button>
               )}
             </div>
@@ -276,13 +333,13 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-2.5 shrink-0">
-                      {!isSandbox && lockedCount > 0 && (
+                      {lockedCount > 0 && (
                         <button
                           type="button"
                           onClick={() => setShowLocked((v) => !v)}
                           className="sm:hidden px-2 py-1 rounded bg-slate-950/80 border border-slate-700/80 text-[11px] text-slate-200 hover:text-white transition-colors whitespace-nowrap"
                         >
-                          {showLocked ? 'Ocultar' : `+${lockedCount} bloq.`}
+                          {showLocked ? 'Ocultar' : `+${lockedCount} ${isSandbox ? 'outros' : 'bloq.'}`}
                         </button>
                       )}
                       <button
@@ -310,13 +367,13 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    {!isSandbox && lockedCount > 0 && (
+                    {lockedCount > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowLocked((v) => !v)}
                         className="sm:hidden text-[11px] text-slate-400 hover:text-slate-200 transition-colors whitespace-nowrap"
                       >
-                        {showLocked ? 'Ocultar' : `+${lockedCount} bloq.`}
+                        {showLocked ? 'Ocultar' : `+${lockedCount} ${isSandbox ? 'outros' : 'bloq.'}`}
                       </button>
                     )}
                     <button
@@ -351,7 +408,9 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     </>
                   ) : (
                     <>
-                      Nenhuma missão disponível neste hub para o camião e licenças atuais.
+                      {isSandbox
+                        ? `Nenhuma missão disponível neste HUB agora para ${activeSpec.name} (${timeSnap.clockText}).`
+                        : 'Nenhuma missão disponível neste hub para o camião, horário e licenças atuais.'}
                       {lockedCount > 0 && (
                         <div className="mt-2">
                           <button
@@ -359,7 +418,9 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                             onClick={() => setShowLocked(true)}
                             className="text-cyan-400 hover:underline text-xs font-semibold"
                           >
-                            Mostrar requisitos das {lockedCount} missões bloqueadas
+                            {isSandbox
+                              ? `Mostrar ${lockedCount} missões indisponíveis (outro veículo / horário)`
+                              : `Mostrar requisitos das ${lockedCount} missões bloqueadas`}
                           </button>
                         </div>
                       )}
@@ -368,12 +429,20 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                 </div>
               ) : (
                 displayedMissions.map((offer) => {
-                  const isAvailable = isSandbox || availableIds.has(offer.id);
+                  const isAvailable = availableIds.has(offer.id);
                   const isCurrent = activeMission?.mission.id === offer.id;
                   const lockReasons = isAvailable ? [] : getLockReasons(offer);
                   const distKm = (offer.distancePx / 1000).toFixed(1);
 
-                  const trailerPreviewUrl = SpriteRegistry.getTrailerMenuPreview(offer.trailerType);
+                  const isRigidOffer = offer.vehicleMode === 'rigid';
+                  const rigidModelId = offer.allowedRigidTypes?.[0] ?? 'school_rigid_4x2';
+                  const previewUrl = isRigidOffer
+                    ? SpriteRegistry.getTruckMenuPreview(rigidModelId).url
+                    : SpriteRegistry.getTrailerMenuPreview(offer.trailerType);
+                  const previewAlt = isRigidOffer
+                    ? (offer.rigidCargoLabel ?? TRUCK_CATALOG[rigidModelId]?.name ?? 'Camião Rígido')
+                    : (TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType);
+                  const stopsCount = offer.resolvedStops?.length ?? 1;
 
                   return (
                     <div
@@ -386,8 +455,8 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
                         <div className="w-24 sm:w-32 h-14 sm:h-16 rounded-lg bg-gradient-to-b from-slate-900/90 to-slate-950 border border-slate-800/90 px-2 py-1.5 flex items-center justify-center shrink-0">
                           <img
-                            src={trailerPreviewUrl}
-                            alt={TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType}
+                            src={previewUrl}
+                            alt={previewAlt}
                             referrerPolicy="no-referrer"
                             loading="lazy"
                             className="max-w-full max-h-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)]"
@@ -398,6 +467,11 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           <h3 className="text-sm font-semibold text-white">
                             {offer.title}
                           </h3>
+                          {isRigidOffer && (
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
+                              Rígido
+                            </span>
+                          )}
                           {offer.isCustom && (
                             <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-semibold">
                               Personalizada
@@ -415,20 +489,40 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         {/* Clean unboxed metadata row */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 pt-0.5">
                           <span className="text-slate-300 font-medium">
-                            {TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType}
+                            {isRigidOffer
+                              ? (offer.rigidCargoLabel ?? 'Carga Própria')
+                              : (TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType)}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>Carta {offer.requiredLicense}</span>
                           <span aria-hidden="true">·</span>
-                          <span>Trator {offer.requiredAxleConfig}+</span>
+                          <span>
+                            {isRigidOffer
+                              ? (TRUCK_CATALOG[rigidModelId]?.name ?? 'Camião Rígido')
+                              : `Trator ${offer.requiredAxleConfig}+`}
+                          </span>
+                          {isRigidOffer && stopsCount > 1 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-cyan-300">{stopsCount} paragens</span>
+                            </>
+                          )}
+                          {isRigidOffer && offer.requireReverseUnload && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-300">Bascular em R</span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums text-amber-300/90">
                             Risco ×{offer.riskMultiplier.toFixed(2)}
                           </span>
-                          {offer.nightRecommended && (
+                          {isNightMissionTemplate(offer) && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="text-indigo-300">Noturna (22h–06h)</span>
+                              <span className={isNightWindow ? 'text-indigo-300' : 'text-amber-300'}>
+                                {isNightWindow ? 'Noturna (22h–06h · Aberta)' : 'Noturna (22h–06h)'}
+                              </span>
                             </>
                           )}
                           {offer.isOffroadRoute && (
@@ -455,24 +549,29 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                               <span className="text-slate-200">Nevoeiro</span>
                             </>
                           )}
-                          {offer.weatherHazard === 'night' && !offer.nightRecommended && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-indigo-300">Noturna</span>
-                            </>
-                          )}
                         </div>
 
-                        {/* Estimated Reputation Breakdown */}
-                        <div className="text-[11px] font-mono tabular-nums text-slate-400 pt-0.5">
-                          Reputação:{' '}
-                          <span className="text-emerald-300 font-semibold">S +{offer.estimatedRepByRating.S}</span>
+                        {/* Estimated EUR Payout & Reputation Breakdown */}
+                        <div className="text-[11px] font-mono tabular-nums text-slate-300 pt-0.5">
+                          Pagamento:{' '}
+                          <span className="text-emerald-400 font-bold">
+                            S +{formatEur(offer.estimatedPayoutByRating.S)}
+                          </span>
                           {' / '}
-                          <span className="text-cyan-300">A +{offer.estimatedRepByRating.A}</span>
+                          <span className="text-emerald-300/90">
+                            A +{formatEur(offer.estimatedPayoutByRating.A)}
+                          </span>
                           {' / '}
-                          <span className="text-slate-300">B +{offer.estimatedRepByRating.B}</span>
+                          <span className="text-slate-300">
+                            B +{formatEur(offer.estimatedPayoutByRating.B)}
+                          </span>
                           {' / '}
-                          <span className="text-slate-500">C +{offer.estimatedRepByRating.C}</span>
+                          <span className="text-slate-500">
+                            C +{formatEur(offer.estimatedPayoutByRating.C)}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono tabular-nums text-slate-500">
+                          Reputação: S +{offer.estimatedRepByRating.S} / A +{offer.estimatedRepByRating.A} / B +{offer.estimatedRepByRating.B} / C +{offer.estimatedRepByRating.C}
                         </div>
 
                         {!isAvailable && lockReasons.length > 0 && (
@@ -508,7 +607,13 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                                 : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
                             }`}
                           >
-                            {!isAvailable ? 'Bloqueada' : activeMission ? 'Missão ativa' : 'Aceitar Missão'}
+                            {!isAvailable
+                              ? lockReasons.length === 1 && isNightMissionTemplate(offer) && !isNightWindow
+                                ? 'Abre às 22h'
+                                : 'Bloqueada'
+                              : activeMission
+                                ? 'Missão ativa'
+                                : 'Aceitar Missão'}
                           </button>
                         )}
                       </div>

@@ -68,6 +68,25 @@ import {
   obbIntersects,
   type ExamWorldObjectLike,
 } from '../src/systems/ExamDockPlacement';
+import {
+  buildPlayerWideTurnEnvelope,
+  buildTrafficLaneGraph,
+  chooseJunctionManeuver,
+  evaluateEmergencyOvertake,
+  evaluateIntersectionRightOfWay,
+  evaluateTrafficControls,
+  evaluateTrafficDensityForHour,
+  evaluateWideTurnYield,
+  type JunctionGroup,
+  type TrafficWorldObjectLike,
+} from '../src/systems/TrafficMath';
+import {
+  computeFuelBurn,
+  computeMissionPayoutEur,
+  computeRepairBreakdown,
+  getTruckRepairTierMultiplier,
+} from '../src/systems/EconomyMath';
+import { createCleanTruckWear } from '../src/systems/ReputationSystem';
 import fs from 'fs';
 
 let failures = 0;
@@ -252,15 +271,16 @@ function check(name: string, ok: boolean, detail: string = ''): void {
   const gentleDrop = applyTruckImpactDamage(cleanTruck, MIN_TRUCK_DAMAGE_SPEED_PXS - 2, 'front', 0);
   check('DamageSystem: sub-threshold bump deals 0 truck damage', gentleDrop === 0 && cleanTruck.overall === 100);
 
-  // Hard front-left impact damages left headlight much more than right headlight and pulls steering left
+  // Hard front-left impact damages left headlight much more than right headlight, damages radiator/engine, and pulls steering left
   const hardDrop = applyTruckImpactDamage(cleanTruck, 110, 'front', -1);
   check(
-    'DamageSystem: front-left impact damages left headlight & engine and induces left steer pull',
+    'DamageSystem: front-left impact damages left headlight, engine & radiator and induces left steer pull',
     hardDrop > 0 &&
       cleanTruck.leftLight < cleanTruck.rightLight &&
       cleanTruck.engine < 100 &&
+      cleanTruck.radiator < 100 &&
       cleanTruck.steerPull < 0,
-    `left=${cleanTruck.leftLight.toFixed(1)}, right=${cleanTruck.rightLight.toFixed(1)}, pull=${cleanTruck.steerPull}`,
+    `left=${cleanTruck.leftLight.toFixed(1)}, right=${cleanTruck.rightLight.toFixed(1)}, rad=${cleanTruck.radiator.toFixed(1)}, pull=${cleanTruck.steerPull}`,
   );
 
   // Rear-right impact damages right brake/reverse lamps more than left
@@ -697,6 +717,627 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     'ExamDockPlacement: dynamically avoids loose trailers/parked trucks occupying the preferred shoulder',
     shiftedDist > 120,
     `shiftedBy=${Math.round(shiftedDist)}px`,
+  );
+}
+
+// ============================================================================
+// 12. TrafficMath (AI Traffic Lane Graph, World Resources, Wide-Turn Yield & Controls)
+// ============================================================================
+{
+  const rawWorld = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+    roads: any[];
+    objects: Array<{ id: string; type: string; x: number; y: number; w: number; h: number; angle: number; params?: Record<string, unknown> }>;
+  };
+
+  const rn = RoadNetwork.getInstance();
+  rn.fromJSON(rawWorld.roads);
+  const worldObjs: TrafficWorldObjectLike[] = rawWorld.objects.map((o) => ({
+    ...o,
+    angle: ((Number(o.angle) || 0) * Math.PI) / 180,
+  }));
+
+  const graph = buildTrafficLaneGraph(rn.roads, worldObjs);
+  const hasGroundAndBridge =
+    graph.lanes.some((l) => l.layer === 0) && graph.lanes.some((l) => l.layer === 1);
+  const totalConns = graph.lanes.reduce((acc, l) => acc + l.connections.length, 0);
+  const totalLights = graph.lanes.reduce(
+    (acc, l) => acc + l.controls.filter((c) => c.kind === 'traffic_light').length,
+    0,
+  );
+  const totalSigns = graph.lanes.reduce(
+    (acc, l) => acc + l.controls.filter((c) => c.kind === 'stop' || c.kind === 'yield' || c.kind === 'speed_30').length,
+    0,
+  );
+
+  check(
+    'TrafficMath: builds directed lane graph from rigworld.json with layer isolation, connections & indexed traffic controls',
+    graph.lanes.length >= 20 && hasGroundAndBridge && totalConns >= 20 && totalLights >= 10 && totalSigns >= 4,
+    `lanes=${graph.lanes.length}, conns=${totalConns}, lights=${totalLights}, signs=${totalSigns}`,
+  );
+
+  const gasSpots = graph.resources.filter((r) => r.kind === 'gas_station');
+  const gasHeavy = gasSpots.filter((r) => r.heavyOnly);
+  const gasLight = gasSpots.filter((r) => r.lightOnly);
+  const marketSpots = graph.resources.filter((r) => r.kind === 'supermarket_parking');
+  const publicSpots = graph.resources.filter((r) => r.kind === 'public_parking');
+  const hospitalAmb = graph.resources.filter((r) => r.preferredKind === 'ambulance');
+  const policeBay = graph.resources.filter((r) => r.preferredKind === 'police');
+
+  check(
+    'TrafficMath: extracts real rigworld.json gas lanes (LIGEIROS/PESADOS), supermarket/public stalls & emergency bays',
+    gasHeavy.length >= 4 &&
+      gasLight.length >= 4 &&
+      marketSpots.length >= 1 &&
+      publicSpots.length >= 2 &&
+      hospitalAmb.length >= 1 &&
+      policeBay.length >= 1,
+    `gas=${gasSpots.length} (heavy=${gasHeavy.length}, light=${gasLight.length}), market=${marketSpots.length}, lots=${publicSpots.length}, amb=${hospitalAmb.length}, police=${policeBay.length}`,
+  );
+
+  // Wide-turn swept-path prediction: player truck + trailer turning hard left across opposing lane at intersection
+  const wideEnv = buildPlayerWideTurnEnvelope(
+    {
+      x: 1000,
+      y: 1000,
+      angle: 0, // facing North
+      vx: 0,
+      vy: -60,
+      vLong: 60,
+      currentSteerAngle: -0.45, // wide left turn swinging into West/opposing lane
+      wheelbase: 56,
+      width: 40,
+      length: 90,
+      layer: 0,
+      trailer: { x: 1000, y: 1125, angle: 0.15, width: 42, length: 185 },
+      pupTrailer: null,
+    },
+    [{ x: 1000, y: 900, radius: 105, layer: 0 }],
+  );
+
+  // Oncoming AI car heading South in opposing West lane approaching the intersection
+  const oncomingDecision = evaluateWideTurnYield(955, 810, Math.PI, 27, 13, 0, wideEnv);
+  // Vehicle on elevated bridge (layer 1) directly above must NOT falsely yield
+  const bridgeDecision = evaluateWideTurnYield(955, 810, Math.PI, 27, 13, 1, wideEnv);
+  // Distant unrelated car must NOT yield
+  const farDecision = evaluateWideTurnYield(2500, 2500, Math.PI, 27, 13, 0, wideEnv);
+
+  check(
+    'TrafficMath: oncoming AI yields early & edges right for wide-turning player rig (and isolates bridge layer 1)',
+    wideEnv.isWideTurning &&
+      oncomingDecision.shouldYield &&
+      oncomingDecision.shoulderOffsetPx >= 6 &&
+      !bridgeDecision.shouldYield &&
+      !farDecision.shouldYield,
+    `oncomingYield=${oncomingDecision.shouldYield} (stopDist=${Math.round(oncomingDecision.stopDistancePx)}, shoulder=+${oncomingDecision.shoulderOffsetPx.toFixed(1)}px)`,
+  );
+
+  // Traffic light & STOP sign obedience vs urgent emergency cautious crossing
+  const lightLane = graph.lanes.find((l) => l.controls.some((c) => c.kind === 'traffic_light'));
+  const lightCtrl = lightLane?.controls.find((c) => c.kind === 'traffic_light');
+  const normalRed =
+    lightLane && lightCtrl
+      ? evaluateTrafficControls({
+          lane: lightLane,
+          currentS: Math.max(0, lightCtrl.s - 90),
+          currentSpeed: 80,
+          halfLength: 27,
+          emergencyActive: false,
+          clearedStopId: null,
+          getLightState: () => 'red',
+        })
+      : null;
+  const urgentRed =
+    lightLane && lightCtrl
+      ? evaluateTrafficControls({
+          lane: lightLane,
+          currentS: Math.max(0, lightCtrl.s - 90),
+          currentSpeed: 120,
+          halfLength: 27,
+          emergencyActive: true,
+          clearedStopId: null,
+          getLightState: () => 'red',
+        })
+      : null;
+
+  const normalGreen =
+    lightLane && lightCtrl
+      ? evaluateTrafficControls({
+          lane: lightLane,
+          currentS: Math.max(0, lightCtrl.s - 28),
+          currentSpeed: 0,
+          halfLength: 27,
+          emergencyActive: false,
+          clearedStopId: null,
+          getLightState: () => 'green',
+        })
+      : null;
+
+  const stationaryEnv = buildPlayerWideTurnEnvelope(
+    {
+      x: 1000,
+      y: 1000,
+      angle: 0,
+      vx: 0,
+      vy: 0,
+      vLong: 0,
+      currentSteerAngle: -0.45,
+      wheelbase: 56,
+      width: 40,
+      length: 90,
+      layer: 0,
+      trailer: { x: 1000, y: 1125, angle: 0.2, width: 42, length: 185 },
+      pupTrailer: null,
+    },
+    [{ x: 1000, y: 900, radius: 105, layer: 0 }],
+  );
+
+  check(
+    'TrafficMath: normal AI stops on red, resumes immediately on green, urgent emergency crosses cautiously & stationary rig does not project phantom block',
+    Boolean(
+      normalRed &&
+        normalRed.reason === 'red_light' &&
+        normalRed.mustStopAtDistPx !== null &&
+        normalGreen &&
+        normalGreen.reason === 'clear' &&
+        normalGreen.mustStopAtDistPx === null &&
+        urgentRed &&
+        urgentRed.reason === 'emergency_caution' &&
+        urgentRed.mustStopAtDistPx === null &&
+        urgentRed.targetSpeedPxS <= 80 &&
+        !stationaryEnv.isWideTurning,
+    ),
+    `red=${normalRed?.reason}(stop=${normalRed?.mustStopAtDistPx?.toFixed(0)}), green=${normalGreen?.reason}, urgent=${urgentRed?.reason}(cap=${urgentRed?.targetSpeedPxS}), stationaryWide=${stationaryEnv.isWideTurning}`,
+  );
+
+  // Emergency vehicle overtaking: clear left pass, center-corridor threading, oncoming hold, and merge back right
+  // Heading North (laneAngle = 0): forward = (0, -1), right = (+1, 0)
+  const clearPass = evaluateEmergencyOvertake({
+    x: 1000,
+    y: 1000,
+    laneAngle: 0,
+    width: 26,
+    length: 54,
+    emergencySpeed: 155,
+    currentLateralOffset: 0,
+    roadWidth: 120,
+    obstacles: [
+      // Slow pulled-over sedan 120 px ahead, +18 px right
+      { x: 1018, y: 880, angle: 0, width: 26, length: 54, speed: 14 },
+    ],
+  });
+
+  const centerThreadPass = evaluateEmergencyOvertake({
+    x: 1000,
+    y: 1000,
+    laneAngle: 0,
+    width: 26,
+    length: 54,
+    emergencySpeed: 155,
+    currentLateralOffset: 0,
+    roadWidth: 120,
+    obstacles: [
+      // Slow pulled-over sedan (+18 right, leftEdge = +5)
+      { x: 1018, y: 880, angle: 0, width: 26, length: 54, speed: 14 },
+      // Oncoming car in opposing lane (-46 left, rightEdge = -33 → overlaps full pass strip, centerGap = 38 >= 26 + 8)
+      { x: 954, y: 840, angle: Math.PI, width: 26, length: 54, speed: 20 },
+    ],
+  });
+
+  const oncomingBlockedPass = evaluateEmergencyOvertake({
+    x: 1000,
+    y: 1000,
+    laneAngle: 0,
+    width: 28,
+    length: 62,
+    emergencySpeed: 150,
+    currentLateralOffset: 0,
+    roadWidth: 100,
+    obstacles: [
+      // Slow car barely shifted (+6 right, leftEdge = -7)
+      { x: 1006, y: 880, angle: 0, width: 26, length: 54, speed: 14 },
+      // Wide oncoming truck close to center (-34 left, rightEdge = -17 → centerGap = 10 < 36)
+      { x: 966, y: 830, angle: Math.PI, width: 34, length: 84, speed: 60 },
+    ],
+  });
+
+  const mergeBackRight = evaluateEmergencyOvertake({
+    x: 972, // already shifted -28 px left of lane origin x=1000
+    y: 740,
+    laneAngle: 0,
+    width: 26,
+    length: 54,
+    emergencySpeed: 155,
+    currentLateralOffset: -28,
+    roadWidth: 120,
+    obstacles: [
+      // Passed sedan is now 140 px behind us
+      { x: 1018, y: 880, angle: 0, width: 26, length: 54, speed: 14 },
+    ],
+  });
+
+  check(
+    'TrafficMath: urgent police/ambulance overtakes pulled-over cars on left, threads center gap, yields when oncoming blocks & merges right once past',
+    clearPass.active &&
+      !clearPass.oncomingBlocked &&
+      clearPass.targetLateralOffset <= -16 &&
+      clearPass.turnSignal === 'left' &&
+      centerThreadPass.active &&
+      !centerThreadPass.oncomingBlocked &&
+      centerThreadPass.passSpeedCap !== null &&
+      oncomingBlockedPass.active &&
+      oncomingBlockedPass.oncomingBlocked &&
+      oncomingBlockedPass.passSpeedCap !== null &&
+      !mergeBackRight.active &&
+      mergeBackRight.targetLateralOffset === 0 &&
+      mergeBackRight.turnSignal === 'right',
+    `clear=${clearPass.targetLateralOffset.toFixed(1)}(sig=${clearPass.turnSignal}), thread=${centerThreadPass.targetLateralOffset.toFixed(1)}(cap=${centerThreadPass.passSpeedCap}), blocked=${oncomingBlockedPass.oncomingBlocked}, merge=${mergeBackRight.turnSignal}`,
+  );
+
+  // Per-intersection decision groups & balanced straight / left / right turn selection
+  const multiDirJunction = graph.lanes
+    .flatMap((l) => l.junctions)
+    .find(
+      (j) =>
+        j.canContinueStraight &&
+        j.connections.some((c) => c.turn === 'left') &&
+        j.connections.some((c) => c.turn === 'right'),
+    );
+  const pickedDirs = { straight: 0, left: 0, right: 0 };
+  if (multiDirJunction) {
+    for (let i = 0; i < 100; i++) {
+      const r = (i + 0.5) / 100;
+      const d = chooseJunctionManeuver({
+        junction: multiDirJunction,
+        isHeavy: false,
+        emergencyActive: false,
+        rng: () => r,
+      });
+      pickedDirs[d.direction]++;
+    }
+  }
+  check(
+    'TrafficMath: groups rigworld.json intersections into JunctionGroups and picks balanced straight / left / right maneuvers (no right-turn lock)',
+    Boolean(
+      multiDirJunction &&
+        pickedDirs.straight >= 35 &&
+        pickedDirs.left >= 20 &&
+        pickedDirs.right >= 20 &&
+        Math.abs(pickedDirs.left - pickedDirs.right) <= 4,
+    ),
+    `straight=${pickedDirs.straight}%, left=${pickedDirs.left}%, right=${pickedDirs.right}%`,
+  );
+
+  // Intersection Right-of-Way (Código da Estrada):
+  // Ego heading North (laneAngle = 0) approaching junction centered at (1000, 1000)
+  const makeTestJunction = (controlKind: JunctionGroup['controlKind']): JunctionGroup => ({
+    id: `test:${controlKind}`,
+    isEndOfLane: false,
+    entryS: 400,
+    centerX: 1000,
+    centerY: 1000,
+    radius: 95,
+    canContinueStraight: true,
+    controlKind,
+    lightGroup: controlKind === 'traffic_light' ? 0 : undefined,
+    yieldLineS: 370,
+    connections: [],
+  });
+
+  // 1) Turning LEFT on GREEN must yield to oncoming Southbound car
+  const leftYieldOncoming = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: 0,
+    halfLength: 27,
+    currentS: 310,
+    junction: makeTestJunction('traffic_light'),
+    chosenTurn: 'left',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: 'green',
+    waitTimerSec: 0,
+    others: [
+      { id: 'oncoming', x: 980, y: 860, angle: Math.PI, speed: 75, width: 26, length: 54 },
+    ],
+  });
+
+  // 2) Turning LEFT on GREEN proceeds freely once oncoming car has passed behind us
+  const leftClearGreen = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: 0,
+    halfLength: 27,
+    currentS: 310,
+    junction: makeTestJunction('traffic_light'),
+    chosenTurn: 'left',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: 'green',
+    waitTimerSec: 0,
+    others: [
+      { id: 'passed', x: 980, y: 1180, angle: Math.PI, speed: 75, width: 26, length: 54 },
+    ],
+  });
+
+  // 3) Uncontrolled intersection: right-hand priority ("prioridade à direita") yields to car approaching from East (right)
+  const rightHandYield = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: 0,
+    halfLength: 27,
+    currentS: 310,
+    junction: makeTestJunction('uncontrolled'),
+    chosenTurn: 'straight',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: null,
+    waitTimerSec: 0,
+    others: [
+      // Located East (+120, -20) heading West (-PI/2)
+      { id: 'fromRight', x: 1120, y: 980, angle: -Math.PI / 2, speed: 65, width: 26, length: 54 },
+    ],
+  });
+
+  // 4) Uncontrolled intersection: car approaching from West (left) does NOT have priority over us going straight
+  const leftSideNoYield = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: 0,
+    halfLength: 27,
+    currentS: 310,
+    junction: makeTestJunction('uncontrolled'),
+    chosenTurn: 'straight',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: null,
+    waitTimerSec: 0,
+    others: [
+      // Located West (-130, +20) heading East (+PI/2)
+      { id: 'fromLeft', x: 870, y: 1020, angle: Math.PI / 2, speed: 65, width: 26, length: 54 },
+    ],
+  });
+
+  // 5) STOP sign: MUST yield to cross-traffic coming from the LEFT as well
+  const stopCrossYield = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: 0,
+    halfLength: 27,
+    currentS: 310,
+    junction: makeTestJunction('stop'),
+    chosenTurn: 'right',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: null,
+    waitTimerSec: 0,
+    others: [
+      { id: 'crossFromLeft', x: 870, y: 1020, angle: Math.PI / 2, speed: 70, width: 26, length: 54 },
+    ],
+  });
+
+  check(
+    'TrafficMath: enforces Highway Code right-of-way (left-turn oncoming yield on green, right-hand priority & STOP cross-traffic)',
+    leftYieldOncoming.shouldYield &&
+      leftYieldOncoming.reason === 'left_turn_oncoming' &&
+      !leftClearGreen.shouldYield &&
+      rightHandYield.shouldYield &&
+      rightHandYield.reason === 'right_hand_priority' &&
+      !leftSideNoYield.shouldYield &&
+      stopCrossYield.shouldYield &&
+      stopCrossYield.reason === 'stop_cross_traffic',
+    `leftGreen=${leftYieldOncoming.reason}, leftClear=${leftClearGreen.reason}, rhp=${rightHandYield.reason}, fromLeftUnctrl=${leftSideNoYield.reason}, stopLeft=${stopCrossYield.reason}`,
+  );
+
+  // Viaduct ramp connectivity: every layer-1 bridge lane in rigworld.json must have BOTH
+  // an incoming layer-0 ramp entry AND an outgoing layer-0 ramp exit (zero self-U-turn traps,
+  // zero mid-span underpass links, and exact RoadNetwork Hermite alignment).
+  const bridgeLanes = graph.lanes.filter((l) => l.layer === 1);
+  let bridgeAllConnected = bridgeLanes.length >= 12;
+  let bridgeSelfLoops = 0;
+  let bridgeMidDeckLinks = 0;
+  for (const bl of bridgeLanes) {
+    const incomingFromGround = graph.lanes.flatMap((src) =>
+      src.layer === 0 ? src.connections.filter((c) => c.toLaneId === bl.id) : [],
+    );
+    const outgoingToGround = bl.connections.filter((c) => {
+      const dst = graph.laneById.get(c.toLaneId);
+      return dst && dst.layer === 0;
+    });
+    const selfLoops = bl.connections.filter((c) => {
+      const dst = graph.laneById.get(c.toLaneId);
+      return dst && dst.roadId === bl.roadId;
+    });
+    bridgeSelfLoops += selfLoops.length;
+    if (incomingFromGround.some((c) => c.toS > 120)) bridgeMidDeckLinks++;
+    if (incomingFromGround.length === 0 || outgoingToGround.length === 0) {
+      bridgeAllConnected = false;
+    }
+  }
+  check(
+    'TrafficMath: all rigworld.json viaduct lanes connect bidirectionally to ground ramps with zero self-U-turn traps or mid-deck jumps',
+    bridgeAllConnected && bridgeSelfLoops === 0 && bridgeMidDeckLinks === 0,
+    `bridgeLanes=${bridgeLanes.length}, selfLoops=${bridgeSelfLoops}, midDeckJumps=${bridgeMidDeckLinks}`,
+  );
+
+  // Time-of-day traffic density & rush-hour profile (24h continuous curve)
+  const lateNight = evaluateTrafficDensityForHour(3.0);
+  const earlyMorning = evaluateTrafficDensityForHour(6.0);
+  const morningRush = evaluateTrafficDensityForHour(8.5);
+  const midday = evaluateTrafficDensityForHour(11.5);
+  const lunchPeak = evaluateTrafficDensityForHour(13.0);
+  const afternoon = evaluateTrafficDensityForHour(14.75);
+  const eveningRush = evaluateTrafficDensityForHour(18.0);
+  const nightWrap0 = evaluateTrafficDensityForHour(0.0);
+  const nightWrap24 = evaluateTrafficDensityForHour(24.0);
+  const nightWrapNeg = evaluateTrafficDensityForHour(-1.5); // 22:30
+  const night2230 = evaluateTrafficDensityForHour(22.5);
+
+  const rushBeatsMiddayAndNight =
+    morningRush.targetMaxVehicles >= 28 &&
+    eveningRush.targetMaxVehicles >= 30 &&
+    lateNight.targetMaxVehicles <= 9 &&
+    morningRush.targetMaxVehicles > midday.targetMaxVehicles &&
+    eveningRush.targetMaxVehicles > afternoon.targetMaxVehicles &&
+    lunchPeak.densityFactor > afternoon.densityFactor &&
+    earlyMorning.densityFactor > lateNight.densityFactor &&
+    lateNight.periodTag === 'late_night' &&
+    morningRush.periodTag === 'morning_rush' &&
+    eveningRush.periodTag === 'evening_rush';
+
+  const cadenceAndMixValid =
+    eveningRush.spawnIntervalSec < lateNight.spawnIntervalSec &&
+    eveningRush.minSpawnClearancePx < lateNight.minSpawnClearancePx &&
+    eveningRush.commuterWeight > earlyMorning.commuterWeight &&
+    earlyMorning.commercialWeight > eveningRush.commercialWeight;
+
+  const midnightContinuous =
+    Math.abs(nightWrap0.densityFactor - nightWrap24.densityFactor) < 1e-6 &&
+    nightWrap0.targetMaxVehicles === nightWrap24.targetMaxVehicles &&
+    Math.abs(nightWrapNeg.densityFactor - night2230.densityFactor) < 1e-6;
+
+  check(
+    'TrafficMath: 24h time-of-day density scales smoothly from quiet late-night to morning/evening rush peaks with midnight continuity',
+    rushBeatsMiddayAndNight && cadenceAndMixValid && midnightContinuous,
+    `03h=${lateNight.targetMaxVehicles}, 08:30=${morningRush.targetMaxVehicles}, 11:30=${midday.targetMaxVehicles}, 13h=${lunchPeak.targetMaxVehicles}, 18h=${eveningRush.targetMaxVehicles}`,
+  );
+}
+
+// ============================================================================
+// 13. EconomyMath (Per-Part Repair Pricing, Mission Payouts & Realistic Scaled Fuel)
+// ============================================================================
+{
+  // 13a. Per-part repair costs scale with damage % and truck class multiplier
+  const lightDmg = createCleanTruckDamage();
+  lightDmg.chassis = 80;
+  lightDmg.radiator = 70;
+  lightDmg.engine = 85;
+  const heavyDmg = createCleanTruckDamage();
+  heavyDmg.chassis = 30;
+  heavyDmg.radiator = 25;
+  heavyDmg.engine = 40;
+  const worn = createCleanTruckWear();
+  worn.brakes = 65;
+  worn.tires = 50;
+
+  const brLightIveco = computeRepairBreakdown({
+    truckType: 'iveco_daily_4x2',
+    damage: lightDmg,
+    wear: worn,
+    hasCoupledTrailer: false,
+    trailerHealth: 100,
+    pupTrailerHealth: null,
+  });
+  const brHeavyIveco = computeRepairBreakdown({
+    truckType: 'iveco_daily_4x2',
+    damage: heavyDmg,
+    wear: worn,
+    hasCoupledTrailer: true,
+    trailerHealth: 60,
+    pupTrailerHealth: null,
+  });
+  const brHeavyVolvo = computeRepairBreakdown({
+    truckType: 'volvo_fh16_8x4',
+    damage: heavyDmg,
+    wear: worn,
+    hasCoupledTrailer: true,
+    trailerHealth: 60,
+    pupTrailerHealth: null,
+  });
+
+  check(
+    'EconomyMath: per-part repair breakdown includes 7 solo / 8 coupled parts and scales with damage % and truck class',
+    brLightIveco.parts.length === 7 &&
+      brHeavyIveco.parts.length === 8 &&
+      brHeavyIveco.totalCostEur > brLightIveco.totalCostEur &&
+      brHeavyVolvo.totalCostEur > brHeavyIveco.totalCostEur &&
+      getTruckRepairTierMultiplier('volvo_fh16_8x4') > getTruckRepairTierMultiplier('iveco_daily_4x2'),
+    `lightIveco=${brLightIveco.totalCostEur}€, heavyIveco=${brHeavyIveco.totalCostEur}€, heavyVolvo=${brHeavyVolvo.totalCostEur}€`,
+  );
+
+  // 13b. Mission payout scales by rating and applies cargo damage & collision penalties
+  const payS = computeMissionPayoutEur({
+    baseReputation: 260,
+    distancePx: 6500,
+    riskMultiplier: 1.25,
+    rating: 'S',
+    minCargoHealth: 100,
+    collisions: 0,
+  });
+  const payB = computeMissionPayoutEur({
+    baseReputation: 260,
+    distancePx: 6500,
+    riskMultiplier: 1.25,
+    rating: 'B',
+    minCargoHealth: 100,
+    collisions: 0,
+  });
+  const payDamaged = computeMissionPayoutEur({
+    baseReputation: 260,
+    distancePx: 6500,
+    riskMultiplier: 1.25,
+    rating: 'B',
+    minCargoHealth: 60,
+    collisions: 3,
+  });
+
+  check(
+    'EconomyMath: mission EUR payout rewards higher ratings and deducts cargo damage & collision penalties cleanly',
+    payS.netPayoutEur > payB.netPayoutEur &&
+      payDamaged.netPayoutEur < payB.netPayoutEur &&
+      payDamaged.cargoPenaltyEur > 0 &&
+      payDamaged.collisionPenaltyEur === 3 * 280 &&
+      payDamaged.netPayoutEur >= 350,
+    `S=${payS.netPayoutEur}€, B=${payB.netPayoutEur}€, B_damaged=${payDamaged.netPayoutEur}€`,
+  );
+
+  // 13c. Realistic scaled fuel consumption: far lower than legacy 0.012 L/px, scales with truck class, load & grade
+  const baseCruiseInput = {
+    truckType: 'iveco_daily_4x2' as const,
+    distancePx: 1000,
+    dtSec: 5.5,
+    speedKmh: 72,
+    isAccelerating: true,
+    isBraking: false,
+    engineFuelMult: 1.0,
+    trailerRollingDragFactor: 1.0,
+    rigidPayloadDragFactor: 1.0,
+    hasCoupledTrailer: false,
+    terrainGrade: 0,
+    engineHealth: 100,
+    radiatorHealth: 100,
+  };
+  const soloIveco = computeFuelBurn(baseCruiseInput);
+  const loadedTrailer = computeFuelBurn({
+    ...baseCruiseInput,
+    hasCoupledTrailer: true,
+    trailerRollingDragFactor: 1.35,
+  });
+  const uphillBurn = computeFuelBurn({ ...baseCruiseInput, terrainGrade: 0.08 });
+  const downhillBurn = computeFuelBurn({ ...baseCruiseInput, isAccelerating: false, terrainGrade: -0.06 });
+  const electricBurn = computeFuelBurn({ ...baseCruiseInput, truckType: 'volvo_fh_aero_electric_4x2' });
+  const heavy8x4Burn = computeFuelBurn({ ...baseCruiseInput, truckType: 'volvo_fh16_8x4' });
+  const rigidEmpty = computeFuelBurn({
+    ...baseCruiseInput,
+    truckType: 'concrete_mixer_8x4',
+    rigidPayloadDragFactor: 1.0,
+  });
+  const rigidLoaded = computeFuelBurn({
+    ...baseCruiseInput,
+    truckType: 'concrete_mixer_8x4',
+    rigidPayloadDragFactor: 1.38,
+  });
+
+  check(
+    'EconomyMath: realistic fuel burn stays well below legacy 12 L/1000px and scales with vehicle model, trailer/rigid load & grade',
+    soloIveco.litersBurned > 0.5 &&
+      soloIveco.litersBurned < 3.5 &&
+      loadedTrailer.litersBurned > soloIveco.litersBurned * 1.25 &&
+      uphillBurn.litersBurned > soloIveco.litersBurned * 1.25 &&
+      downhillBurn.litersBurned < soloIveco.litersBurned &&
+      electricBurn.litersBurned < soloIveco.litersBurned &&
+      heavy8x4Burn.litersBurned > soloIveco.litersBurned * 1.8 &&
+      rigidLoaded.litersBurned > rigidEmpty.litersBurned * 1.25,
+    `iveco=${soloIveco.litersBurned.toFixed(2)}L(${soloIveco.instantL100Km.toFixed(1)}L/100), trailer=${loadedTrailer.litersBurned.toFixed(2)}L, uphill=${uphillBurn.litersBurned.toFixed(2)}L, 8x4=${heavy8x4Burn.litersBurned.toFixed(2)}L`,
   );
 }
 

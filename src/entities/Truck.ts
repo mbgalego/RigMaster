@@ -6,7 +6,10 @@ import {
   ImpactEvent,
   MIN_TRUCK_DAMAGE_SPEED_PXS,
   DAMAGE_COOLDOWN_MS,
+  createCleanRearLightsDamage,
   createCleanTruckDamage,
+  computeCombinedLightsHealth,
+  computeTruckOverall,
   computeNormalImpactSpeedPxS,
   localizeImpact,
   applyTruckImpactDamage,
@@ -15,6 +18,7 @@ import {
 } from '../systems/DamageSystem';
 import {
   DEFAULT_TRUCK_UPGRADES,
+  ENGINE_UPGRADES,
   TRUCK_CATALOG,
   computeEffectiveTruckStats,
   pxPerSecToKmh,
@@ -22,6 +26,7 @@ import {
   type TruckType,
   type TruckUpgrades,
 } from '../systems/TruckCatalog';
+import { computeFuelBurn, type RepairPartId } from '../systems/EconomyMath';
 import {
   createCleanTruckWear,
   type ActiveTruckSnapshot,
@@ -32,6 +37,8 @@ import type { HubId } from '../systems/GarageSystem';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 
 export type HeadlightMode = 'off' | 'low' | 'high';
+export type RigidWorkMode = 'idle' | 'loading' | 'loaded' | 'unloading';
+export type RigidCargoVisualKind = 'none' | 'concrete' | 'gravel' | 'machinery' | 'pallets' | 'expedition';
 
 export interface TruckConfig {
   x: number;
@@ -52,6 +59,7 @@ export class Truck {
   public container: Phaser.GameObjects.Container;
   public cabGraphics: Phaser.GameObjects.Graphics;
   public cabSprite: Phaser.GameObjects.Image | null = null;
+  public rigidAnimGraphics: Phaser.GameObjects.Graphics;
   public damageGraphics: Phaser.GameObjects.Graphics;
   public wheelGraphics: Phaser.GameObjects.Graphics;
   // Rear dual tires draw ABOVE the chassis so both tires of each pair stay visible (vector fallback)
@@ -129,6 +137,22 @@ export class Truck {
   private lastLightsKey: string = '';
   public trailerRollingDragFactor: number = 1.0;
 
+  // Rigid / Vocational Payload & Procedural Mechanism State
+  public rigidPayloadRatio: number = 0; // 0 = empty, 1 = full
+  public rigidWorkMode: RigidWorkMode = 'idle';
+  public rigidWorkProgress: number = 0; // 0..1 active load/unload cycle
+  public rigidCargoKind: RigidCargoVisualKind = 'none';
+  public rigidPayloadDragFactor: number = 1.0;
+  public rigidCargoHealth: number = 100;
+  public manualPtoActive: boolean = false;
+  private rigidDrumPhase: number = 0;
+  private rigidAnimTime: number = 0;
+  private rigidWorkBlend: number = 0;
+
+  public get isRigid(): boolean {
+    return Boolean(TRUCK_CATALOG[this.truckType]?.isRigid);
+  }
+
   public get health(): number {
     return this.damage.overall;
   }
@@ -139,6 +163,49 @@ export class Truck {
 
   public get rearLights(): RearLightsDamageState {
     return this.damage.rearLights;
+  }
+
+  /** Sets live payload & work-cycle animation state for rigid/vocational trucks. */
+  public setRigidPayloadState(params: {
+    mode: RigidWorkMode;
+    payloadRatio: number;
+    workProgress: number;
+    cargoKind: RigidCargoVisualKind;
+    payloadDragFactor: number;
+  }): void {
+    this.rigidWorkMode = params.mode;
+    this.rigidPayloadRatio = Phaser.Math.Clamp(params.payloadRatio, 0, 1);
+    this.rigidWorkProgress = Phaser.Math.Clamp(params.workProgress, 0, 1);
+    this.rigidCargoKind = params.cargoKind;
+    this.rigidPayloadDragFactor = Math.max(1.0, params.payloadDragFactor);
+    if (params.mode !== 'idle') {
+      this.manualPtoActive = false;
+    }
+  }
+
+  /** Clears rigid payload state cleanly (mission end, cancel, truck swap). */
+  public resetRigidPayload(): void {
+    this.rigidPayloadRatio = 0;
+    this.rigidWorkMode = 'idle';
+    this.rigidWorkProgress = 0;
+    this.rigidCargoKind = 'none';
+    this.rigidPayloadDragFactor = 1.0;
+    this.rigidCargoHealth = 100;
+    this.manualPtoActive = false;
+  }
+
+  /** Toggles manual PTO hydraulic demo animation when stopped in a rigid truck. */
+  public toggleManualPto(): boolean {
+    if (!this.isRigid) return false;
+    if (Math.abs(this.speedKmh) > 5) return false;
+    this.manualPtoActive = !this.manualPtoActive;
+    return this.manualPtoActive;
+  }
+
+  /** Applies impact or excessive-G cargo degradation to onboard rigid cargo. */
+  public applyRigidCargoShock(loss: number): void {
+    if (loss <= 0 || this.rigidPayloadRatio <= 0.05) return;
+    this.rigidCargoHealth = Math.max(0, this.rigidCargoHealth - loss);
   }
 
   /** Applies a truck model + sidegrades, updating live physics, dimensions, and cab/axle rendering. */
@@ -165,9 +232,12 @@ export class Truck {
     }
     this.lastWheelsKey = '';
     this.lastLightsKey = '';
+    this.resetRigidPayload();
+    this.rigidWorkBlend = 0;
     this.drawTruck();
     this.drawWheels();
     this.drawLights();
+    this.drawRigidAnimations();
   }
 
   /** Rebuilds main and front-solid Matter bodies when switching between tractors of different physical size. */
@@ -346,6 +416,53 @@ export class Truck {
     this.drawLights();
   }
 
+  /**
+   * Selectively repairs only the requested truck subsystems (for itemized workshop repairs).
+   * Recomputes overall health and refreshes visual cab/light states cleanly.
+   */
+  public repairParts(parts: RepairPartId[]): void {
+    let chassisChanged = false;
+    let lightsChanged = false;
+
+    for (const part of parts) {
+      if (part === 'chassis') {
+        this.damage.chassis = 100;
+        chassisChanged = true;
+      } else if (part === 'engine') {
+        this.damage.engine = 100;
+        this.wear.engine = 100;
+      } else if (part === 'radiator') {
+        this.damage.radiator = 100;
+      } else if (part === 'steering') {
+        this.damage.steering = 100;
+        this.damage.steerPull = 0;
+      } else if (part === 'brakes') {
+        this.wear.brakes = 100;
+        this.brakeHeat = 0;
+      } else if (part === 'tires') {
+        this.wear.tires = 100;
+      } else if (part === 'lights') {
+        this.damage.leftLight = 100;
+        this.damage.rightLight = 100;
+        this.damage.rearLights = createCleanRearLightsDamage();
+        this.damage.lights = computeCombinedLightsHealth(this.damage);
+        lightsChanged = true;
+      }
+    }
+
+    this.damage.overall = computeTruckOverall(this.damage);
+    this.lastImpactEvent = null;
+
+    if (chassisChanged && this.lastChassisVisualTier !== 3) {
+      this.lastChassisVisualTier = 3;
+      this.drawTruck();
+    }
+    if (lightsChanged) {
+      this.lastLightsKey = '';
+      this.drawLights();
+    }
+  }
+
   public get headlightsOn(): boolean {
     return this.headlightMode !== 'off';
   }
@@ -355,14 +472,15 @@ export class Truck {
   }
 
   // ========================================================================
-  // FUEL SYSTEM (diesel)
+  // FUEL SYSTEM (realistic scaled diesel / electric consumption)
   // ========================================================================
-  public fuelCapacity: number = 500;      // liters — heavy truck tank
-  public fuelLevel: number = 500;         // current liters in the tank
-  public fuelConsumptionPerPx: number = 0.012; // liters per pixel driven (~3 min autonomy at cruising speed)
+  public fuelCapacity: number = 500;      // liters (or kWh equivalent for electric)
+  public fuelLevel: number = 500;         // current fuel in tank
   public fuelWarningThreshold: number = 100; // liters below which the HUD warns (20%)
   public isOutOfFuel: boolean = false;
   public isRefuelling: boolean = false;
+  /** Smoothed instantaneous consumption readout in L/100km (or kWh/100km). */
+  public instantFuelL100Km: number = 0;
   private _lastBodyX: number = 0;
   private _lastBodyY: number = 0;
 
@@ -380,15 +498,44 @@ export class Truck {
     return this.refuel(this.fuelCapacity);
   }
 
-  /** Consumes fuel based on distance driven this frame (scaled by truck model, engine upgrade, and uphill climb). */
-  private consumeFuel(distancePx: number) {
-    if (distancePx <= 0 || this.fuelLevel <= 0) return;
-    const climbMult = this.isAccelerating && this.terrainGrade > 0.015 ? 1 + this.terrainGrade * 4.5 : 1;
-    const burnt = distancePx * this.fuelConsumptionPerPx * this.effectiveStats.fuelConsumptionScale * climbMult;
-    this.fuelLevel = Math.max(0, this.fuelLevel - burnt);
+  /**
+   * Consumes fuel using the realistic scaled EconomyMath model:
+   * weighs vehicle class, towed trailer / rigid payload drag, uphill grade,
+   * throttle load, engine upgrades, and engine/radiator damage.
+   */
+  private consumeFuel(distancePx: number, dtSec: number) {
     if (this.fuelLevel <= 0) {
-      this.fuelLevel = 0;
-      this.isOutOfFuel = true;
+      this.instantFuelL100Km = 0;
+      return;
+    }
+    const engSpec = ENGINE_UPGRADES[this.upgrades.engine] ?? ENGINE_UPGRADES.stock;
+    const res = computeFuelBurn({
+      truckType: this.truckType,
+      distancePx,
+      dtSec,
+      speedKmh: this.speedKmh,
+      isAccelerating: this.isAccelerating,
+      isBraking: this.isBraking,
+      terrainGrade: this.terrainGrade,
+      trailerRollingDragFactor: this.trailerRollingDragFactor,
+      rigidPayloadDragFactor: this.rigidPayloadDragFactor,
+      hasCoupledTrailer: this.hasCoupledTrailer,
+      engineFuelMult: engSpec.fuelConsumptionMult,
+      engineHealth: this.damage.engine,
+      radiatorHealth: typeof this.damage.radiator === 'number' ? this.damage.radiator : 100,
+    });
+
+    // Smooth telemetry readout so L/100km display feels like a real truck trip computer
+    const blend = Math.min(1, dtSec * 3.5);
+    this.instantFuelL100Km = Phaser.Math.Linear(this.instantFuelL100Km, res.instantL100Km, blend);
+
+    if (res.litersBurned > 0) {
+      this.fuelLevel = Math.max(0, this.fuelLevel - res.litersBurned);
+      if (this.fuelLevel <= 0) {
+        this.fuelLevel = 0;
+        this.isOutOfFuel = true;
+        this.instantFuelL100Km = 0;
+      }
     }
   }
 
@@ -484,6 +631,7 @@ export class Truck {
     this.wheelGraphics = scene.add.graphics().setLighting(false);
     this.rearWheelsGraphics = scene.add.graphics().setLighting(false);
     this.cabGraphics = scene.add.graphics().setLighting(false);
+    this.rigidAnimGraphics = scene.add.graphics().setLighting(false);
     this.damageGraphics = scene.add.graphics().setLighting(false);
     this.beamGraphics = scene.add.graphics().setBlendMode(Phaser.BlendModes.ADD).setLighting(false);
     this.lightsGraphics = scene.add.graphics().setLighting(false);
@@ -492,6 +640,7 @@ export class Truck {
       this.wheelGraphics,
       this.cabGraphics,
       this.rearWheelsGraphics,
+      this.rigidAnimGraphics,
       this.damageGraphics,
       this.beamGraphics,
       this.lightsGraphics,
@@ -500,6 +649,7 @@ export class Truck {
     this.setupInput();
     this.setupCollisions();
     this.drawTruck();
+    this.drawRigidAnimations();
   }
 
   private setupInput() {
@@ -817,26 +967,33 @@ export class Truck {
     const isBrakeActive = keyDown || this.touchInput.brake > 0.05;
     const isHandbrake = keyHandbrake || this.touchInput.handbrake;
 
-    // Surface rolling resistance & longitudinal traction + mechanical wear + upgrade scaling:
+    // Surface rolling resistance & longitudinal traction + mechanical wear + radiator cooling + upgrade scaling:
     const engineHp = this.damage.engine;
+    const radiatorHp = typeof this.damage.radiator === 'number' ? this.damage.radiator : 100;
+    const radiatorThermalScale =
+      radiatorHp >= 55 ? 1.0 : Phaser.Math.Linear(0.76, 1.0, Phaser.Math.Clamp(radiatorHp / 55, 0, 1));
     const engineWearScale = Phaser.Math.Linear(0.76, 1.0, Phaser.Math.Clamp(this.wear.engine / 100, 0, 1));
     const enginePowerScale =
       (engineHp <= 15
         ? 0.34
         : engineHp >= 85
           ? 1.0
-          : Phaser.Math.Linear(0.48, 1.0, (engineHp - 15) / 70)) * engineWearScale;
+          : Phaser.Math.Linear(0.48, 1.0, (engineHp - 15) / 70)) *
+      engineWearScale *
+      radiatorThermalScale;
     const engineMaxSpeedScale =
       (engineHp <= 15
         ? 0.35
         : engineHp >= 85
           ? 1.0
           : Phaser.Math.Linear(0.55, 1.0, (engineHp - 15) / 70)) *
-      Phaser.Math.Linear(0.86, 1.0, Phaser.Math.Clamp(this.wear.engine / 100, 0, 1));
+      Phaser.Math.Linear(0.86, 1.0, Phaser.Math.Clamp(this.wear.engine / 100, 0, 1)) *
+      Phaser.Math.Linear(0.84, 1.0, Phaser.Math.Clamp(radiatorHp / 55, 0, 1));
 
     const effectiveGrip = this.getEffectiveTotalGrip();
     const surfaceLoss = Math.max(0, 1 - Math.min(1, effectiveGrip));
-    const rawTrailerDragLoss = Math.max(0, this.trailerRollingDragFactor - 1);
+    const activeLoadDrag = Math.max(this.trailerRollingDragFactor, this.rigidPayloadDragFactor);
+    const rawTrailerDragLoss = Math.max(0, activeLoadDrag - 1);
     const trailerDragLoss = rawTrailerDragLoss * this.effectiveStats.heavyLoadDragScale;
     const rollingMult = (1 + surfaceLoss * 2.2) * (1 + trailerDragLoss);
     const effectiveMaxFwd =
@@ -853,8 +1010,9 @@ export class Truck {
     const effectiveBrake = this.getEffectiveBrakeForce() * brakeGripFactor;
 
     // Mountain slope gravity (positive grade = uphill pulling backward; negative grade = downhill pushing forward)
-    const slopeMassMult = this.hasCoupledTrailer
-      ? 1.0 + Math.min(0.65, (this.trailerRollingDragFactor - 1) * 1.4 + 0.22)
+    const isLoadedHeavy = this.hasCoupledTrailer || this.rigidPayloadDragFactor > 1.05;
+    const slopeMassMult = isLoadedHeavy
+      ? 1.0 + Math.min(0.65, (activeLoadDrag - 1) * 1.4 + (this.hasCoupledTrailer ? 0.22 : 0.14))
       : 0.72;
     const slopeAccel = Math.abs(this.terrainGrade) > 0.008 ? -195 * this.terrainGrade * slopeMassMult : 0;
     const uphillRevMax =
@@ -991,7 +1149,8 @@ export class Truck {
     // ---- Brake thermal model (fade & cooling) & operational wear ----
     const absSpeedNorm = Phaser.Math.Clamp(Math.abs(this.vLong) / Math.max(1, this.maxForwardSpeed), 0, 1);
     const downhillBrakeHeatBoost = this.terrainGrade < -0.02 ? 1 + Math.abs(this.terrainGrade) * 5.5 : 1;
-    const loadHeatFactor = (this.hasCoupledTrailer ? 1.35 : 0.85) * downhillBrakeHeatBoost;
+    const loadHeatFactor =
+      (this.hasCoupledTrailer ? 1.35 : this.rigidPayloadDragFactor > 1.05 ? 1.24 : 0.85) * downhillBrakeHeatBoost;
     if (serviceBrakeLoad > 0.05 && absSpeedNorm > 0.08) {
       const heatGain =
         0.24 * serviceBrakeLoad * absSpeedNorm * loadHeatFactor * this.effectiveStats.brakeFadeRateMult * dt;
@@ -1006,9 +1165,11 @@ export class Truck {
       this.brakeHeat = Math.max(0, this.brakeHeat - airflowCool * this.effectiveStats.brakeCoolRateMult * dt);
     }
     if (this.isAccelerating && absSpeedNorm > 0.05) {
+      const radiatorHp = typeof this.damage.radiator === 'number' ? this.damage.radiator : 100;
+      const overheatWearMult = radiatorHp >= 75 ? 1.0 : 1.0 + ((75 - radiatorHp) / 75) * 2.2;
       this.wear.engine = Math.max(
         0,
-        this.wear.engine - 0.025 * absSpeedNorm * this.effectiveStats.engineWearMult * dt,
+        this.wear.engine - 0.025 * absSpeedNorm * this.effectiveStats.engineWearMult * overheatWearMult * dt,
       );
     }
     if (absSpeedNorm > 0.05) {
@@ -1100,19 +1261,484 @@ export class Truck {
     this.container.setPosition(this.body.position.x, this.body.position.y);
     this.container.setRotation(this.body.angle);
 
-    // ---- Fuel consumption (diesel) ---------------------------------------
+    // ---- Fuel consumption (realistic scaled diesel / electric) -------------
     const dx = this.body.position.x - this._lastBodyX;
     const dy = this.body.position.y - this._lastBodyY;
     const moved = Math.hypot(dx, dy);
     this._lastBodyX = this.body.position.x;
     this._lastBodyY = this.body.position.y;
-    this.consumeFuel(moved);
+    this.consumeFuel(moved, dt);
 
     // 7. Keep the front-solid zone proxy glued to the tractor
     this.syncFrontBody();
 
     this.drawWheels();
     this.drawLights();
+    this.updateRigidAnimation(dt);
+  }
+
+  /**
+   * Advances vehicle-specific procedural animations for rigid/vocational trucks
+   * (rotating concrete mixer drum + chute, hydraulic tipper bed + gravel spill,
+   * articulating crane boom + outriggers, rigid box rear tail-lift, Tatra 8x8 winch/beacons).
+   */
+  private updateRigidAnimation(dt: number): void {
+    if (!this.isRigid) {
+      if (this.rigidWorkBlend > 0) {
+        this.rigidWorkBlend = 0;
+        this.rigidAnimGraphics.clear();
+      }
+      return;
+    }
+
+    // Driving away automatically stows manual PTO demo mode
+    if (this.manualPtoActive && Math.abs(this.speedKmh) > 5) {
+      this.manualPtoActive = false;
+    }
+
+    this.rigidAnimTime += dt;
+
+    // Smooth deployment blend for active work modes or manual PTO preview
+    const isWorking =
+      this.rigidWorkMode === 'loading' ||
+      this.rigidWorkMode === 'unloading' ||
+      this.manualPtoActive;
+    const targetBlend = isWorking ? 1 : 0;
+    const blendRate = isWorking ? 2.6 : 3.2;
+    if (this.rigidWorkBlend < targetBlend) {
+      this.rigidWorkBlend = Math.min(targetBlend, this.rigidWorkBlend + blendRate * dt);
+    } else if (this.rigidWorkBlend > targetBlend) {
+      this.rigidWorkBlend = Math.max(targetBlend, this.rigidWorkBlend - blendRate * dt);
+    }
+
+    // Concrete mixer drum always spins smoothly in idle/drive, speeds up on throttle/loading, reverses on pour
+    if (this.truckType === 'concrete_mixer_8x4') {
+      let drumSpeed = 1.35;
+      if (this.rigidWorkMode === 'unloading' || this.manualPtoActive) {
+        drumSpeed = -4.2;
+      } else if (this.rigidWorkMode === 'loading') {
+        drumSpeed = 4.8;
+      } else if (this.rigidWorkMode === 'loaded') {
+        drumSpeed = 2.0 + (this.isAccelerating ? 1.4 : 0);
+      } else if (this.isAccelerating) {
+        drumSpeed = 2.4;
+      }
+      this.rigidDrumPhase = (this.rigidDrumPhase + drumSpeed * dt) % (Math.PI * 2);
+    }
+
+    this.drawRigidAnimations();
+  }
+
+  /** Draws procedural top-down overlays and mechanical animations for the 5 rigid trucks. */
+  private drawRigidAnimations(): void {
+    const g = this.rigidAnimGraphics;
+    g.clear();
+    if (!this.isRigid) return;
+
+    const w = this.width;
+    const l = this.length;
+    const hw = w / 2;
+    const hl = l / 2;
+    const t = this.rigidAnimTime;
+    const blend = this.rigidWorkBlend;
+    const fill = this.manualPtoActive ? 0.85 : this.rigidPayloadRatio;
+    const unloading = this.rigidWorkMode === 'unloading' || this.manualPtoActive;
+    const loading = this.rigidWorkMode === 'loading';
+    const beaconFlash = Math.sin(t * 11) > 0;
+    const beaconAlt = Math.sin(t * 11 + Math.PI) > 0;
+
+    // 1. BETONEIRA 8x4 — spinning helical drum stripes + rear discharge chute + roof amber beacon
+    if (this.truckType === 'concrete_mixer_8x4') {
+      const drumTop = -hl + l * 0.30;
+      const drumH = l * 0.56;
+      const drumW = w * 0.72;
+      const drumHalfW = drumW / 2;
+      const drumCenterY = drumTop + drumH * 0.5;
+
+      // Subtle dark drum barrel mask so animated stripes read crisply over the top-down sprite
+      g.fillStyle(0x1e293b, 0.28);
+      g.fillRoundedRect(-drumHalfW, drumTop, drumW, drumH, 10);
+
+      // 4 rolling diagonal chevron bands simulating cylindrical drum rotation
+      const bandCount = 4;
+      const phaseNorm = ((this.rigidDrumPhase / (Math.PI * 2)) % 1 + 1) % 1;
+      for (let i = 0; i < bandCount; i++) {
+        const u = (i / bandCount + phaseNorm) % 1;
+        // Map u across drum width (-1..+1) with cosine depth shading
+        const lat = (u * 2 - 1) * (drumHalfW - 2.5);
+        const edgeAlpha = Math.max(0.15, 1 - Math.abs(lat) / drumHalfW);
+        const stripeCol = i % 2 === 0 ? 0xf59e0b : 0xf8fafc;
+        const y0 = drumTop + 6;
+        const y1 = drumTop + drumH - 6;
+        const twist = 6.5;
+        g.lineStyle(3.2, stripeCol, 0.78 * edgeAlpha);
+        g.lineBetween(
+          Phaser.Math.Clamp(lat - twist * 0.4, -drumHalfW + 2, drumHalfW - 2),
+          y0,
+          Phaser.Math.Clamp(lat + twist * 0.6, -drumHalfW + 2, drumHalfW - 2),
+          y1,
+        );
+      }
+
+      // Drum steel rim rings & rear funnel collar
+      g.lineStyle(1.4, 0x94a3b8, 0.65);
+      g.strokeRoundedRect(-drumHalfW, drumTop, drumW, drumH, 9);
+      g.lineStyle(1.8, 0xe2e8f0, 0.55);
+      g.lineBetween(-drumHalfW + 1, drumCenterY, drumHalfW - 1, drumCenterY);
+
+      // Loading concrete splash into top rear hopper
+      if (loading && blend > 0.1) {
+        const pulse = 0.55 + 0.45 * Math.sin(t * 14);
+        g.fillStyle(0x94a3b8, 0.85 * blend);
+        g.fillCircle(0, drumTop + drumH - 5, 5 + 2.5 * pulse);
+        g.fillStyle(0xe2e8f0, 0.7 * blend);
+        g.fillCircle(Math.sin(t * 19) * 3, drumTop + drumH - 5, 2.4);
+      }
+
+      // Unloading / PTO: extend rear discharge chute & pour animated wet concrete stream
+      if (unloading && blend > 0.05) {
+        const chuteLen = 22 * blend;
+        const sway = Math.sin(t * 2.6) * 0.32 * blend;
+        const pivotY = hl - 3;
+        const endX = Math.sin(sway) * chuteLen;
+        const endY = pivotY + Math.cos(sway) * chuteLen;
+
+        // Steel discharge chute
+        g.lineStyle(6.5, 0x475569, 0.95);
+        g.lineBetween(0, pivotY, endX, endY);
+        g.lineStyle(3.4, 0x94a3b8, 0.95);
+        g.lineBetween(0, pivotY, endX, endY);
+
+        // Wet concrete stream + spreading puddle at tip
+        if (blend > 0.45) {
+          const flowAlpha = (blend - 0.45) / 0.55;
+          const ripple = 0.65 + 0.35 * Math.sin(t * 12);
+          g.lineStyle(2.4, 0xcbd5e1, 0.9 * flowAlpha);
+          g.lineBetween(0, pivotY + 2, endX, endY + 2);
+          g.fillStyle(0x94a3b8, 0.72 * flowAlpha);
+          g.fillCircle(endX, endY + 4, 5.5 + 3.5 * ripple);
+          g.fillStyle(0xdbeafe, 0.45 * flowAlpha);
+          g.fillCircle(endX + Math.sin(t * 9) * 1.8, endY + 4, 2.8);
+        }
+      }
+
+      // Rotating amber warning beacon on cab roof when loaded or working
+      if (fill > 0.05 || blend > 0.05) {
+        const by = -hl + 20;
+        g.fillStyle(0xf59e0b, beaconFlash ? 0.95 : 0.3);
+        g.fillCircle(0, by, 3.2);
+        if (beaconFlash) {
+          g.fillStyle(0xfbbf24, 0.32);
+          g.fillCircle(0, by, 9.5);
+        }
+      }
+      return;
+    }
+
+    // 2. VOLQUETE 6x4 — gravel load mound + hydraulic tipping bed + chrome rams + spilling aggregate
+    if (this.truckType === 'tipper_6x4') {
+      const bedTop = -hl + l * 0.32;
+      const bedH = l * 0.58;
+      const bedW = w * 0.78;
+      const bedHalfW = bedW / 2;
+      const tipShift = unloading ? 10 * blend : 0;
+
+      // Twin chrome hydraulic lift cylinders extending between cab and raised bed
+      if (unloading && blend > 0.08) {
+        const ramTop = bedTop - 4;
+        const ramLen = 8 + tipShift * 1.15;
+        g.lineStyle(3.2, 0xe2e8f0, 0.95 * blend);
+        g.lineBetween(-6, ramTop, -6, ramTop + ramLen);
+        g.lineBetween(6, ramTop, 6, ramTop + ramLen);
+        g.lineStyle(1.4, 0x38bdf8, 0.6 * blend);
+        g.lineBetween(-6, ramTop + 2, -6, ramTop + ramLen - 2);
+        g.lineBetween(6, ramTop + 2, 6, ramTop + ramLen - 2);
+      }
+
+      // Dump bed visual frame (shifts backward slightly + brightens rim as it tips upward toward camera)
+      const activeBedTop = bedTop + tipShift;
+      const activeBedH = bedH - tipShift * 0.35;
+      if (unloading && blend > 0.05) {
+        g.fillStyle(0x000000, 0.36 * blend);
+        g.fillRoundedRect(-bedHalfW + 3, activeBedTop + 5, bedW, activeBedH, 4);
+        g.fillStyle(0xd97706, 0.25 * blend);
+        g.fillRoundedRect(-bedHalfW, activeBedTop, bedW, activeBedH, 3);
+        g.lineStyle(2, 0xfbbf24, 0.9 * blend);
+        g.strokeRoundedRect(-bedHalfW, activeBedTop, bedW, activeBedH, 3);
+      }
+
+      // Gravel / inert aggregate mound inside dump bed
+      const visibleFill = unloading ? Math.max(0, fill * (1 - blend * 0.65)) : fill;
+      if (visibleFill > 0.04) {
+        const padX = 3;
+        const padY = 4;
+        const mw = (bedW - padX * 2) * (0.65 + 0.35 * visibleFill);
+        const mh = (activeBedH - padY * 2) * (0.35 + 0.65 * visibleFill);
+        const my = activeBedTop + activeBedH * 0.5;
+        g.fillStyle(0x92785c, 0.92);
+        g.fillRoundedRect(-mw / 2, my - mh / 2, mw, mh, 6);
+        g.fillStyle(0xb8a082, 0.78);
+        g.fillRoundedRect(-mw * 0.36, my - mh * 0.34, mw * 0.72, mh * 0.68, 5);
+        // Aggregate stone speckles
+        g.fillStyle(0x574837, 0.75);
+        g.fillCircle(-mw * 0.2, my - mh * 0.18, 2.2);
+        g.fillCircle(mw * 0.18, my + mh * 0.12, 2.5);
+        g.fillCircle(-mw * 0.08, my + mh * 0.22, 1.9);
+        g.fillCircle(mw * 0.22, my - mh * 0.2, 1.8);
+        g.fillStyle(0xe7dec8, 0.55);
+        g.fillCircle(0, my - mh * 0.04, 2.0);
+        g.fillCircle(-mw * 0.15, my + mh * 0.04, 1.5);
+      }
+
+      // Falling pebbles during loading
+      if (loading && blend > 0.1) {
+        const dropY = activeBedTop + activeBedH * 0.45 + Math.sin(t * 16) * 4;
+        g.fillStyle(0xd6c7b2, 0.9 * blend);
+        g.fillCircle(-4, dropY, 2.4);
+        g.fillCircle(3, dropY - 3, 2.1);
+        g.fillCircle(0, dropY + 3, 2.6);
+      }
+
+      // Open tailgate + growing spilled gravel mound + dust cloud behind truck during unloading
+      if (unloading && blend > 0.35) {
+        const spill = (blend - 0.35) / 0.65;
+        const gateY = hl + 2;
+        g.lineStyle(2.4, 0xf59e0b, 0.95 * spill);
+        g.lineBetween(-bedHalfW + 1, gateY, bedHalfW - 1, gateY);
+        // Spilling gravel pile
+        const pileR = 7 + 9 * spill;
+        g.fillStyle(0x92785c, 0.84 * spill);
+        g.fillEllipse(0, hl + 9 + 4 * spill, pileR * 1.9, pileR * 1.25);
+        g.fillStyle(0xc4b097, 0.65 * spill);
+        g.fillEllipse(0, hl + 8 + 3 * spill, pileR * 1.15, pileR * 0.72);
+        // Subtle animated dust puffs
+        const puff = (t * 2.2) % 1;
+        g.fillStyle(0xe5e0d5, 0.32 * (1 - puff) * spill);
+        g.fillCircle(-7 - puff * 6, hl + 12 + puff * 8, 3.5 + puff * 4);
+        g.fillCircle(7 + puff * 6, hl + 12 + puff * 8, 3.5 + puff * 4);
+      }
+
+      // Amber cab work beacon
+      if (fill > 0.05 || blend > 0.05) {
+        const by = -hl + 18;
+        g.fillStyle(0xf59e0b, beaconFlash ? 0.95 : 0.3);
+        g.fillCircle(-7, by, 2.4);
+        g.fillCircle(7, by, 2.4);
+        if (beaconFlash) {
+          g.fillStyle(0xfbbf24, 0.28);
+          g.fillCircle(-7, by, 7.5);
+          g.fillCircle(7, by, 7.5);
+        }
+      }
+      return;
+    }
+
+    // 3. PRANCHA COM GRUA 6x2 — hydraulic outriggers + knuckle-boom crane swinging + machinery crate
+    if (this.truckType === 'flatbed_crane_6x2') {
+      const craneBaseY = -hl + l * 0.34;
+      const deckTop = -hl + l * 0.43;
+      const deckH = l * 0.48;
+      const deckCenterY = deckTop + deckH * 0.5;
+
+      // Hydraulic stabilizer outriggers extending laterally on both sides during work
+      if (blend > 0.05) {
+        const outLen = 17 * blend;
+        const outY = craneBaseY + 3;
+        // Outrigger beams
+        g.fillStyle(0xf59e0b, 0.95);
+        g.fillRect(-hw - outLen, outY - 2.5, outLen + 2, 5);
+        g.fillRect(hw - 2, outY - 2.5, outLen + 2, 5);
+        // Black/yellow hazard stripes & stabilizer foot pads
+        g.fillStyle(0x0f172a, 0.95);
+        g.fillRect(-hw - outLen - 3, outY - 4.5, 6, 9);
+        g.fillRect(hw + outLen - 3, outY - 4.5, 6, 9);
+        g.lineStyle(1.4, 0xfacc15, 0.95);
+        g.strokeRect(-hw - outLen - 3, outY - 4.5, 6, 9);
+        g.strokeRect(hw + outLen - 3, outY - 4.5, 6, 9);
+      }
+
+      // Cargo crate / industrial generator on the flatbed
+      const cargoVisibleOnDeck = fill > 0.05 && (!unloading || blend < 0.55);
+      if (cargoVisibleOnDeck) {
+        const cw = w * 0.64;
+        const ch = deckH * 0.62 * (0.55 + 0.45 * fill);
+        g.fillStyle(0x1d4ed8, 0.92);
+        g.fillRoundedRect(-cw / 2, deckCenterY - ch / 2, cw, ch, 3);
+        g.lineStyle(1.8, 0x93c5fd, 0.85);
+        g.strokeRoundedRect(-cw / 2, deckCenterY - ch / 2, cw, ch, 3);
+        // Tie-down orange straps
+        g.lineStyle(1.8, 0xf97316, 0.95);
+        g.lineBetween(-cw / 2 - 2, deckCenterY - ch * 0.22, cw / 2 + 2, deckCenterY - ch * 0.22);
+        g.lineBetween(-cw / 2 - 2, deckCenterY + ch * 0.22, cw / 2 + 2, deckCenterY + ch * 0.22);
+      }
+
+      // Articulated hydraulic knuckle-boom crane (stowed across behind cab, swings out to starboard when working)
+      const swingProgress = blend > 0.02
+        ? (loading || unloading
+            ? Math.sin(t * 2.1) * 0.22 + 0.78
+            : 0.85) * blend
+        : 0;
+      // Slewing angle: 0 = stowed across (-X to +X), +1 = extended out to right (+X) and slightly aft
+      const boomAngle = Phaser.Math.Linear(-Math.PI * 0.5, 0.22, swingProgress);
+      const boomLen1 = 15 + 11 * swingProgress;
+      const boomLen2 = 10 + 14 * swingProgress;
+      const elbowX = Math.cos(boomAngle) * boomLen1;
+      const elbowY = craneBaseY + Math.sin(boomAngle) * boomLen1;
+      const tipX = elbowX + Math.cos(boomAngle + 0.25 * (1 - swingProgress)) * boomLen2;
+      const tipY = elbowY + Math.sin(boomAngle + 0.25 * (1 - swingProgress)) * boomLen2;
+
+      // Turret pedestal
+      g.fillStyle(0x0f172a, 0.95);
+      g.fillCircle(0, craneBaseY, 6);
+      g.fillStyle(0xf59e0b, 0.95);
+      g.fillCircle(0, craneBaseY, 4);
+
+      if (blend > 0.04) {
+        // Boom shadow
+        g.lineStyle(5, 0x000000, 0.35 * blend);
+        g.lineBetween(2, craneBaseY + 3, elbowX + 2, elbowY + 3);
+        g.lineBetween(elbowX + 2, elbowY + 3, tipX + 2, tipY + 3);
+        // Main yellow knuckle-boom
+        g.lineStyle(5.2, 0xeab308, 0.98);
+        g.lineBetween(0, craneBaseY, elbowX, elbowY);
+        g.lineStyle(3.6, 0xfacc15, 0.98);
+        g.lineBetween(elbowX, elbowY, tipX, tipY);
+        // Hydraulic ram + joint pin
+        g.fillStyle(0x1e293b, 1);
+        g.fillCircle(elbowX, elbowY, 3);
+        g.fillStyle(0xe2e8f0, 1);
+        g.fillCircle(tipX, tipY, 2.5);
+
+        // Suspended machinery load swinging under crane hook
+        if (swingProgress > 0.45) {
+          const loadAlpha = (swingProgress - 0.45) / 0.55;
+          g.fillStyle(0x000000, 0.35 * loadAlpha);
+          g.fillRoundedRect(tipX - 8, tipY - 5, 18, 14, 2);
+          g.fillStyle(0x2563eb, 0.94 * loadAlpha);
+          g.fillRoundedRect(tipX - 9, tipY - 7, 18, 14, 2);
+          g.lineStyle(1.5, 0xbfdbfe, 0.9 * loadAlpha);
+          g.strokeRoundedRect(tipX - 9, tipY - 7, 18, 14, 2);
+        }
+      }
+
+      // Amber cab beacon when outriggers/crane active
+      if (blend > 0.05) {
+        const by = -hl + 16;
+        g.fillStyle(0xf59e0b, beaconFlash ? 0.95 : 0.3);
+        g.fillCircle(0, by, 3);
+        if (beaconFlash) {
+          g.fillStyle(0xfbbf24, 0.3);
+          g.fillCircle(0, by, 9);
+        }
+      }
+      return;
+    }
+
+    // 4. RÍGIDO DE DISTRIBUIÇÃO / ESCOLA 4x2 — rear hydraulic tail-lift + sliding urban pallets + hazard flashers
+    if (this.truckType === 'school_rigid_4x2') {
+      if (blend > 0.05) {
+        const liftLen = 18 * blend;
+        const liftW = w * 0.82;
+        const rearY = hl - 1;
+
+        // Rear barn doors swung open to sides
+        g.lineStyle(2.5, 0xe2e8f0, 0.92 * blend);
+        g.lineBetween(-hw + 2, rearY, -hw - 5 * blend, rearY + 7 * blend);
+        g.lineBetween(hw - 2, rearY, hw + 5 * blend, rearY + 7 * blend);
+
+        // Silver hydraulic tail-lift platform extending out the back
+        g.fillStyle(0x000000, 0.32 * blend);
+        g.fillRoundedRect(-liftW / 2 + 2, rearY + 2, liftW, liftLen, 2);
+        g.fillStyle(0xcbd5e1, 0.95 * blend);
+        g.fillRoundedRect(-liftW / 2, rearY, liftW, liftLen, 2);
+        g.lineStyle(1.4, 0x475569, 0.9 * blend);
+        g.strokeRoundedRect(-liftW / 2, rearY, liftW, liftLen, 2);
+        // Yellow safety edge on tail-lift
+        g.fillStyle(0xfacc15, 0.95 * blend);
+        g.fillRect(-liftW / 2 + 1, rearY + liftLen - 2.5, liftW - 2, 2.5);
+
+        // Animated pallet crate moving onto/off the tail-lift
+        if (blend > 0.35) {
+          const cycle = (t * 0.9) % 1;
+          const slide = loading ? 1 - cycle : cycle;
+          const py = rearY + 2 + slide * (liftLen - 10);
+          g.fillStyle(0xb45309, 0.95);
+          g.fillRoundedRect(-7, py, 14, 9, 1.5);
+          g.lineStyle(1.2, 0xfde68a, 0.9);
+          g.strokeRoundedRect(-7, py, 14, 9, 1.5);
+        }
+
+        // Amber hazard flashers on rear corners while loading/unloading
+        if (beaconFlash) {
+          g.fillStyle(0xf59e0b, 0.95);
+          g.fillCircle(-hw + 3, rearY - 2, 3);
+          g.fillCircle(hw - 3, rearY - 2, 3);
+          g.fillStyle(0xfbbf24, 0.3);
+          g.fillCircle(-hw + 3, rearY - 2, 7.5);
+          g.fillCircle(hw - 3, rearY - 2, 7.5);
+        }
+      }
+      return;
+    }
+
+    // 5. TATRA PHOENIX 8x8 — heavy expedition cargo deck + winch cable + alternating dual roof lightbar
+    if (this.truckType === 'tatra_phoenix_8x8') {
+      const deckTop = -hl + l * 0.34;
+      const deckH = l * 0.54;
+      const deckW = w * 0.74;
+      const deckCenterY = deckTop + deckH * 0.5;
+
+      // Expedition crates + tied canvas cargo on rear deck when loaded
+      if (fill > 0.05) {
+        const ch = deckH * (0.35 + 0.55 * fill);
+        g.fillStyle(0x065f46, 0.9);
+        g.fillRoundedRect(-deckW / 2, deckCenterY - ch / 2, deckW, ch, 3);
+        g.lineStyle(1.6, 0x34d399, 0.85);
+        g.strokeRoundedRect(-deckW / 2, deckCenterY - ch / 2, deckW, ch, 3);
+        // Strapped cross-webbing
+        g.lineStyle(1.5, 0xf59e0b, 0.9);
+        g.lineBetween(-deckW / 2 + 2, deckCenterY - ch / 2 + 2, deckW / 2 - 2, deckCenterY + ch / 2 - 2);
+        g.lineBetween(deckW / 2 - 2, deckCenterY - ch / 2 + 2, -deckW / 2 + 2, deckCenterY + ch / 2 - 2);
+      }
+
+      // Rear hydraulic ramp & winch cable hauling expedition crates during work/PTO
+      if (blend > 0.05) {
+        const rampLen = 19 * blend;
+        const rearY = hl - 1;
+        g.fillStyle(0x334155, 0.94 * blend);
+        g.fillRoundedRect(-deckW * 0.45, rearY, deckW * 0.9, rampLen, 2);
+        g.lineStyle(1.6, 0x10b981, 0.9 * blend);
+        g.strokeRoundedRect(-deckW * 0.45, rearY, deckW * 0.9, rampLen, 2);
+        // Steel winch cable reeling in/out
+        const cycle = (t * 0.85) % 1;
+        const crateOffset = loading ? (1 - cycle) * (rampLen - 6) : cycle * (rampLen - 6);
+        g.lineStyle(1.6, 0xe2e8f0, 0.95 * blend);
+        g.lineBetween(0, deckTop + 4, 0, rearY + crateOffset + 4);
+        g.fillStyle(0x059669, 0.95 * blend);
+        g.fillRoundedRect(-6.5, rearY + crateOffset, 13, 8, 1.5);
+        g.lineStyle(1.2, 0xa7f3d0, 0.9 * blend);
+        g.strokeRoundedRect(-6.5, rearY + crateOffset, 13, 8, 1.5);
+      }
+
+      // Alternating dual amber expedition roof lightbar when loaded or working
+      if (fill > 0.05 || blend > 0.05) {
+        const by = -hl + 19;
+        g.fillStyle(0x0f172a, 0.9);
+        g.fillRoundedRect(-11, by - 2.2, 22, 4.4, 2);
+        g.fillStyle(0xf59e0b, beaconFlash ? 1 : 0.22);
+        g.fillCircle(-6.5, by, 2.5);
+        g.fillStyle(0xf59e0b, beaconAlt ? 1 : 0.22);
+        g.fillCircle(6.5, by, 2.5);
+        if (beaconFlash) {
+          g.fillStyle(0xfbbf24, 0.34);
+          g.fillCircle(-6.5, by, 8);
+        }
+        if (beaconAlt) {
+          g.fillStyle(0xfbbf24, 0.34);
+          g.fillCircle(6.5, by, 8);
+        }
+      }
+    }
   }
 
   /**

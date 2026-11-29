@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { CertificateId, TruckType, UpgradeSlot } from './TruckCatalog';
 import type { TrailerType } from '../entities/Trailer';
 import type { LicenseId } from './LicenseSystem';
+import type { RepairPartId } from './EconomyMath';
 
 /**
  * Central manifest & safe preloader for RigMaster 2D sprites & seamless tiles (Phase D).
@@ -73,7 +74,12 @@ export type BuildingAssetKey =
   | 'building_hub_hq_shipyard'
   | 'building_hub_hq_industrial'
   | 'building_hub_hq_historic'
-  | 'building_hub_hq_serra';
+  | 'building_hub_hq_serra'
+  | 'building_dealership_euro'
+  | 'building_dealership_nordic'
+  | 'building_dealership_american'
+  | 'building_dealership_heavy'
+  | 'building_dealership_custom';
 
 export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_warehouse_big',
@@ -119,6 +125,11 @@ export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_hub_hq_industrial',
   'building_hub_hq_historic',
   'building_hub_hq_serra',
+  'building_dealership_euro',
+  'building_dealership_nordic',
+  'building_dealership_american',
+  'building_dealership_heavy',
+  'building_dealership_custom',
 ] as const;
 
 export type PropAssetKey =
@@ -226,13 +237,30 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'tile_terrain_city_garden', url: '/assets/sprites/tiles/terrain_city_garden.png', category: 'tile' },
   { key: 'tile_terrain_flower_garden', url: '/assets/sprites/tiles/terrain_flower_garden.png', category: 'tile' },
 
-  // Phase D1 — Tractor Trucks (6/6 — 100% complete! RGBA PNG, facing UP / North)
+  // Phase D1 + v2.29 — Drivable Fleet Trucks (23/23 — 100% complete! RGBA PNG, facing UP / North)
   { key: 'truck_iveco_daily_4x2', url: '/assets/sprites/vehicles/trucks/iveco_daily_4x2.png', category: 'truck' },
   { key: 'truck_scania_r_4x2', url: '/assets/sprites/vehicles/trucks/scania_r_4x2.png', category: 'truck' },
   { key: 'truck_man_tgx_6x4', url: '/assets/sprites/vehicles/trucks/man_tgx_6x4.png', category: 'truck' },
   { key: 'truck_volvo_fh_6x4', url: '/assets/sprites/vehicles/trucks/volvo_fh_6x4.png', category: 'truck' },
   { key: 'truck_scania_r_8x4', url: '/assets/sprites/vehicles/trucks/scania_r_8x4.png', category: 'truck' },
   { key: 'truck_volvo_fh16_8x4', url: '/assets/sprites/vehicles/trucks/volvo_fh16_8x4.png', category: 'truck' },
+  { key: 'truck_school_rigid_4x2', url: '/assets/sprites/vehicles/trucks/school_rigid_4x2.png', category: 'truck' },
+  { key: 'truck_tipper_6x4', url: '/assets/sprites/vehicles/trucks/tipper_6x4.png', category: 'truck' },
+  { key: 'truck_flatbed_crane_6x2', url: '/assets/sprites/vehicles/trucks/flatbed_crane_6x2.png', category: 'truck' },
+  { key: 'truck_concrete_mixer_8x4', url: '/assets/sprites/vehicles/trucks/concrete_mixer_8x4.png', category: 'truck' },
+  { key: 'truck_american_longnose_6x4', url: '/assets/sprites/vehicles/trucks/american_longnose_6x4.png', category: 'truck' },
+  { key: 'truck_mercedes_actros_4x2', url: '/assets/sprites/vehicles/trucks/mercedes_actros_4x2.png', category: 'truck' },
+  { key: 'truck_daf_xg_4x2', url: '/assets/sprites/vehicles/trucks/daf_xg_4x2.png', category: 'truck' },
+  { key: 'truck_renault_t_high_4x2', url: '/assets/sprites/vehicles/trucks/renault_t_high_4x2.png', category: 'truck' },
+  { key: 'truck_volvo_fh_aero_electric_4x2', url: '/assets/sprites/vehicles/trucks/volvo_fh_aero_electric_4x2.png', category: 'truck' },
+  { key: 'truck_iveco_sway_6x2', url: '/assets/sprites/vehicles/trucks/iveco_sway_6x2.png', category: 'truck' },
+  { key: 'truck_scania_s770_v8_6x4', url: '/assets/sprites/vehicles/trucks/scania_s770_v8_6x4.png', category: 'truck' },
+  { key: 'truck_freightliner_cascadia_6x4', url: '/assets/sprites/vehicles/trucks/freightliner_cascadia_6x4.png', category: 'truck' },
+  { key: 'truck_mack_anthem_6x4', url: '/assets/sprites/vehicles/trucks/mack_anthem_6x4.png', category: 'truck' },
+  { key: 'truck_kenworth_w900_6x4', url: '/assets/sprites/vehicles/trucks/kenworth_w900_6x4.png', category: 'truck' },
+  { key: 'truck_mercedes_arocs_8x4', url: '/assets/sprites/vehicles/trucks/mercedes_arocs_8x4.png', category: 'truck' },
+  { key: 'truck_tatra_phoenix_8x8', url: '/assets/sprites/vehicles/trucks/tatra_phoenix_8x8.png', category: 'truck' },
+  { key: 'truck_scania_torpedo_t730_6x4', url: '/assets/sprites/vehicles/trucks/scania_torpedo_t730_6x4.png', category: 'truck' },
 
   // Phase D2 — Semi-Trailers (14/14 — 100% complete! RGBA PNG, facing UP / North)
   { key: 'trailer_standard', url: '/assets/sprites/vehicles/trailers/standard.png', category: 'trailer' },
@@ -295,6 +323,12 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_hub_hq_industrial', url: '/assets/sprites/buildings/hub_hq_industrial.png', category: 'building' },
   { key: 'building_hub_hq_historic', url: '/assets/sprites/buildings/hub_hq_historic.png', category: 'building' },
   { key: 'building_hub_hq_serra', url: '/assets/sprites/buildings/hub_hq_serra.png', category: 'building' },
+  // v2.29 — 5 Distinct Truck Dealerships (Stands)
+  { key: 'building_dealership_euro', url: '/assets/sprites/buildings/dealership_euro.png', category: 'building' },
+  { key: 'building_dealership_nordic', url: '/assets/sprites/buildings/dealership_nordic.png', category: 'building' },
+  { key: 'building_dealership_american', url: '/assets/sprites/buildings/dealership_american.png', category: 'building' },
+  { key: 'building_dealership_heavy', url: '/assets/sprites/buildings/dealership_heavy.png', category: 'building' },
+  { key: 'building_dealership_custom', url: '/assets/sprites/buildings/dealership_custom.png', category: 'building' },
 
   // Phase D3.2 — Containers, Vegetation, Rocks & Industrial/Service Station Props (12/12 — RGBA PNG)
   { key: 'prop_container_base', url: '/assets/sprites/props/container_base.png', category: 'prop' },
@@ -326,7 +360,7 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
 
 /**
  * Manifest of processed UI side-view illustrations for trucks (`public/assets/sprites/vehicles/trucks/menu/`).
- * All 6/6 fleet tractor units now have dedicated side-view profiles (Phase D5.1 — 100% complete).
+ * All 23/23 drivable trucks have dedicated side-view profiles (100% complete).
  */
 export const TRUCK_SIDEVIEW_SPRITES: Record<TruckType, string> = {
   iveco_daily_4x2: '/assets/sprites/vehicles/trucks/menu/iveco_daily_4x2_sideview.png',
@@ -335,6 +369,23 @@ export const TRUCK_SIDEVIEW_SPRITES: Record<TruckType, string> = {
   volvo_fh_6x4: '/assets/sprites/vehicles/trucks/menu/volvo_fh_6x4_sideview.png',
   scania_r_8x4: '/assets/sprites/vehicles/trucks/menu/scania_r_8x4_sideview.png',
   volvo_fh16_8x4: '/assets/sprites/vehicles/trucks/menu/volvo_fh16_8x4_sideview.png',
+  school_rigid_4x2: '/assets/sprites/vehicles/trucks/menu/school_rigid_4x2_sideview.png',
+  tipper_6x4: '/assets/sprites/vehicles/trucks/menu/tipper_6x4_sideview.png',
+  flatbed_crane_6x2: '/assets/sprites/vehicles/trucks/menu/flatbed_crane_6x2_sideview.png',
+  concrete_mixer_8x4: '/assets/sprites/vehicles/trucks/menu/concrete_mixer_8x4_sideview.png',
+  american_longnose_6x4: '/assets/sprites/vehicles/trucks/menu/american_longnose_6x4_sideview.png',
+  mercedes_actros_4x2: '/assets/sprites/vehicles/trucks/menu/mercedes_actros_4x2_sideview.png',
+  daf_xg_4x2: '/assets/sprites/vehicles/trucks/menu/daf_xg_4x2_sideview.png',
+  renault_t_high_4x2: '/assets/sprites/vehicles/trucks/menu/renault_t_high_4x2_sideview.png',
+  volvo_fh_aero_electric_4x2: '/assets/sprites/vehicles/trucks/menu/volvo_fh_aero_electric_4x2_sideview.png',
+  iveco_sway_6x2: '/assets/sprites/vehicles/trucks/menu/iveco_sway_6x2_sideview.png',
+  scania_s770_v8_6x4: '/assets/sprites/vehicles/trucks/menu/scania_s770_v8_6x4_sideview.png',
+  freightliner_cascadia_6x4: '/assets/sprites/vehicles/trucks/menu/freightliner_cascadia_6x4_sideview.png',
+  mack_anthem_6x4: '/assets/sprites/vehicles/trucks/menu/mack_anthem_6x4_sideview.png',
+  kenworth_w900_6x4: '/assets/sprites/vehicles/trucks/menu/kenworth_w900_6x4_sideview.png',
+  mercedes_arocs_8x4: '/assets/sprites/vehicles/trucks/menu/mercedes_arocs_8x4_sideview.png',
+  tatra_phoenix_8x8: '/assets/sprites/vehicles/trucks/menu/tatra_phoenix_8x8_sideview.png',
+  scania_torpedo_t730_6x4: '/assets/sprites/vehicles/trucks/menu/scania_torpedo_t730_6x4_sideview.png',
 };
 
 /**
@@ -365,6 +416,20 @@ export const UPGRADE_SLOT_SPRITES: Record<UpgradeSlot, string> = {
   brakes: '/assets/sprites/ui/upgrades/upgrade_brakes.png',
   suspension: '/assets/sprites/ui/upgrades/upgrade_suspension.png',
   tires: '/assets/sprites/ui/upgrades/upgrade_tires.png',
+};
+
+/**
+ * Workshop per-part repair technical illustrations (matches upgrade sprite style).
+ */
+export const REPAIR_PART_SPRITES: Record<RepairPartId, string> = {
+  chassis: '/assets/sprites/ui/repairs/repair_chassis.png',
+  engine: '/assets/sprites/ui/upgrades/upgrade_engine.png',
+  radiator: '/assets/sprites/ui/repairs/repair_radiator.png',
+  steering: '/assets/sprites/ui/repairs/repair_steering.png',
+  brakes: '/assets/sprites/ui/upgrades/upgrade_brakes.png',
+  tires: '/assets/sprites/ui/upgrades/upgrade_tires.png',
+  lights: '/assets/sprites/ui/repairs/repair_lights.png',
+  trailer: '/assets/sprites/ui/repairs/repair_trailer.png',
 };
 
 /**
@@ -652,6 +717,16 @@ export class SpriteRegistry {
         return 'building_hub_hq_historic';
       case 'hub_hq_serra':
         return 'building_hub_hq_serra';
+      case 'dealership_euro':
+        return 'building_dealership_euro';
+      case 'dealership_nordic':
+        return 'building_dealership_nordic';
+      case 'dealership_american':
+        return 'building_dealership_american';
+      case 'dealership_heavy':
+        return 'building_dealership_heavy';
+      case 'dealership_custom':
+        return 'building_dealership_custom';
       default:
         return null;
     }
@@ -696,6 +771,10 @@ export class SpriteRegistry {
 
   public static getUpgradeSlotSprite(slot: UpgradeSlot): string {
     return UPGRADE_SLOT_SPRITES[slot];
+  }
+
+  public static getRepairPartSprite(partId: RepairPartId): string {
+    return REPAIR_PART_SPRITES[partId];
   }
 
   public static getHubBanner(hubId: string): string | null {
