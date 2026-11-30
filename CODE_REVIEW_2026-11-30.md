@@ -491,7 +491,7 @@ Recomenda-se marcar `CODE_REVIEW_REPORT.md` (2026-11-27) e `CODE_REVIEW_2026-11-
 | Estado | ID | Validação | O que corrigir |
 |---|---|---|---|
 | [x] | **P1-01** | ✅ Confirmado | Bloqueado início de exame com camião rígido em `App.tsx:handleStartExam` (toast explicativo) e removido `!options.spawnOverride` da guarda de compatibilidade em `MainScene.ts:spawnVehicleRig`. |
-| [x] | **P1-02** | ✅ Confirmado | Removido `repair: true` do arranque de exame (`App.tsx:handleStartExam`) e aplicada a nova regra pedida: o jogador só pode iniciar o exame com o trator a **100% de integridade** (`isTruckDamageAt100`), exibindo toast de bloqueio caso existam danos. |
+| [x] | **P1-02** | ✅ Confirmado | Removido `repair: true` do arranque de exame (`App.tsx:handleStartExam`) e aplicada a validação de integridade a **100%** (`isTruckDamageAt100`): quando o trator precisa de reparação, a janela de exames (`LicensesModal.tsx`) exibe aviso vermelho no topo e desativa todos os botões de exame (sem toast). |
 | [x] | **N-01** | ✅ Confirmado | Adicionado `this.lightOcclusionSystem?.hideAll()` no ramo `isEditorMode \|\| !this.truck` em `MainScene.ts:updateWebGLLighting` e ao entrar no editor (`toggleEditorMode`). |
 | [x] | **N-02** | ✅ Confirmado | Adicionado teto `MAX_DELIVERED_MISSION_TRAILERS = 8` com reciclagem FIFO (`pruneDeliveredMissionTrailers`) e limpeza da lista em `reseedWorld()` / `rebuildTrailers()`. |
 | [x] | **P2-01** | ✅ Confirmado | Subscrito `ReputationSystem.getInstance().subscribe(...)` com versão reativa (`fleetVersion`) em `DealershipModal.tsx` para atualizar o cartão imediatamente após "Comprar p/ Frota" em Sandbox. |

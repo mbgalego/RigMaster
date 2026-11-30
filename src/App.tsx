@@ -751,11 +751,6 @@ export default function App() {
 
     const isPristine = isTruckDamageAt100(scene.truck?.damage ?? telemetry.truckDamage);
     if (!isPristine) {
-      addToast(
-        'O trator tem de estar a 100% de integridade para iniciar um exame. Repara-o primeiro na Oficina.',
-        'blocked',
-        4200,
-      );
       return;
     }
 
@@ -2862,6 +2857,8 @@ export default function App() {
         atDrivingSchool={Boolean(telemetry.nearbyDrivingSchool)}
         drivingSchoolDistPx={telemetry.drivingSchoolPos?.dist ?? null}
         isSandbox={telemetry.gameMode === 'sandbox'}
+        truckNeedsRepair={!isTruckDamageAt100(telemetry.truckDamage)}
+        truckHealthPercent={telemetry.truckHealth}
         onLocateDrivingSchool={() => {
           setShowLicenseModal(false);
           setMapFocusTruckId(null);

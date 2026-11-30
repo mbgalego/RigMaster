@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, CheckCircle, AlertTriangle, Play, MapPin, GraduationCap } from 'lucide-react';
+import { Award, CheckCircle, AlertTriangle, Play, MapPin, GraduationCap, Wrench } from 'lucide-react';
 import { LicenseSystem, type LicenseId, type LicenseInfo } from '../systems/LicenseSystem';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 
@@ -11,6 +11,8 @@ export interface LicensesModalProps {
   atDrivingSchool: boolean;
   drivingSchoolDistPx: number | null;
   isSandbox: boolean;
+  truckNeedsRepair: boolean;
+  truckHealthPercent: number;
   onLocateDrivingSchool: () => void;
 }
 
@@ -22,11 +24,14 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
   atDrivingSchool,
   drivingSchoolDistPx,
   isSandbox,
+  truckNeedsRepair,
+  truckHealthPercent,
   onLocateDrivingSchool,
 }) => {
   if (!open) return null;
 
-  const canStartExam = atDrivingSchool || isSandbox;
+  const canStartExam = (atDrivingSchool || isSandbox) && !truckNeedsRepair;
+  const displayRepairPct = Math.min(99, Math.max(0, Math.floor(truckHealthPercent)));
   const distText =
     drivingSchoolDistPx !== null
       ? drivingSchoolDistPx < 1000
@@ -69,6 +74,25 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
           </button>
         </div>
 
+        {/* Tractor Repair Required Alert Banner */}
+        {truckNeedsRepair && (
+          <div
+            data-testid="exam-repair-required-banner"
+            role="alert"
+            className="mb-3 sm:mb-4 p-2.5 sm:p-3 rounded-xl border bg-red-950/65 border-red-500/60 text-red-100 flex items-start sm:items-center gap-2.5 shrink-0"
+          >
+            <Wrench className="w-5 h-5 shrink-0 mt-0.5 sm:mt-0 text-red-400" />
+            <div className="min-w-0 text-xs">
+              <div className="font-bold text-red-300">
+                Trator precisa de reparação antes de iniciar exame ({displayRepairPct}% / 100%)
+              </div>
+              <div className="text-[11px] text-red-200/85">
+                O trator tem de estar a 100% de integridade para realizar qualquer exame prático. Repare-o primeiro na Oficina.
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Driving School Location Gate Banner */}
         <div
           data-testid="driving-school-gate-banner"
@@ -89,7 +113,11 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
             <div className="min-w-0 text-xs">
               {atDrivingSchool ? (
                 <>
-                  <div className="font-bold text-emerald-300">Na Escola de Camionagem — pronto para exame</div>
+                  <div className="font-bold text-emerald-300">
+                    {truckNeedsRepair
+                      ? 'Na Escola de Camionagem — aguarda reparação do trator'
+                      : 'Na Escola de Camionagem — pronto para exame'}
+                  </div>
                   <div className="text-[11px] text-emerald-200/80">
                     O veículo de exame será preparado na pista de partida da escola.
                   </div>
@@ -205,11 +233,13 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                   }`}
                 >
                   <Play className="w-3.5 h-3.5" />
-                  {!canStartExam
-                    ? 'Vá à Escola de Camionagem'
-                    : isPassed
-                      ? 'Repetir Exame Prático'
-                      : 'Realizar Exame Prático'}
+                  {truckNeedsRepair
+                    ? 'Repare o trator primeiro (100%)'
+                    : !canStartExam
+                      ? 'Vá à Escola de Camionagem'
+                      : isPassed
+                        ? 'Repetir Exame Prático'
+                        : 'Realizar Exame Prático'}
                 </button>
               </div>
             );
