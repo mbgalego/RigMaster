@@ -6166,6 +6166,8 @@ export class MainScene extends Phaser.Scene {
     if (this.isEditorMode || !this.truck) {
       this.setWebGLLightingActive(false);
       this.lights.setAmbientColor(0xffffff);
+      this.world?.objects?.setAmbientTint(0xffffff);
+      this.world?.terrain?.setAmbientTint(0xffffff);
       cam.setBackgroundColor(0x0a2338);
       this.headlightLeft?.setVisible(false);
       this.headlightRight?.setVisible(false);
@@ -6223,6 +6225,8 @@ export class MainScene extends Phaser.Scene {
     this.setWebGLLightingActive(needsWebGLLighting);
     if (!needsWebGLLighting) {
       this.lights.setAmbientColor(0xffffff);
+      this.world?.objects?.setAmbientTint(0xffffff);
+      this.world?.terrain?.setAmbientTint(0xffffff);
       cam.setBackgroundColor(0x0a2338);
       this.headlightLeft?.setVisible(false);
       this.headlightRight?.setVisible(false);
@@ -6233,6 +6237,8 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.lights.setAmbientColor(ambientHex);
+    this.world?.objects?.setAmbientTint(ambientHex);
+    this.world?.terrain?.setAmbientTint(ambientHex);
 
     // Match ocean background outside chunk bounds with darkened ocean tint
     const bgR = Math.round((0x0a * r) / 255);
@@ -6303,8 +6309,8 @@ export class MainScene extends Phaser.Scene {
             x: lx,
             y: ly,
             heading: heading - aimSpread,
-            innerHalfAngle: inner,
-            halfAngle: outer,
+            innerHalfAngle: inner * 0.5,
+            halfAngle: outer * 0.5,
             radius: leftRadius,
             z,
             color,
@@ -6332,8 +6338,8 @@ export class MainScene extends Phaser.Scene {
             x: rx,
             y: ry,
             heading: heading + aimSpread,
-            innerHalfAngle: inner,
-            halfAngle: outer,
+            innerHalfAngle: inner * 0.5,
+            halfAngle: outer * 0.5,
             radius: rightRadius,
             z,
             color,

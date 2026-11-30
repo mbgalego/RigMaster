@@ -653,17 +653,36 @@ export class WorldObjects {
     this.scene = scene;
   }
 
+  private ambientTint = 0xffffff;
+
   public setLightingEnabled(enabled: boolean) {
     if (this.lightingEnabled === enabled) return;
     this.lightingEnabled = enabled;
+    // Overhead roofs (gas canopies), tall wind turbine rotors (80m), and high pine canopies
+    // sit far above ground-level truck headlights — they follow ambient sky tint instead of ConeLight.
     for (const pair of this.turbineSprites.values()) {
-      pair.rotor.setLighting(enabled);
+      pair.rotor.setLighting(false).setTint(this.ambientTint);
     }
     for (const pair of this.gasCanopySprites.values()) {
-      pair.roof.setLighting(enabled);
+      pair.roof.setLighting(false).setTint(this.ambientTint);
     }
     for (const entry of this.pineCanopySprites.values()) {
-      entry.canopy.setLighting(enabled);
+      entry.canopy.setLighting(false).setTint(this.ambientTint);
+    }
+  }
+
+  /** Applies time-of-day / weather ambient color to overhead roofs, turbine rotors, and treetops. */
+  public setAmbientTint(ambientHex: number) {
+    if (this.ambientTint === ambientHex) return;
+    this.ambientTint = ambientHex;
+    for (const pair of this.turbineSprites.values()) {
+      pair.rotor.setTint(ambientHex);
+    }
+    for (const pair of this.gasCanopySprites.values()) {
+      pair.roof.setTint(ambientHex);
+    }
+    for (const entry of this.pineCanopySprites.values()) {
+      entry.canopy.setTint(ambientHex);
     }
   }
 
@@ -2469,7 +2488,18 @@ export class WorldObjects {
       const hubX = o.x + Math.cos(yaw) * 26;
       const hubY = o.y + Math.sin(yaw) * 26;
 
-      // 1. Nacelle housing (elongated white aerodynamic pod rotated to wind yaw)
+      const tintCol = (hex: number): number => {
+        if (this.ambientTint === 0xffffff) return hex;
+        const ar = (this.ambientTint >> 16) & 0xff;
+        const ag = (this.ambientTint >> 8) & 0xff;
+        const ab = this.ambientTint & 0xff;
+        const r = Math.round((((hex >> 16) & 0xff) * ar) / 255);
+        const gr = Math.round((((hex >> 8) & 0xff) * ag) / 255);
+        const b = Math.round(((hex & 0xff) * ab) / 255);
+        return (r << 16) | (gr << 8) | b;
+      };
+
+      // 1. Nacelle housing (elongated white aerodynamic pod rotated to wind yaw, shaded by sky ambient)
       const nx = Math.cos(yaw);
       const ny = Math.sin(yaw);
       const lx = -ny;
@@ -2477,7 +2507,7 @@ export class WorldObjects {
       const nacBack = -28;
       const nacFront = 28;
       const nacHalfW = 13;
-      g.fillStyle(0xe2e8f0, 1);
+      g.fillStyle(tintCol(0xe2e8f0), 1);
       g.beginPath();
       g.moveTo(o.x + nx * nacBack + lx * nacHalfW, o.y + ny * nacBack + ly * nacHalfW);
       g.lineTo(o.x + nx * nacFront + lx * (nacHalfW * 0.72), o.y + ny * nacFront + ly * (nacHalfW * 0.72));
@@ -2485,11 +2515,11 @@ export class WorldObjects {
       g.lineTo(o.x + nx * nacBack - lx * nacHalfW, o.y + ny * nacBack - ly * nacHalfW);
       g.closePath();
       g.fillPath();
-      g.lineStyle(1.5, 0x64748b, 0.9);
+      g.lineStyle(1.5, tintCol(0x64748b), 0.9);
       g.strokePath();
 
       // Cooling vent grille on rear of nacelle
-      g.fillStyle(0x475569, 0.85);
+      g.fillStyle(tintCol(0x475569), 0.85);
       g.fillCircle(o.x + nx * -16, o.y + ny * -16, 6);
 
       if (hasRotorSprite) {
@@ -2507,7 +2537,8 @@ export class WorldObjects {
             .image(hubX, hubY, 'prop_wind_turbine_rotor')
             .setOrigin(0.5, 0.5)
             .setDepth(24.2)
-            .setLighting(this.lightingEnabled);
+            .setTint(this.ambientTint)
+            .setLighting(false);
           pair = { shadow, rotor };
           this.turbineSprites.set(o.id, pair);
         }
@@ -2521,6 +2552,7 @@ export class WorldObjects {
           .setPosition(hubX, hubY)
           .setDisplaySize(diam, diam)
           .setRotation(rotorAng)
+          .setTint(this.ambientTint)
           .setVisible(true);
       } else {
         // Vector fallback: translucent SE shadow + 3 aerodynamic blades + spinner
@@ -2553,7 +2585,7 @@ export class WorldObjects {
           const tipY = hubY + sa * bladeLen;
           const midX = hubX + ca * bladeLen * 0.24;
           const midY = hubY + sa * bladeLen * 0.24;
-          g.fillStyle(0xf8fafc, 0.98);
+          g.fillStyle(tintCol(0xf8fafc), 0.98);
           g.beginPath();
           g.moveTo(hubX + px * 5.5, hubY + py * 5.5);
           g.lineTo(midX + px * 11, midY + py * 11);
@@ -2678,7 +2710,8 @@ export class WorldObjects {
           .setOrigin(0.5, 0.5)
           .setDepth(17.5)
           .setAlpha(targetAlpha)
-          .setLighting(this.lightingEnabled);
+          .setTint(this.ambientTint)
+          .setLighting(false);
         entry = { shadow, roof, alpha: targetAlpha };
         this.gasCanopySprites.set(o.id, entry);
       } else {
@@ -2816,7 +2849,8 @@ export class WorldObjects {
           .setOrigin(0.5, 0.5)
           .setDepth(13.9)
           .setAlpha(targetAlpha)
-          .setLighting(this.lightingEnabled);
+          .setTint(this.ambientTint)
+          .setLighting(false);
         entry = { canopy, alpha: targetAlpha };
         this.pineCanopySprites.set(o.id, entry);
       } else {

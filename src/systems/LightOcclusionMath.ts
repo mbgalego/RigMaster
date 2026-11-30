@@ -28,6 +28,8 @@ export interface OccluderSegment {
 export interface OccluderPolygon {
   id: string;
   category: OccluderCategory;
+  /** True for tall structures (buildings, silos, containers, dock walls) whose roof sits above headlight height. */
+  occludeRoof: boolean;
   cx: number;
   cy: number;
   minX: number;
@@ -108,6 +110,7 @@ export function isOccludingWorldObject(obj: { type: string; variant?: string }):
 function buildPolygonFromVertices(
   id: string,
   category: OccluderCategory,
+  occludeRoof: boolean,
   cx: number,
   cy: number,
   vertices: Vec2[],
@@ -141,7 +144,7 @@ function buildPolygonFromVertices(
     });
   }
 
-  return { id, category, cx, cy, minX, minY, maxX, maxY, vertices, segments };
+  return { id, category, occludeRoof, cx, cy, minX, minY, maxX, maxY, vertices, segments };
 }
 
 /**
@@ -156,6 +159,7 @@ export function extractObbPolygon(
   angle: number,
   insetPx = 0,
   category: OccluderCategory = 'structure',
+  occludeRoof = false,
 ): OccluderPolygon {
   const hw = Math.max(2, w * 0.5 - insetPx);
   const hh = Math.max(2, h * 0.5 - insetPx);
@@ -168,7 +172,7 @@ export function extractObbPolygon(
     { x: x + hw * c - hh * s, y: y + hw * s + hh * c },
     { x: x + (-hw) * c - hh * s, y: y + (-hw) * s + hh * c },
   ];
-  return buildPolygonFromVertices(id, category, x, y, vertices);
+  return buildPolygonFromVertices(id, category, occludeRoof, x, y, vertices);
 }
 
 /**
@@ -182,6 +186,7 @@ export function extractRegularPolygon(
   sides = 8,
   angleOffset = 0,
   category: OccluderCategory = 'structure',
+  occludeRoof = false,
 ): OccluderPolygon {
   const r = Math.max(2.5, radius);
   const count = Math.max(4, sides);
@@ -193,7 +198,7 @@ export function extractRegularPolygon(
       y: y + Math.sin(t) * r,
     });
   }
-  return buildPolygonFromVertices(id, category, x, y, vertices);
+  return buildPolygonFromVertices(id, category, occludeRoof, x, y, vertices);
 }
 
 /**
@@ -205,37 +210,39 @@ export function extractWorldObjectOccluder(obj: MinimalWorldObject): OccluderPol
   switch (obj.type) {
     case 'silo': {
       const radius = Math.min(obj.w, obj.h) * 0.46;
-      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 8, obj.angle, 'structure');
+      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 8, obj.angle, 'structure', true);
     }
     case 'rock_outcrop': {
       const radius = Math.min(obj.w, obj.h) * 0.4;
-      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 6, obj.angle, 'structure');
+      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 6, obj.angle, 'structure', false);
     }
     case 'pine_tree': {
       // Dense lower conifer trunk + foliage core
       const radius = Math.max(9, Math.min(obj.w, obj.h) * 0.24);
-      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 6, obj.angle, 'tree');
+      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 6, obj.angle, 'tree', false);
     }
     case 'wind_turbine': {
       const radius = Math.max(10, Math.min(obj.w, obj.h) * 0.14);
-      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 8, obj.angle, 'structure');
+      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 8, obj.angle, 'structure', true);
     }
     case 'lamp':
     case 'traffic_light': {
       // Cylindrical steel pole base (casts slender shadows under headlights)
-      return extractRegularPolygon(obj.id, obj.x, obj.y, 4.5, 6, obj.angle, 'pole');
+      return extractRegularPolygon(obj.id, obj.x, obj.y, 4.5, 6, obj.angle, 'pole', false);
     }
     case 'gas_pump':
     case 'air_water':
     case 'price_sign': {
-      return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, 0.5, 'prop');
+      return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, 0.5, 'prop', false);
     }
     case 'static_truck': {
-      return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, 1, 'vehicle');
+      return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, 1, 'vehicle', false);
     }
     default: {
+      const isTallRoof =
+        obj.type === 'building' || obj.type === 'container_stack' || obj.type === 'dock_wall';
       const inset = obj.type === 'building' || obj.type === 'container_stack' ? 0.5 : 0;
-      return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, inset, 'structure');
+      return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, inset, 'structure', isTallRoof);
     }
   }
 }
@@ -660,17 +667,36 @@ function pointToSegmentDistance(
 }
 
 /**
+ * Computes the roof shadow polygon for a tall structure (`occludeRoof = true`):
+ * front-facing wall edges are inset inward by `rimInsetPx` (so the vertical façade edge facing
+ * the headlights catches a crisp realistic highlight), while back-facing edges stay flush at 0px
+ * so the roof merges seamlessly with the extruded shadow behind the building.
+ */
+export function computeRoofShadowPolygon(
+  ox: number,
+  oy: number,
+  poly: OccluderPolygon,
+  rimInsetPx = 2.5,
+): Vec2[] | null {
+  let roof: Vec2[] = poly.vertices;
+  for (let s = 0; s < poly.segments.length; s++) {
+    const seg = poly.segments[s];
+    const perpDist = (seg.ax - ox) * seg.nx + (seg.ay - oy) * seg.ny;
+    if (perpDist <= 0.1) {
+      // Front-facing edge: inset inward by rimInsetPx to leave a thin illuminated façade lip
+      const px = seg.ax - seg.nx * rimInsetPx;
+      const py = seg.ay - seg.ny * rimInsetPx;
+      roof = clipPolygonHalfPlane(roof, px, py, -seg.nx, -seg.ny);
+      if (roof.length < 3) return null;
+    }
+  }
+  return roof;
+}
+
+/**
  * Computes back-face extruded shadow-volume polygons strictly BEHIND each occluder inside a
- * directional headlight cone.
- *
- * Key guarantees:
- *  - Uses exact point-to-segment distance so long walls/warehouses (whose endpoints lie outside
- *    `radius`) are never skipped.
- *  - Only back-facing edges (`dot(outwardNormal, lightToMid) > 0`) are extruded away from the
- *    light, so obstacle roofs and lit front walls are never darkened.
- *  - Extrusion length scales by `d / perpDist` so even a 2000px wall 5px away casts a solid
- *    gap-free shadow completely past the far tip of the headlight cone, then Sutherland-Hodgman
- *    clips the shadow tightly to the cone bounds.
+ * directional headlight cone, plus roof shadow masks for tall structures (`occludeRoof = true`)
+ * so ground-level truck headlights never illuminate building, silo, or container roofs.
  */
 export function computeConeShadowPolygons(
   ox: number,
@@ -708,24 +734,22 @@ export function computeConeShadowPolygons(
     if (poly.maxX < minX || poly.minX > maxX || poly.maxY < minY || poly.minY > maxY) continue;
     if (pointInConvexPolygon(ox, oy, poly, 0.5)) continue;
 
+    let minPolyNearDist = Infinity;
+
     for (let s = 0; s < poly.segments.length; s++) {
       const seg = poly.segments[s];
       // Signed perpendicular distance from light to the edge line along its outward normal.
-      // Because (seg.ax - ox, seg.ay - oy) · N is identical for every point on the infinite line
-      // of segment AB, `perpDist > 0` is the exact back-face test!
       const perpDist = (seg.ax - ox) * seg.nx + (seg.ay - oy) * seg.ny;
+      const segDist = pointToSegmentDistance(ox, oy, seg.ax, seg.ay, seg.bx, seg.by);
+      if (segDist < minPolyNearDist) minPolyNearDist = segDist;
       if (perpDist <= 0.1) continue;
-
-      const nearDist = pointToSegmentDistance(ox, oy, seg.ax, seg.ay, seg.bx, seg.by);
-      if (nearDist >= radius * 0.99) continue;
+      if (segDist >= radius * 0.99) continue;
 
       const dA = Math.hypot(seg.ax - ox, seg.ay - oy);
       const dB = Math.hypot(seg.bx - ox, seg.by - oy);
       const invA = dA > 1e-4 ? 1 / dA : 1;
       const invB = dB > 1e-4 ? 1 / dB : 1;
 
-      // Scale outward extrusion by d / perpDist so the far shadow edge ALWAYS clears `radius * 1.35`
-      // perpendicular to the wall, even when endpoints A/B are far off to the sides of a long wall.
       const safePerp = Math.max(4, perpDist);
       const lenA = Math.min(maxExtCap, Math.max(radius * 1.4, (radius * 1.35 * dA) / safePerp));
       const lenB = Math.min(maxExtCap, Math.max(radius * 1.4, (radius * 1.35 * dB) / safePerp));
@@ -735,11 +759,13 @@ export function computeConeShadowPolygons(
       const bExtX = seg.bx + (seg.bx - ox) * invB * lenB;
       const bExtY = seg.by + (seg.by - oy) * invB * lenB;
 
+      // Clockwise winding in Y-down screen space (matching roof polygons) so overlapping shadows
+      // and roofs always add constructively (+1 + 1 = +2) under Canvas2D 'nonzero' fill, never cancel!
       let clipped: Vec2[] = [
         { x: seg.ax, y: seg.ay },
-        { x: seg.bx, y: seg.by },
-        { x: bExtX, y: bExtY },
         { x: aExtX, y: aExtY },
+        { x: bExtX, y: bExtY },
+        { x: seg.bx, y: seg.by },
       ];
 
       clipped = clipPolygonHalfPlane(clipped, ox, oy, leftNx, leftNy);
@@ -749,9 +775,90 @@ export function computeConeShadowPolygons(
       clipped = clipPolygonHalfPlane(clipped, farOx, farOy, -fwdX, -fwdY);
       if (clipped.length < 3) continue;
 
-      shadows.push({ points: clipped, nearDist, category: poly.category });
+      shadows.push({ points: clipped, nearDist: segDist, category: poly.category });
+    }
+
+    // Tall structures (buildings, silos, containers, dock walls, wind turbine towers):
+    // mask out the roof interior so horizontal ground-level headlights only kiss the front façade rim.
+    if (poly.occludeRoof && minPolyNearDist < radius * 0.99) {
+      let roof = computeRoofShadowPolygon(ox, oy, poly, 2.5);
+      if (roof && roof.length >= 3) {
+        roof = clipPolygonHalfPlane(roof, ox, oy, leftNx, leftNy);
+        if (roof.length >= 3) roof = clipPolygonHalfPlane(roof, ox, oy, rightNx, rightNy);
+        if (roof.length >= 3) roof = clipPolygonHalfPlane(roof, farOx, farOy, -fwdX, -fwdY);
+        if (roof.length >= 3) {
+          shadows.push({ points: roof, nearDist: minPolyNearDist, category: poly.category });
+        }
+      }
     }
   }
 
   return shadows;
+}
+
+/**
+ * Maximum effective unclamped Phaser 4 `ApplyLighting.glsl` light multiplier before typical
+ * dark/medium surface albedos (~0.22 asphalt/containers/roofs) saturate the 8-bit framebuffer at 1.0.
+ */
+export const MAX_EFFECTIVE_HEADLIGHT_LIGHT = 4.5;
+
+export interface PhaserConePowerParams {
+  x: number;
+  y: number;
+  dirX: number;
+  dirY: number;
+  /** Cosine of Phaser's ACTUAL outer half-angle (`Math.cos(coneOuterAngle * 0.5)`). */
+  cosOuter: number;
+  /** `1 / Math.max(1e-4, cosInner - cosOuter)`. */
+  invCosSpan: number;
+  invRadiusSq: number;
+  z: number;
+  zSq: number;
+  shaderIntensity: number;
+}
+
+/**
+ * Exact Phaser 4 `DefineLights.glsl` per-pixel headlight power contribution on a flat top-down surface.
+ * Note: `cosOuter` / `cosInner` MUST use Phaser's actual half-angles (`coneOuterAngle * 0.5`, `coneInnerAngle * 0.5`).
+ */
+export function evalPhaserConePower(wx: number, wy: number, p: PhaserConePowerParams): number {
+  const dx = wx - p.x;
+  const dy = wy - p.y;
+  const d2Sq = dx * dx + dy * dy;
+  const d3Sq = d2Sq + p.zSq;
+  const atten = 1 - d3Sq * p.invRadiusSq;
+  if (atten <= 0) return 0;
+
+  let coneAtten = 1;
+  if (d2Sq > 1e-4) {
+    const invD2 = 1 / Math.sqrt(d2Sq);
+    const coneDot = (dx * p.dirX + dy * p.dirY) * invD2;
+    if (coneDot <= p.cosOuter) return 0;
+    const t = (coneDot - p.cosOuter) * p.invCosSpan;
+    if (t < 1) {
+      coneAtten = t * t * (3 - 2 * t);
+    }
+  }
+
+  const diffuse = p.z / Math.sqrt(d3Sq);
+  return atten * coneAtten * diffuse * p.shaderIntensity;
+}
+
+/**
+ * Exact `MULTIPLY` shadow channel byte (`0..255`) inverting Phaser 4's unclamped `ApplyLighting.glsl`
+ * (`fragColor * (uAmbientLightColor + finalColor)`), eliminating close-range light leak on dark
+ * surfaces while never over-darkening pixels outside the true headlight cone.
+ */
+export function solveHeadlightShadowByte(
+  amb: number,
+  unoccludedAdd: number,
+  visibleAdd: number,
+): number {
+  let lit = amb + unoccludedAdd;
+  if (lit > MAX_EFFECTIVE_HEADLIGHT_LIGHT) lit = MAX_EFFECTIVE_HEADLIGHT_LIGHT;
+  let vis = amb + visibleAdd;
+  if (vis > MAX_EFFECTIVE_HEADLIGHT_LIGHT) vis = MAX_EFFECTIVE_HEADLIGHT_LIGHT;
+  if (lit <= 1e-5) return 255;
+  const ratio = vis / lit;
+  return ratio >= 1 ? 255 : Math.max(0, Math.round(ratio * 255));
 }

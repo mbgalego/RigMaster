@@ -18,13 +18,16 @@ import {
   querySpatialOccluderGrid,
   computeRadialVisibilityPolygon,
   computeConeShadowPolygons,
+  PhaserConePowerParams,
+  evalPhaserConePower,
+  solveHeadlightShadowByte,
 } from '../systems/LightOcclusionMath';
 
 export const SHADOW_MODE_STORAGE_KEY = 'rigmaster_shadow_mode';
 
 const HEADLIGHT_SHADOW_TEX_KEY = 'rigmaster_headlight_shadow_map';
 const STATIC_ATLAS_TEX_KEY = 'rigmaster_occluded_lamp_atlas';
-const SHADOW_TEX_SIZE = 192;
+const SHADOW_TEX_SIZE = 224;
 const ATLAS_TILE_SIZE = 128;
 const VIEW_MARGIN = 420;
 
@@ -91,17 +94,7 @@ interface ActiveLampSpriteBinding {
   baseAlpha: number;
 }
 
-interface CompiledHeadlightShaderParams {
-  x: number;
-  y: number;
-  dirX: number;
-  dirY: number;
-  cosOuter: number;
-  invCosSpan: number;
-  invRadiusSq: number;
-  z: number;
-  zSq: number;
-  shaderIntensity: number;
+interface CompiledHeadlightShaderParams extends PhaserConePowerParams {
   colR: number;
   colG: number;
   colB: number;
@@ -124,36 +117,6 @@ export function saveShadowMode(mode: ShadowQualityMode): void {
   } catch {
     // ignore storage errors
   }
-}
-
-/**
- * Exact Phaser 4 `DefineLights.glsl` per-pixel headlight power contribution on a flat top-down surface.
- */
-function evalPhaserConePower(
-  wx: number,
-  wy: number,
-  p: CompiledHeadlightShaderParams,
-): number {
-  const dx = wx - p.x;
-  const dy = wy - p.y;
-  const d2Sq = dx * dx + dy * dy;
-  const d3Sq = d2Sq + p.zSq;
-  const atten = 1 - d3Sq * p.invRadiusSq;
-  if (atten <= 0) return 0;
-
-  let coneAtten = 1;
-  if (d2Sq > 1e-4) {
-    const invD2 = 1 / Math.sqrt(d2Sq);
-    const coneDot = (dx * p.dirX + dy * p.dirY) * invD2;
-    if (coneDot <= p.cosOuter) return 0;
-    const t = (coneDot - p.cosOuter) * p.invCosSpan;
-    if (t < 1) {
-      coneAtten = t * t * (3 - 2 * t);
-    }
-  }
-
-  const diffuse = p.z / Math.sqrt(d3Sq);
-  return atten * coneAtten * diffuse * p.shaderIntensity;
 }
 
 /**
@@ -701,7 +664,9 @@ export class LightOcclusionSystem {
     for (let i = 0; i < emitters.length && activeEmitters.length < 2; i++) {
       const e = emitters[i];
       if (e.intensity <= 0.01 || e.radius <= 1 || e.shaderIntensity <= 0.01) continue;
-      const sh = computeConeShadowPolygons(e.x, e.y, e.heading, e.halfAngle, e.radius, candidates);
+      // Add a tiny +0.03 rad polygon margin so shadow geometry never clips short of the cone feather;
+      // evalPhaserConePower still uses exact e.halfAngle so outside the true cone the multiplier is 1.0.
+      const sh = computeConeShadowPolygons(e.x, e.y, e.heading, e.halfAngle + 0.03, e.radius, candidates);
       activeEmitters.push(e);
       perEmitterShadows.push(sh);
       totalShadowPolys += sh.length;
@@ -731,7 +696,7 @@ export class LightOcclusionSystem {
         sctx.clearRect(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE);
         sctx.fillStyle = '#ffffff';
         sctx.shadowColor = '#ffffff';
-        sctx.shadowBlur = 1.1;
+        sctx.shadowBlur = 0.85;
         sctx.beginPath();
         for (let si = 0; si < shadows.length; si++) {
           const pts = shadows[si].points;
@@ -743,7 +708,7 @@ export class LightOcclusionSystem {
           }
           sctx.closePath();
         }
-        sctx.fill();
+        sctx.fill('nonzero');
         sctx.shadowBlur = 0;
 
         const raw = sctx.getImageData(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE).data;
@@ -809,24 +774,18 @@ export class LightOcclusionSystem {
         const f0 = 1 - b0 * (1 / 255);
         const f1 = 1 - b1 * (1 / 255);
 
-        let litR = ambR + p0 * c0.colR + (c1 ? p1 * c1.colR : 0);
-        let litG = ambG + p0 * c0.colG + (c1 ? p1 * c1.colG : 0);
-        let litB = ambB + p0 * c0.colB + (c1 ? p1 * c1.colB : 0);
-        if (litR > 1) litR = 1;
-        if (litG > 1) litG = 1;
-        if (litB > 1) litB = 1;
+        const addR = p0 * c0.colR + (c1 ? p1 * c1.colR : 0);
+        const addG = p0 * c0.colG + (c1 ? p1 * c1.colG : 0);
+        const addB = p0 * c0.colB + (c1 ? p1 * c1.colB : 0);
 
-        let visR = ambR + p0 * f0 * c0.colR + (c1 ? p1 * f1 * c1.colR : 0);
-        let visG = ambG + p0 * f0 * c0.colG + (c1 ? p1 * f1 * c1.colG : 0);
-        let visB = ambB + p0 * f0 * c0.colB + (c1 ? p1 * f1 * c1.colB : 0);
-        if (visR > 1) visR = 1;
-        if (visG > 1) visG = 1;
-        if (visB > 1) visB = 1;
+        const visAddR = p0 * f0 * c0.colR + (c1 ? p1 * f1 * c1.colR : 0);
+        const visAddG = p0 * f0 * c0.colG + (c1 ? p1 * f1 * c1.colG : 0);
+        const visAddB = p0 * f0 * c0.colB + (c1 ? p1 * f1 * c1.colB : 0);
 
         const off = pIdx << 2;
-        outBytes[off] = Math.min(255, Math.round((visR / litR) * 255));
-        outBytes[off + 1] = Math.min(255, Math.round((visG / litG) * 255));
-        outBytes[off + 2] = Math.min(255, Math.round((visB / litB) * 255));
+        outBytes[off] = solveHeadlightShadowByte(ambR, addR, visAddR);
+        outBytes[off + 1] = solveHeadlightShadowByte(ambG, addG, visAddG);
+        outBytes[off + 2] = solveHeadlightShadowByte(ambB, addB, visAddB);
         outBytes[off + 3] = 255;
       }
     }

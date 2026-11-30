@@ -234,17 +234,28 @@ export class WorldTerrain {
   private rockOutcropImg: HTMLImageElement | HTMLCanvasElement | null = null;
   private lastViewBoundsKey = '';
 
+  private ambientTint = 0xffffff;
+
   public setLightingEnabled(enabled: boolean) {
     if (this.lightingEnabled === enabled) return;
     this.lightingEnabled = enabled;
     for (const img of this.chunks.values()) {
       img.setLighting(enabled);
     }
+    // Overhead forest canopies sit well above truck headlight height; follow sky ambient tint only
     for (const img of this.canopyChunks.values()) {
-      img.setLighting(enabled);
+      img.setLighting(false).setTint(this.ambientTint);
     }
     if (this.overviewImg) {
       this.overviewImg.setLighting(enabled);
+    }
+  }
+
+  public setAmbientTint(ambientHex: number) {
+    if (this.ambientTint === ambientHex) return;
+    this.ambientTint = ambientHex;
+    for (const img of this.canopyChunks.values()) {
+      img.setTint(ambientHex);
     }
   }
 
@@ -1403,7 +1414,8 @@ export class WorldTerrain {
         const cImg = this.scene.add.image(cx * CHUNK, cy * CHUNK, canopyKey)
           .setOrigin(0, 0)
           .setDisplaySize(CHUNK, CHUNK)
-          .setLighting(this.lightingEnabled);
+          .setTint(this.ambientTint)
+          .setLighting(false);
         this.ensureCanopyContainer().add(cImg);
         this.canopyChunks.set(key, cImg);
       }

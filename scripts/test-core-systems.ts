@@ -58,6 +58,9 @@ import {
   computeRadialVisibilityPolygon,
   computeConeVisibilityPolygon,
   computeConeShadowPolygons,
+  computeRoofShadowPolygon,
+  evalPhaserConePower,
+  solveHeadlightShadowByte,
 } from '../src/systems/LightOcclusionMath';
 import { LicenseSystem, type ExamStatus } from '../src/systems/LicenseSystem';
 import {
@@ -1502,6 +1505,171 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     'LightOcclusionMath: long walls whose endpoints exceed headlight radius cast gap-free shadows all the way to cone tip',
     longWallShadows.length > 0 && maxShadowX >= 420 && longWallStaysBehindBack,
     `polys=${longWallShadows.length}, maxShadowX=${maxShadowX.toFixed(1)}, behindBack=${longWallStaysBehindBack}`,
+  );
+
+  // Tall structures (building, silo, container_stack, dock_wall, wind_turbine) mask out their roofs
+  // while leaving a 2.5px illuminated front façade lip; low obstacles (jersey_barrier, rock_outcrop, gas_pump) do NOT mask their top.
+  const tallBuilding = extractWorldObjectOccluder({
+    id: 'bldg_roof',
+    type: 'building',
+    x: 200,
+    y: 0,
+    w: 120,
+    h: 100,
+    angle: 0,
+  })!; // x in ~[140.5, 259.5], y in ~[-49.5, 49.5]
+  const tallSilo = extractWorldObjectOccluder({
+    id: 'silo_roof',
+    type: 'silo',
+    x: 220,
+    y: 0,
+    w: 80,
+    h: 80,
+    angle: 0,
+  })!;
+  const tallContainer = extractWorldObjectOccluder({
+    id: 'cont_roof',
+    type: 'container_stack',
+    x: 220,
+    y: 0,
+    w: 90,
+    h: 40,
+    angle: 0,
+  })!;
+  const tallTurbine = extractWorldObjectOccluder({
+    id: 'turb_roof',
+    type: 'wind_turbine',
+    x: 220,
+    y: 0,
+    w: 100,
+    h: 100,
+    angle: 0,
+  })!;
+  const lowBarrier = extractWorldObjectOccluder({
+    id: 'low_bar',
+    type: 'jersey_barrier',
+    x: 180,
+    y: 0,
+    w: 40,
+    h: 16,
+    angle: 0,
+  })!;
+  const lowRock = extractWorldObjectOccluder({
+    id: 'low_rock',
+    type: 'rock_outcrop',
+    x: 180,
+    y: 0,
+    w: 60,
+    h: 60,
+    angle: 0,
+  })!;
+
+  const roofPolyVerts = computeRoofShadowPolygon(0, 0, tallBuilding, 2.5);
+  const bldgShadows = computeConeShadowPolygons(0, 0, 0, 0.82, 420, [tallBuilding]);
+  const lowShadows = computeConeShadowPolygons(0, 0, 0, 0.82, 420, [lowBarrier]);
+
+  // Helper: point-in-convex-polygon check for an arbitrary CCW vertex list
+  const ptInVerts = (px: number, py: number, verts: { x: number; y: number }[]) => {
+    if (verts.length < 3) return false;
+    let pos = 0;
+    let neg = 0;
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      const cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+      if (cross > 1e-4) pos++;
+      else if (cross < -1e-4) neg++;
+    }
+    return pos === 0 || neg === 0;
+  };
+
+  const roofCenterMasked = bldgShadows.some((sh) => ptInVerts(200, 0, sh.points));
+  // Front wall is at x = 140.5; x = 141.5 is inside the 2.5px lit façade lip and MUST remain unmasked
+  const frontLipLit = bldgShadows.every((sh) => !ptInVerts(141.5, 0, sh.points));
+  // Low barrier center (180, 0) MUST remain unmasked (no roof mask emitted)
+  const lowTopUnmasked = lowShadows.every((sh) => !ptInVerts(180, 0, sh.points));
+  const flagsOk =
+    tallBuilding.occludeRoof === true &&
+    tallSilo.occludeRoof === true &&
+    tallContainer.occludeRoof === true &&
+    tallTurbine.occludeRoof === true &&
+    lowBarrier.occludeRoof === false &&
+    lowRock.occludeRoof === false;
+
+  check(
+    'LightOcclusionMath: tall structures mask roof interiors from headlights while preserving a 2.5px lit front façade rim and keeping low props unmasked',
+    flagsOk && Boolean(roofPolyVerts && roofPolyVerts.length >= 4) && roofCenterMasked && frontLipLit && lowTopUnmasked,
+    `flagsOk=${flagsOk}, roofVerts=${roofPolyVerts?.length ?? 0}, centerMasked=${roofCenterMasked}, frontLipLit=${frontLipLit}, lowTopUnmasked=${lowTopUnmasked}`,
+  );
+
+  // Consecutive containers in a row (e.g., port yard): EVERY emitted polygon (back-face shadows +
+  // roof masks) MUST share identical positive CW winding in Y-down screen space so overlapping
+  // shadows and roofs add constructively (+2) under Canvas2D 'nonzero' fill instead of cancelling to 0!
+  const rowContainers = [
+    extractWorldObjectOccluder({ id: 'c1', type: 'container_stack', x: 160, y: 0, w: 110, h: 64, angle: 0 })!,
+    extractWorldObjectOccluder({ id: 'c2', type: 'container_stack', x: 295, y: 0, w: 110, h: 64, angle: 0 })!,
+    extractWorldObjectOccluder({ id: 'c3', type: 'container_stack', x: 430, y: 0, w: 110, h: 64, angle: 0 })!,
+  ];
+  const rowShadows = computeConeShadowPolygons(0, 0, 0, 0.82, 720, rowContainers);
+  const signedAreaYDown = (verts: { x: number; y: number }[]) => {
+    let area2 = 0;
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    return area2 * 0.5;
+  };
+  const allClockwise = rowShadows.length >= 6 && rowShadows.every((sh) => signedAreaYDown(sh.points) > 1);
+  const windingAt = (px: number, py: number) =>
+    rowShadows.reduce((acc, sh) => acc + (ptInVerts(px, py, sh.points) ? Math.sign(signedAreaYDown(sh.points)) : 0), 0);
+  const wC1 = windingAt(160, 0);
+  const wC2 = windingAt(295, 0);
+  const wC3 = windingAt(430, 0);
+
+  check(
+    'LightOcclusionMath: consecutive container rows emit strictly CW shadow/roof polygons with non-zero additive winding on all roofs',
+    allClockwise && wC1 >= 1 && wC2 >= 2 && wC3 >= 2,
+    `polys=${rowShadows.length}, allCW=${allClockwise}, winding=(c1:${wC1}, c2:${wC2}, c3:${wC3})`,
+  );
+
+  // Phaser 4 ConeLight calibration:
+  // 1) Cone outer angle 0.82 rad has actual half-angle 0.41 rad (Utils.js: outer * 0.5):
+  //    a point at 0.55 rad MUST get power === 0 (never over-darkening unlit night ambient!).
+  // 2) Close-range dark container (albedo 0.22) inside full dual-headlight beam (~4.0× light)
+  //    MUST cancel back to exact night ambient (zero light leak!) via unclamped ApplyLighting solve.
+  const lowOuterHalf = 0.82 * 0.5;
+  const lowInnerHalf = 0.34 * 0.5;
+  const coneParams = {
+    x: 0,
+    y: 0,
+    dirX: 1,
+    dirY: 0,
+    cosOuter: Math.cos(lowOuterHalf),
+    invCosSpan: 1 / Math.max(1e-4, Math.cos(lowInnerHalf) - Math.cos(lowOuterHalf)),
+    invRadiusSq: 1 / (420 * 420),
+    z: 110,
+    zSq: 110 * 110,
+    shaderIntensity: 2.7,
+  };
+  const outsideHalfPower = evalPhaserConePower(
+    Math.cos(0.55) * 160,
+    Math.sin(0.55) * 160,
+    coneParams,
+  );
+  const closeAxisPower = evalPhaserConePower(60, 0, coneParams); // single lamp ~2.1
+  const dualAdd = closeAxisPower * 2; // ~4.2 unclamped light power
+  const amb = 0.18;
+  const containerAlbedo = 0.22;
+  const renderedLit = Math.min(1, containerAlbedo * (amb + dualAdd));
+  const mulByte = solveHeadlightShadowByte(amb, dualAdd, 0);
+  const finalPixel = renderedLit * (mulByte / 255);
+  const expectedAmbient = containerAlbedo * amb;
+
+  check(
+    'LightOcclusionMath: Phaser 4 cone power cuts off cleanly at outer*0.5 and unclamped shadow solver eliminates close-range light leak',
+    outsideHalfPower === 0 && closeAxisPower > 1.5 && Math.abs(finalPixel - expectedAmbient) < 0.005,
+    `outPow=${outsideHalfPower}, axisPow=${closeAxisPower.toFixed(2)}, mul=${mulByte}, final=${finalPixel.toFixed(4)}, expAmb=${expectedAmbient.toFixed(4)}`,
   );
 }
 
