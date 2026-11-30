@@ -341,10 +341,14 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     (penav &&
       nenav &&
       (penav.licenseId !== nenav.licenseId ||
+        penav.examTitle !== nenav.examTitle ||
         penav.phase !== nenav.phase ||
         penav.colorHex !== nenav.colorHex ||
         Math.round(penav.distPx / 50) !== Math.round(nenav.distPx / 50) ||
-        penav.targetHubName !== nenav.targetHubName))
+        penav.targetHubName !== nenav.targetHubName ||
+        penav.maxCollisions !== nenav.maxCollisions ||
+        penav.requireReverse !== nenav.requireReverse ||
+        penav.trailerLabel !== nenav.trailerLabel))
   ) {
     return true;
   }
@@ -364,6 +368,7 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
         pgps.maneuver !== ngps.maneuver ||
         pgps.isAutoMission !== ngps.isAutoMission ||
         pgps.recalculated !== ngps.recalculated ||
+        Math.round(pgps.etaSec) !== Math.round(ngps.etaSec) ||
         Math.round(pgps.remainingDistPx / 25) !== Math.round(ngps.remainingDistPx / 25) ||
         Math.round(pgps.distToManeuverPx / 15) !== Math.round(ngps.distToManeuverPx / 15)))
   ) {

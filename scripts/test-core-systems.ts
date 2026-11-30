@@ -42,6 +42,7 @@ import {
   createCleanRearLightsDamage,
   createCleanTruckDamage,
   impactSpeedPxSToG,
+  isTruckDamageAt100,
   localizeImpact,
 } from '../src/systems/DamageSystem';
 import { WeatherSystem } from '../src/systems/WeatherSystem';
@@ -76,7 +77,10 @@ import {
   degToRad,
   radToDeg,
 } from '../src/physics/kingpinMath';
-import { SaveManager, SAVE_KEYS, SAVE_SCHEMA_VERSION } from '../src/systems/SaveManager';
+import { SaveManager, SAVE_KEYS, PREFERENCE_KEYS, SAVE_SCHEMA_VERSION } from '../src/systems/SaveManager';
+import { GpsSystem } from '../src/systems/GpsSystem';
+import { SCHOOL_TRUCK_LIST } from '../src/systems/SchoolTruckCatalog';
+import { TRUCK_CATALOG } from '../src/systems/TruckCatalog';
 import {
   findClearExamDockPlacement,
   obbIntersects,
@@ -101,6 +105,13 @@ import {
   getTruckRepairTierMultiplier,
 } from '../src/systems/EconomyMath';
 import { createCleanTruckWear } from '../src/systems/ReputationSystem';
+import {
+  computeOceanBackgroundHex,
+  computeWeatherAmbientRgb,
+  evaluateAutoHeadlights,
+  shouldEnableWebGLLighting,
+} from '../src/systems/LightingController';
+import { isDomInputElement } from '../src/hooks/useKeyboardShortcuts';
 import fs from 'fs';
 
 let failures = 0;
@@ -1670,6 +1681,251 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     'LightOcclusionMath: Phaser 4 cone power cuts off cleanly at outer*0.5 and unclamped shadow solver eliminates close-range light leak',
     outsideHalfPower === 0 && closeAxisPower > 1.5 && Math.abs(finalPixel - expectedAmbient) < 0.005,
     `outPow=${outsideHalfPower}, axisPow=${closeAxisPower.toFixed(2)}, mul=${mulByte}, final=${finalPixel.toFixed(4)}, expAmb=${expectedAmbient.toFixed(4)}`,
+  );
+}
+
+// ============================================================================
+// 14. Code Review Regressions (P1-02, P2-05, P3-01, P3-03, P3-07, N-08)
+// ============================================================================
+{
+  // P1-02: isTruckDamageAt100 requires 100% across overall AND every individual subsystem
+  const pristine = createCleanTruckDamage();
+  const radiatorChip = createCleanTruckDamage();
+  radiatorChip.radiator = 98;
+  // Even if overall still rounds to 100, a damaged lamp must return false
+  const rearLampChip = createCleanTruckDamage();
+  rearLampChip.rearLights.brakeLeft = 88;
+  check(
+    'DamageSystem (P1-02): isTruckDamageAt100 returns true only when overall and every subsystem are 100%',
+    isTruckDamageAt100(pristine) && !isTruckDamageAt100(radiatorChip) && !isTruckDamageAt100(rearLampChip),
+    `pristine=${isTruckDamageAt100(pristine)}, radChip=${isTruckDamageAt100(radiatorChip)}, rearChip=${isTruckDamageAt100(rearLampChip)}`,
+  );
+
+  // P3-07: LicenseSystem.startExam rejects overwriting an active exam unless forced or cancelled
+  const lic = LicenseSystem.getInstance();
+  lic.cancelExam();
+  const startedC = lic.startExam('C');
+  const blockedOverwrite = lic.startExam('CE');
+  const stillExamC = lic.getActiveExam().active && lic.getActiveExam().licenseId === 'C';
+  lic.cancelExam();
+  const startedCE = lic.startExam('CE');
+  const nowExamCE = lic.getActiveExam().active && lic.getActiveExam().licenseId === 'CE';
+  lic.cancelExam();
+  check(
+    'LicenseSystem (P3-07): startExam refuses to silently overwrite an active exam until cancelled',
+    startedC && !blockedOverwrite && stillExamC && startedCE && nowExamCE,
+    `startC=${startedC}, overwrite=${blockedOverwrite}, stillC=${stillExamC}, startCE=${startedCE}`,
+  );
+
+  // P2-05: hasTelemetryChanged detects examNavTarget metadata and gps.etaSec updates
+  const baseTel = createInitialTelemetry();
+  baseTel.examNavTarget = {
+    licenseId: 'C',
+    phase: 'dock',
+    colorHex: 0x10b981,
+    x: 100,
+    y: 200,
+    distPx: 300,
+    dockPos: { x: 100, y: 200 },
+    targetHubName: 'Porto',
+    trailerLabel: 'Standard',
+    requireReverse: false,
+    reversedDuringExam: false,
+    maxCollisions: 3,
+    examTitle: 'Exame C',
+  };
+  baseTel.gps = {
+    active: true,
+    label: 'Porto',
+    subtitle: 'Doca 1',
+    kind: 'mission',
+    colorHex: 0x22d3ee,
+    destX: 500,
+    destY: 500,
+    remainingDistPx: 400,
+    etaSec: 45,
+    maneuver: 'straight',
+    maneuverLabel: 'Siga em frente',
+    distToManeuverPx: 200,
+    isAutoMission: true,
+    mutedAutoAvailable: false,
+    recalculated: false,
+  };
+  const baseSnap = cloneTelemetrySnapshot(baseTel);
+  const modTitle = cloneTelemetrySnapshot(baseTel);
+  modTitle.examNavTarget!.examTitle = 'Exame CE';
+  const modColl = cloneTelemetrySnapshot(baseTel);
+  modColl.examNavTarget!.maxCollisions = 2;
+  const modRev = cloneTelemetrySnapshot(baseTel);
+  modRev.examNavTarget!.requireReverse = true;
+  const modLabel = cloneTelemetrySnapshot(baseTel);
+  modLabel.examNavTarget!.trailerLabel = 'Bitrem';
+  const modEta = cloneTelemetrySnapshot(baseTel);
+  modEta.gps!.etaSec = 42;
+  check(
+    'useGameTelemetry (P2-05): hasTelemetryChanged detects examNavTarget metadata and gps.etaSec changes',
+    hasTelemetryChanged(baseSnap, modTitle) &&
+      hasTelemetryChanged(baseSnap, modColl) &&
+      hasTelemetryChanged(baseSnap, modRev) &&
+      hasTelemetryChanged(baseSnap, modLabel) &&
+      hasTelemetryChanged(baseSnap, modEta),
+    `title=${hasTelemetryChanged(baseSnap, modTitle)}, coll=${hasTelemetryChanged(baseSnap, modColl)}, rev=${hasTelemetryChanged(baseSnap, modRev)}, lbl=${hasTelemetryChanged(baseSnap, modLabel)}, eta=${hasTelemetryChanged(baseSnap, modEta)}`,
+  );
+
+  // P3-03: GpsSystem one-way same-segment shortcut respects travel direction A -> B
+  const rnOneWay = new RoadNetwork();
+  // Compact clockwise one-way loop where top edge (160,0)->(320,0) is a single 160px graph segment
+  rnOneWay.addRoad('asphalt', [{ x: 160, y: 0, w: 60 }, { x: 320, y: 0, w: 60 }], false, true, 0);
+  rnOneWay.addRoad('asphalt', [{ x: 320, y: 0, w: 60 }, { x: 320, y: 120, w: 60 }], false, true, 0);
+  rnOneWay.addRoad('asphalt', [{ x: 320, y: 120, w: 60 }, { x: 160, y: 120, w: 60 }], false, true, 0);
+  rnOneWay.addRoad('asphalt', [{ x: 160, y: 120, w: 60 }, { x: 160, y: 0, w: 60 }], false, true, 0);
+  const gpsOneWay = new GpsSystem();
+  gpsOneWay.ensureGraph(rnOneWay);
+  // Forward along top one-way segment: (170, -5) -> (310, -200) (directDist=240 > 220) takes same-segment shortcut (y <= 5)
+  const forwardPath = gpsOneWay.computeRoute(170, -5, 0, 310, -200);
+  const forwardStaysOnTop = forwardPath.every((p) => p.y <= 5);
+  // Reverse against top one-way segment: (310, -5) -> (170, -200) MUST reject same-segment shortcut and route clockwise loop (y >= 100)
+  const reversePath = gpsOneWay.computeRoute(310, -5, 0, 170, -200);
+  const reverseTakesLoop = reversePath.some((p) => p.y >= 100);
+  check(
+    'GpsSystem (P3-03): same-segment shortcut obeys one-way direction and routes clockwise loop instead of wrong-way cut',
+    forwardStaysOnTop && reverseTakesLoop,
+    `fwdPts=${forwardPath.length}(top=${forwardStaysOnTop}), revPts=${reversePath.length}(loop=${reverseTakesLoop})`,
+  );
+
+  // P3-01: SchoolTruckCatalog derives dimensions, colors & coupling from TRUCK_CATALOG single source of truth
+  const schoolSyncOk =
+    SCHOOL_TRUCK_LIST.length === 5 &&
+    SCHOOL_TRUCK_LIST.every((s) => {
+      const t = TRUCK_CATALOG[s.id];
+      return (
+        Boolean(t) &&
+        s.width === t.width &&
+        s.length === t.length &&
+        s.cabColor === t.cabColor &&
+        s.accentColor === t.accentColor &&
+        s.canCoupleTrailer === !t.isRigid
+      );
+    });
+  check(
+    'SchoolTruckCatalog (P3-01): all 5 school truck display specs match TruckCatalog dimensions, colors & rigidity',
+    schoolSyncOk,
+    `count=${SCHOOL_TRUCK_LIST.length}`,
+  );
+
+  // N-08: Shadow quality storage key is centralized in SaveManager PREFERENCE_KEYS
+  check(
+    'SaveManager (N-08): PREFERENCE_KEYS centralizes rigmaster_shadow_mode key',
+    PREFERENCE_KEYS.shadowMode === 'rigmaster_shadow_mode',
+    `key=${PREFERENCE_KEYS.shadowMode}`,
+  );
+
+  // P2-02: LightingController pure helpers (weather ambient attenuation, lightning boost, auto headlights hysteresis, WebGL bypass)
+  const dryNoon = computeWeatherAmbientRgb(
+    { r: 255, g: 255, b: 255 },
+    { rainIntensity: 0, stormIntensity: 0, fogDensity: 0, cloudCover: 0.2 },
+    0,
+  );
+  const stormDark = computeWeatherAmbientRgb(
+    { r: 255, g: 255, b: 255 },
+    { rainIntensity: 0.85, stormIntensity: 0.9, fogDensity: 0.2, cloudCover: 0.95 },
+    0,
+  );
+  const stormFlash = computeWeatherAmbientRgb(
+    { r: 100, g: 110, b: 130 },
+    { rainIntensity: 0.8, stormIntensity: 0.8, fogDensity: 0, cloudCover: 1 },
+    0.7,
+  );
+  const autoStayOnTwilight = evaluateAutoHeadlights(
+    true,
+    { r: 205, g: 205, b: 205 }, // lum ~0.804 -> inside [0.76, 0.84] hysteresis band
+    0.1,
+    { rainIntensity: 0, stormIntensity: 0, fogDensity: 0 },
+    'clear',
+  );
+  const autoStayOffTwilight = evaluateAutoHeadlights(
+    false,
+    { r: 205, g: 205, b: 205 }, // same lum -> stays off until < 0.76
+    0.1,
+    { rainIntensity: 0, stormIntensity: 0, fogDensity: 0 },
+    'clear',
+  );
+  const autoOnRain = evaluateAutoHeadlights(
+    false,
+    { r: 250, g: 250, b: 250 },
+    0,
+    { rainIntensity: 0.4, stormIntensity: 0, fogDensity: 0 },
+    'clear',
+  );
+  const bypassClearNoon = !shouldEnableWebGLLighting(
+    { lampFactor: 0, ambientRgb: { r: 255, g: 255, b: 255 } },
+    { rainIntensity: 0, stormIntensity: 0, fogDensity: 0 },
+    0,
+    'clear',
+  );
+  const activeInDusk = shouldEnableWebGLLighting(
+    { lampFactor: 0.3, ambientRgb: { r: 180, g: 165, b: 150 } },
+    { rainIntensity: 0, stormIntensity: 0, fogDensity: 0 },
+    0,
+    'clear',
+  );
+  const oceanNoon = computeOceanBackgroundHex(255, 255, 255);
+  const oceanNight = computeOceanBackgroundHex(40, 48, 72);
+  check(
+    'LightingController (P2-02): ambient attenuation, lightning boost, auto-headlight hysteresis, and WebGL noon bypass work accurately',
+    dryNoon.ambientHex === 0xffffff &&
+      stormDark.r < 200 &&
+      stormFlash.b > 220 &&
+      autoStayOnTwilight &&
+      !autoStayOffTwilight &&
+      autoOnRain &&
+      bypassClearNoon &&
+      activeInDusk &&
+      oceanNoon === 0x0a2338 &&
+      oceanNight < oceanNoon,
+    `dry=${dryNoon.ambientHex.toString(16)}, stormR=${stormDark.r}, flashB=${stormFlash.b}, hyst=${autoStayOnTwilight}/${autoStayOffTwilight}`,
+  );
+
+  // P2-03: WeatherSystem.subscribeCells pushes throttled (~0.6s) updates without setInterval polling
+  const ws = WeatherSystem.getInstance();
+  ws.setDynamicEnabled(true);
+  ws.seedInitialCells();
+  let cellPushes = 0;
+  const unsubCells = ws.subscribeCells(() => {
+    cellPushes++;
+  });
+  // 5 steps of 0.1s = 0.5s (< 0.6s threshold -> 0 pushes)
+  for (let i = 0; i < 5; i++) {
+    ws.update(0.1, -4000, -4000, 16000, 16000);
+  }
+  const beforeThreshold = cellPushes;
+  // 2 more steps of 0.1s = 0.7s (>= 0.6s -> 1 push)
+  ws.update(0.1, -4000, -4000, 16000, 16000);
+  ws.update(0.1, -4000, -4000, 16000, 16000);
+  const afterThreshold = cellPushes;
+  unsubCells();
+  // Further updates after unsubscribe must not fire
+  for (let i = 0; i < 10; i++) {
+    ws.update(0.1, -4000, -4000, 16000, 16000);
+  }
+  check(
+    'WeatherSystem (P2-03): subscribeCells pushes on >=0.6s cadence during update() and respects unsubscribe',
+    beforeThreshold === 0 && afterThreshold === 1 && cellPushes === 1,
+    `before=${beforeThreshold}, after=${afterThreshold}, final=${cellPushes}`,
+  );
+
+  // P2-02 / P3-06: isDomInputElement detects INPUT, TEXTAREA, SELECT, and contentEditable elements
+  const fakeEl = (tagName: string, isContentEditable = false) =>
+    ({ tagName, isContentEditable }) as unknown as Element;
+  check(
+    'useKeyboardShortcuts (P2-02/P3-06): isDomInputElement guards INPUT, TEXTAREA, SELECT, and contentEditable',
+    isDomInputElement(fakeEl('INPUT')) &&
+      isDomInputElement(fakeEl('TEXTAREA')) &&
+      isDomInputElement(fakeEl('SELECT')) &&
+      isDomInputElement(fakeEl('DIV', true)) &&
+      !isDomInputElement(fakeEl('DIV', false)) &&
+      !isDomInputElement(null),
+    'checked INPUT/TEXTAREA/SELECT/contentEditable/DIV/null',
   );
 }
 

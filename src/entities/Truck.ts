@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
+import { COLLISION_CAT, COLLISION_MASK, type MatterCollisionEvent } from '../physics/CollisionLayers';
 import {
   RearLightsDamageState,
   TruckDamageState,
@@ -674,14 +674,15 @@ export class Truck {
     }
   }
 
-  private collisionHandler: ((event: any) => void) | null = null;
+  private collisionHandler: ((event: MatterCollisionEvent) => void) | null = null;
 
   private setupCollisions() {
-    this.collisionHandler = (event: any) => {
+    this.collisionHandler = (event: MatterCollisionEvent) => {
       const now = this.scene.time?.now ?? performance.now();
-      for (const pair of event.pairs) {
+      for (const pair of event.pairs ?? []) {
         if (pair.bodyA === this.body || pair.bodyB === this.body) {
           const other = pair.bodyA === this.body ? pair.bodyB : pair.bodyA;
+          if (!other) continue;
           const sc = this.scene as unknown as {
             trailer?: { body: MatterJS.BodyType } | null;
             pupTrailer?: { body: MatterJS.BodyType } | null;

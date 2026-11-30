@@ -8,14 +8,13 @@ import { StaticWorldChunks, type StaticChunkStats, type RoadSurfacePatterns } fr
 import { WorldLightPools, type HubGlowSpot, type LightPoolStats } from '../world/WorldLightPools';
 import {
   LightOcclusionSystem,
-  type CircleOccluderSpec,
-  type DynamicOccluderSpec,
-  type HeadlightEmitterSpec,
   type LightOcclusionStats,
 } from '../world/LightOcclusionSystem';
 import type { ShadowQualityMode } from '../systems/LightOcclusionMath';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
-import { LicenseSystem, LicenseExam, LicenseId } from '../systems/LicenseSystem';
+import { LicenseSystem, LicenseExam, LicenseId, type ExamStatus } from '../systems/LicenseSystem';
+import { LightingController } from '../systems/LightingController';
+import { cloneTelemetrySnapshot, hasTelemetryChanged } from '../hooks/useGameTelemetry';
 import { GarageSystem, HubDockSpec, HubId, WeatherModifier } from '../systems/GarageSystem';
 import { TimeOfDaySystem, TimePeriod, TimeOfDaySnapshot } from '../systems/TimeOfDaySystem';
 import { WeatherSystem, type LocalWeatherSample, type WeatherCondition } from '../systems/WeatherSystem';
@@ -69,9 +68,6 @@ import {
   ImpactEvent,
   accelPxS2ToG,
   createCleanTruckDamage,
-  getEffectiveHeadlightStates,
-  getEffectiveRearLightStates,
-  getTruckEffectiveRearLightStates,
 } from '../systems/DamageSystem';
 import {
   STARTING_CAREER_MONEY_EUR,
@@ -113,13 +109,9 @@ export class MainScene extends Phaser.Scene {
   public missionSystem!: MissionSystem;
   public parkedTruckManager!: ParkedTruckManager;
 
-  // WebGL Lights (Phaser 4 LightsPlugin: 2 headlights + brake + reverse = 4 dynamic vehicle lights;
+  // WebGL Lights controller (Phaser 4 LightsPlugin: 2 headlights + brake + reverse = 4 dynamic vehicle lights;
   // world streetlamps / canopies / traffic lights / hub neons use seamless batched WorldLightPools)
-  private webglLightingActive: boolean = false;
-  private headlightLeft: Phaser.GameObjects.Light | null = null;
-  private headlightRight: Phaser.GameObjects.Light | null = null;
-  private brakeLight: Phaser.GameObjects.Light | null = null;
-  private reverseLight: Phaser.GameObjects.Light | null = null;
+  private lightingController: LightingController | null = null;
   private worldLightPools: WorldLightPools | null = null;
   private lightOcclusionSystem: LightOcclusionSystem | null = null;
   public trafficSystem: TrafficSystem | null = null;
@@ -254,7 +246,8 @@ export class MainScene extends Phaser.Scene {
   private missionPickupLead: Trailer | null = null;
   private missionPickupPup: Trailer | null = null;
   private missionSpawnedTrailers: Trailer[] = [];
-  /** Trailers auto-decoupled inside delivery docks on mission completion (cleared if a later mission needs that dock). */
+  /** Trailers auto-decoupled inside delivery docks on mission completion (capped & cleared if a later mission needs that dock). */
+  private static readonly MAX_DELIVERED_MISSION_TRAILERS = 8;
   private deliveredMissionTrailers: Trailer[] = [];
   private unsubReputation: (() => void) | null = null;
   private lastFleetAutosaveAt: number = 0;
@@ -299,7 +292,14 @@ export class MainScene extends Phaser.Scene {
 
   // Procedural Web Audio synthesis
   private audio: AudioEngine = new AudioEngine();
-  private autoLightsActive: boolean = false;
+
+  // Push-based HUD subscriptions (replaces React setInterval polling — P2-03)
+  private telemetryListeners = new Set<(snap: MainScene['telemetry']) => void>();
+  private editorModeListeners = new Set<(isEditor: boolean) => void>();
+  private zoomListeners = new Set<(zoom: number) => void>();
+  private lastTelemetryPushMs: number = -1000;
+  private lastPushedTelemetrySnap: MainScene['telemetry'] | null = null;
+  private lastPushedZoom: number = Number.NaN;
 
   // Road-graph GPS navigation & turn-by-turn router
   public gpsSystem: GpsSystem = new GpsSystem();
@@ -340,7 +340,7 @@ export class MainScene extends Phaser.Scene {
     timeClock: string;
     autoTimeCycle: boolean;
     timeRealTime: boolean;
-    activeLicenseExam: any;
+    activeLicenseExam: ExamStatus | null;
     money: number;
     fuelLevel: number;
     fuelCapacity: number;
@@ -534,13 +534,11 @@ export class MainScene extends Phaser.Scene {
     this.reputationSystem = ReputationSystem.getInstance();
     this.missionSystem = MissionSystem.getInstance();
     // Debug hook para testes headless (scripts/smoke-test.mjs usa window.__rig)
-    (window as any).__rig = this;
+    (window as Window & { __rig?: MainScene }).__rig = this;
 
-    // 0. Initialize Phaser 4 WebGL dynamic lighting pool (activated dynamically outside clear noon / editor)
-    this.lights.enable();
-    this.lights.setAmbientColor(0xffffff);
-    this.initLightPool();
-    this.lights.disable();
+    // 0. Initialize Phaser 4 WebGL dynamic lighting controller (activated dynamically outside clear noon / editor)
+    this.lightingController = new LightingController(this);
+    this.lightingController.initLightPool();
 
     // 1. Build the single procedural island world (terrain + vector roads + prefabs)
     this.world = new World(this);
@@ -724,6 +722,13 @@ export class MainScene extends Phaser.Scene {
       this.staticWorldChunks = null;
       this.worldLightPools?.destroy();
       this.worldLightPools = null;
+      this.lightingController?.destroy();
+      this.lightingController = null;
+      this.telemetryListeners.clear();
+      this.editorModeListeners.clear();
+      this.zoomListeners.clear();
+      this.lastPushedTelemetrySnap = null;
+      this.lastPushedZoom = Number.NaN;
       this.lightOcclusionSystem?.destroy();
       this.lightOcclusionSystem = null;
       for (const txt of this.drivingSchoolTexts.values()) {
@@ -734,14 +739,19 @@ export class MainScene extends Phaser.Scene {
         txt.destroy();
       }
       this.hubDispatchTexts.clear();
+      for (const txt of this.dealershipTexts.values()) {
+        txt.destroy();
+      }
+      this.dealershipTexts.clear();
       this.world?.destroy();
       this.trafficSystem?.destroy();
       this.trafficSystem = null;
       this.parkedTruckManager?.destroyAll();
       this.deliveredMissionTrailers = [];
       TrailerManager.resetInstance();
-      if ((window as unknown as { __rig?: unknown }).__rig === this) {
-        delete (window as unknown as { __rig?: unknown }).__rig;
+      const debugWindow = window as Window & { __rig?: MainScene };
+      if (debugWindow.__rig === this) {
+        delete debugWindow.__rig;
       }
     });
 
@@ -760,10 +770,11 @@ export class MainScene extends Phaser.Scene {
     ));
 
     // Mouse wheel camera zoom (drive mode only; the editor has its own zoom handler)
-    this.input.on('wheel', (pointer: any, gameObjects: any, deltaX: number, deltaY: number) => {
+    this.input.on('wheel', (_pointer: Phaser.Input.Pointer, _gameObjects: Phaser.GameObjects.GameObject[], _deltaX: number, deltaY: number) => {
       if (this.isEditorMode) return;
       const newZoom = Phaser.Math.Clamp(this.cameras.main.zoom - deltaY * 0.001, 0.45, 1.8);
       this.cameras.main.setZoom(newZoom);
+      this.pushZoomIfChanged();
     });
 
     // Pinch-to-zoom (touch devices, drive mode): two fingers control the zoom
@@ -1043,6 +1054,62 @@ export class MainScene extends Phaser.Scene {
     this.events.once('destroy', cleanupWeatherSubs);
 
     BootProgress.setRenderStage();
+    this.game.events.emit('main-scene-ready', this);
+  }
+
+  // ==========================================
+  // PUSH-BASED HUD SUBSCRIPTIONS (P2-03)
+  // ==========================================
+
+  /** Subscribes to throttled (~10 Hz) change-filtered telemetry snapshots. */
+  public subscribeTelemetry(listener: (snap: MainScene['telemetry']) => void): () => void {
+    this.telemetryListeners.add(listener);
+    const snap = cloneTelemetrySnapshot(this.telemetry);
+    this.lastPushedTelemetrySnap = snap;
+    listener(snap);
+    return () => {
+      this.telemetryListeners.delete(listener);
+    };
+  }
+
+  /** Subscribes to editor-mode toggle changes. */
+  public subscribeEditorMode(listener: (isEditor: boolean) => void): () => void {
+    this.editorModeListeners.add(listener);
+    listener(this.isEditorMode);
+    return () => {
+      this.editorModeListeners.delete(listener);
+    };
+  }
+
+  /** Subscribes to camera zoom changes (covers both Driving Mode and Editor Mode). */
+  public subscribeZoom(listener: (zoom: number) => void): () => void {
+    this.zoomListeners.add(listener);
+    const rounded = Math.round((this.cameras?.main?.zoom ?? 1) * 100) / 100;
+    this.lastPushedZoom = rounded;
+    listener(rounded);
+    return () => {
+      this.zoomListeners.delete(listener);
+    };
+  }
+
+  private pushTelemetryIfChanged(nowMs: number, force = false): void {
+    if (this.telemetryListeners.size === 0) return;
+    if (!force && nowMs - this.lastTelemetryPushMs < 95) return;
+    this.lastTelemetryPushMs = nowMs;
+    if (!hasTelemetryChanged(this.lastPushedTelemetrySnap, this.telemetry)) return;
+    const snap = cloneTelemetrySnapshot(this.telemetry);
+    this.lastPushedTelemetrySnap = snap;
+    this.telemetryListeners.forEach((fn) => fn(snap));
+  }
+
+  private pushZoomIfChanged(): void {
+    if (this.zoomListeners.size === 0) return;
+    const rounded = Math.round((this.cameras?.main?.zoom ?? 1) * 100) / 100;
+    if (Number.isFinite(this.lastPushedZoom) && Math.abs(rounded - this.lastPushedZoom) < 0.01) {
+      return;
+    }
+    this.lastPushedZoom = rounded;
+    this.zoomListeners.forEach((fn) => fn(rounded));
   }
 
   /**
@@ -1393,7 +1460,7 @@ export class MainScene extends Phaser.Scene {
     configType: VehicleConfigType,
     options: { repair?: boolean; spawnOverride?: { x: number; y: number; angle: number } } = {},
   ) {
-    if (configType !== 'solo' && this.truck?.isRigid && !options.spawnOverride) {
+    if (configType !== 'solo' && this.truck?.isRigid) {
       configType = 'solo';
       this.setCouplingNotice('Camião rígido não possui quinta-roda para semi-reboques', 'blocked');
     }
@@ -1542,9 +1609,10 @@ export class MainScene extends Phaser.Scene {
     }
     this.bridgeUnderpassAlpha = 1;
 
-    this.truck?.setLightingEnabled(this.webglLightingActive);
-    this.trailer?.setLightingEnabled(this.webglLightingActive);
-    this.pupTrailer?.setLightingEnabled(this.webglLightingActive);
+    const lit = this.isWebGLLightingActive();
+    this.truck?.setLightingEnabled(lit);
+    this.trailer?.setLightingEnabled(lit);
+    this.pupTrailer?.setLightingEnabled(lit);
 
     this.missionCollisionTracker = this.getTotalRigCollisions();
     if (this.licenseSystem?.getActiveExam().active) {
@@ -1863,12 +1931,14 @@ export class MainScene extends Phaser.Scene {
   public adjustZoom(factor: number) {
     if (this.isEditorMode) return;
     this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom * factor, 0.45, 1.8));
+    this.pushZoomIfChanged();
   }
 
   /** Set exact camera zoom (drive mode only, clamped to [0.45, 1.8]). */
   public setZoom(zoom: number) {
     if (this.isEditorMode) return;
     this.cameras.main.setZoom(Phaser.Math.Clamp(zoom, 0.45, 1.8));
+    this.pushZoomIfChanged();
   }
 
   public decoupleAction() {
@@ -2226,7 +2296,7 @@ export class MainScene extends Phaser.Scene {
 
     // Apply the newly assumed truck's exact fleet state (model, upgrades, damage, wear, fuel, pose)
     this.truck.applyFleetState(res.newTruck);
-    this.truck.setLightingEnabled(this.webglLightingActive);
+    this.truck.setLightingEnabled(this.isWebGLLightingActive());
     this.currentGForce = 0;
     this.peakGForce = 0;
     this.missionCollisionTracker = this.getTotalRigCollisions();
@@ -2339,7 +2409,7 @@ export class MainScene extends Phaser.Scene {
       if (this.pupTrailer) this.decoupleTrailer(true);
       if (this.trailer) this.decoupleTrailer(false);
       this.truck.applyFleetState(res.truck);
-      this.truck.setLightingEnabled(this.webglLightingActive);
+      this.truck.setLightingEnabled(this.isWebGLLightingActive());
       this.currentGForce = 0;
       this.peakGForce = 0;
       this.missionCollisionTracker = this.getTotalRigCollisions();
@@ -2418,7 +2488,7 @@ export class MainScene extends Phaser.Scene {
 
   /** Exposes current WebGL dynamic lighting toggle for TrailerManager dynamic spawns. */
   public isWebGLLightingActive(): boolean {
-    return this.webglLightingActive;
+    return this.lightingController?.isActive() ?? false;
   }
 
   /** Destroys any uncoupled trailers dynamically spawned for a previous/cancelled mission. */
@@ -2460,6 +2530,22 @@ export class MainScene extends Phaser.Scene {
       }
     }
     this.deliveredMissionTrailers = remaining;
+  }
+
+  /** Caps the number of loose delivered mission trailers so long sessions never leak sprites/Matter bodies. */
+  private pruneDeliveredMissionTrailers(): void {
+    const mgr = TrailerManager.getInstance(this);
+    const activeLoose: Trailer[] = [];
+    for (const tr of this.deliveredMissionTrailers) {
+      if (!mgr.isLoose(tr)) continue;
+      if (tr === this.trailer || tr === this.pupTrailer) continue;
+      activeLoose.push(tr);
+    }
+    while (activeLoose.length > MainScene.MAX_DELIVERED_MISSION_TRAILERS) {
+      const oldest = activeLoose.shift();
+      if (oldest) mgr.removeLoose(oldest);
+    }
+    this.deliveredMissionTrailers = activeLoose;
   }
 
   /**
@@ -3260,6 +3346,8 @@ export class MainScene extends Phaser.Scene {
   public toggleEditorMode(commit: boolean = true) {
     this.isEditorMode = !this.isEditorMode;
     if (this.isEditorMode) {
+      // Immediately clear active night shadow overlays so the editor viewport stays unshaded
+      this.lightOcclusionSystem?.hideAll();
       // Detach follow AND drop the camera bounds: while editing, the MainScene camera is
       // driven by the EditorScene (synced every frame) and must roam/zoom freely. Keeping
       // the map-sized bounds made Phaser re-center the camera whenever the fitted view
@@ -3288,6 +3376,8 @@ export class MainScene extends Phaser.Scene {
       this.scene.bringToTop('MinimapScene');
     }
     this.trafficSystem?.setEditorMode(this.isEditorMode);
+    this.editorModeListeners.forEach((fn) => fn(this.isEditorMode));
+    this.pushZoomIfChanged();
   }
 
   /** Resets the driving camera look-ahead offset cleanly back to centered on the truck. */
@@ -3383,11 +3473,13 @@ export class MainScene extends Phaser.Scene {
 
   public reseedWorld() {
     this.world.reseed();
+    this.deliveredMissionTrailers = [];
     TrailerManager.getInstance(this).rebuild();
   }
 
   /** Respawns every independent 'trailer' world object (optionally preserving damage). */
   public rebuildTrailers(preserveDamage: boolean = false) {
+    this.deliveredMissionTrailers = [];
     TrailerManager.getInstance(this).rebuild(preserveDamage);
   }
 
@@ -4117,6 +4209,7 @@ export class MainScene extends Phaser.Scene {
             this.decoupleTrailer(false);
             this.deliveredMissionTrailers.push(deliveredLead);
           }
+          this.pruneDeliveredMissionTrailers();
           this.truck.resetRigidPayload();
           this.syncActiveTruckStateToFleet(true);
           this.parkedTruckManager?.syncWithFleet();
@@ -4415,7 +4508,24 @@ export class MainScene extends Phaser.Scene {
     }
 
     // Real Phaser 4 WebGL dynamic lighting & atmospheric weather
-    this.updateWebGLLighting(timeSnap, cam);
+    this.lightingController?.update({
+      snap: timeSnap,
+      cam,
+      isEditorMode: this.isEditorMode,
+      truck: this.truck ?? null,
+      trailer: this.trailer,
+      pupTrailer: this.pupTrailer,
+      world: this.world ?? null,
+      localWeather: this.localWeather,
+      forcedWeather: this.garageSystem.getActiveModifier(),
+      lightningFlashAlpha: this.weatherRenderer?.getLightningFlashAlpha() ?? 0,
+      nowMs: this.time.now,
+      lightOcclusionSystem: this.lightOcclusionSystem,
+      trafficSystem: this.trafficSystem,
+      parkedTruckManager: this.parkedTruckManager ?? null,
+      looseTrailers: TrailerManager.getInstance(this).loose,
+      onLightingActiveChanged: (enabled) => this.applyLightingEnabledToSceneTargets(enabled),
+    });
     this.weatherRenderer?.render(
       time,
       delta,
@@ -4438,6 +4548,9 @@ export class MainScene extends Phaser.Scene {
         BootProgress.markReady();
       }
     }
+
+    this.pushTelemetryIfChanged(time);
+    this.pushZoomIfChanged();
   }
 
   private normalizeAngleDiffDeg(actualRad: number, requiredDeg: number): number {
@@ -6126,23 +6239,7 @@ export class MainScene extends Phaser.Scene {
   // PHASER 4 WEBGL DYNAMIC LIGHTING
   // ==========================================
 
-  private initLightPool() {
-    this.headlightLeft = this.lights.addConeLight(0, 0, 360, 0xfff3d1, 0, 0, 0.44, 0.90, 120).setVisible(false);
-    this.headlightRight = this.lights.addConeLight(0, 0, 360, 0xfff3d1, 0, 0, 0.44, 0.90, 120).setVisible(false);
-    this.brakeLight = this.lights.addLight(0, 0, 155, 0xff1e4d, 0, 55).setVisible(false);
-    this.reverseLight = this.lights.addLight(0, 0, 185, 0xf8fafc, 0, 62).setVisible(false);
-  }
-
-  private setWebGLLightingActive(enabled: boolean) {
-    if (this.webglLightingActive === enabled) return;
-    this.webglLightingActive = enabled;
-
-    if (enabled) {
-      this.lights.enable();
-    } else {
-      this.lights.disable();
-    }
-
+  private applyLightingEnabledToSceneTargets(enabled: boolean): void {
     this.world?.terrain?.setLightingEnabled(enabled);
     this.world?.objects?.setLightingEnabled(enabled);
     this.staticWorldChunks?.setLightingEnabled(enabled);
@@ -6160,370 +6257,6 @@ export class MainScene extends Phaser.Scene {
     for (const t of TrailerManager.getInstance(this).loose) {
       t.setLightingEnabled(enabled);
     }
-  }
-
-  private updateWebGLLighting(snap: TimeOfDaySnapshot, cam: Phaser.Cameras.Scene2D.Camera) {
-    if (this.isEditorMode || !this.truck) {
-      this.setWebGLLightingActive(false);
-      this.lights.setAmbientColor(0xffffff);
-      this.world?.objects?.setAmbientTint(0xffffff);
-      this.world?.terrain?.setAmbientTint(0xffffff);
-      cam.setBackgroundColor(0x0a2338);
-      this.headlightLeft?.setVisible(false);
-      this.headlightRight?.setVisible(false);
-      this.brakeLight?.setVisible(false);
-      this.reverseLight?.setVisible(false);
-      return;
-    }
-
-    // Apply smooth weather overcast / thunderstorm attenuation + lightning flash boost over time-of-day ambient
-    const weather = this.garageSystem.getActiveModifier();
-    const lw = this.localWeather;
-    let { r, g, b } = snap.ambientRgb;
-    const rainF = lw.rainIntensity;
-    const stormF = lw.stormIntensity;
-    const fogF = lw.fogDensity;
-    const overcastF = Math.max(0, lw.cloudCover - 0.35) / 0.65;
-    if (rainF > 0.02 || stormF > 0.02 || fogF > 0.02 || overcastF > 0.05) {
-      const rMul = 1 - rainF * 0.20 - stormF * 0.16 - fogF * 0.10 - overcastF * 0.06;
-      const gMul = 1 - rainF * 0.15 - stormF * 0.13 - fogF * 0.08 - overcastF * 0.05;
-      const bMul = 1 - rainF * 0.05 - stormF * 0.06 - fogF * 0.05 - overcastF * 0.02;
-      r = Math.round(r * Math.max(0.56, rMul));
-      g = Math.round(g * Math.max(0.62, gMul));
-      b = Math.round(b * Math.max(0.74, bMul));
-    }
-    const flashBoost = Phaser.Math.Clamp((this.weatherRenderer?.getLightningFlashAlpha() ?? 0) * 1.45, 0, 0.92);
-    if (flashBoost > 0.01) {
-      r = Math.round(Phaser.Math.Linear(r, 224, flashBoost));
-      g = Math.round(Phaser.Math.Linear(g, 238, flashBoost));
-      b = Math.round(Phaser.Math.Linear(b, 255, flashBoost));
-    }
-    const ambientHex = (r << 16) | (g << 8) | b;
-
-    // Automatic ambient-light & adverse-weather headlight sensor (with hysteresis to avoid twilight flicker)
-    const ambientLum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-    const wantAutoOn = this.autoLightsActive
-      ? !(ambientLum > 0.84 && snap.lampFactor < 0.14 && rainF < 0.18 && stormF < 0.12 && fogF < 0.20 && weather === 'clear')
-      : (ambientLum < 0.76 || snap.lampFactor >= 0.24 || rainF >= 0.30 || stormF >= 0.18 || fogF >= 0.34 || weather !== 'clear');
-    this.autoLightsActive = wantAutoOn;
-    if (this.truck.autoHeadlights) {
-      this.truck.applyAutoHeadlights(wantAutoOn);
-    }
-
-    // Only pay the WebGL lighting shader cost when dusk, night, dawn, or real rain/storm/fog meaningfully dims the scene
-    // (fair-weather cloud decks already cast drifting ground shadows via cloudShadowSprite without Light2D overhead)
-    const needsWebGLLighting =
-      snap.lampFactor >= 0.05 ||
-      snap.ambientRgb.r < 244 ||
-      snap.ambientRgb.g < 240 ||
-      snap.ambientRgb.b < 230 ||
-      rainF >= 0.22 ||
-      stormF >= 0.14 ||
-      fogF >= 0.28 ||
-      flashBoost > 0.01 ||
-      weather !== 'clear';
-    this.setWebGLLightingActive(needsWebGLLighting);
-    if (!needsWebGLLighting) {
-      this.lights.setAmbientColor(0xffffff);
-      this.world?.objects?.setAmbientTint(0xffffff);
-      this.world?.terrain?.setAmbientTint(0xffffff);
-      cam.setBackgroundColor(0x0a2338);
-      this.headlightLeft?.setVisible(false);
-      this.headlightRight?.setVisible(false);
-      this.brakeLight?.setVisible(false);
-      this.reverseLight?.setVisible(false);
-      this.lightOcclusionSystem?.hideAll();
-      return;
-    }
-
-    this.lights.setAmbientColor(ambientHex);
-    this.world?.objects?.setAmbientTint(ambientHex);
-    this.world?.terrain?.setAmbientTint(ambientHex);
-
-    // Match ocean background outside chunk bounds with darkened ocean tint
-    const bgR = Math.round((0x0a * r) / 255);
-    const bgG = Math.round((0x23 * g) / 255);
-    const bgB = Math.round((0x38 * b) / 255);
-    cam.setBackgroundColor((bgR << 16) | (bgG << 8) | bgB);
-
-    const lampFactor = snap.lampFactor;
-    const a = this.truck.body.angle;
-    const fwdX = Math.sin(a);
-    const fwdY = -Math.cos(a);
-    const rightX = Math.cos(a);
-    const rightY = Math.sin(a);
-    const hw = this.truck.width / 2;
-    const hl = this.truck.length / 2;
-
-    // 1. Truck Headlights (Full 100% Phaser 4 ConeLight shader realism + smooth MULTIPLY 2D raycast shadows)
-    const mode = this.truck.headlightMode;
-    const shadowsActive = (this.lightOcclusionSystem?.getMode() ?? 'off') !== 'off' && !this.isEditorMode;
-    if (mode === 'off') {
-      this.headlightLeft?.setVisible(false).setIntensity(0);
-      this.headlightRight?.setVisible(false).setIntensity(0);
-      this.lightOcclusionSystem?.updateHeadlights(
-        this.world.objects,
-        [],
-        [],
-        [],
-        { r, g, b },
-        this.isEditorMode,
-        this.truck.layer,
-      );
-    } else {
-      const isHigh = mode === 'high';
-      const radius = isHigh ? 720 : 420;
-      const color = isHigh ? 0xeef6ff : 0xfff3d1;
-      const intensity = isHigh ? (0.50 + lampFactor * 3.10) : (0.35 + lampFactor * 2.35);
-      const inner = isHigh ? 0.26 : 0.34;
-      const outer = isHigh ? 0.66 : 0.82;
-      const aimSpread = isHigh ? 0.06 : 0.07;
-      const z = isHigh ? 180 : 110;
-      const heading = a - Math.PI / 2;
-
-      const frontOffset = hl - 4;
-      const latOffset = hw - 8;
-      const lx = this.truck.body.position.x + fwdX * frontOffset - rightX * latOffset;
-      const ly = this.truck.body.position.y + fwdY * frontOffset - rightY * latOffset;
-      const rx = this.truck.body.position.x + fwdX * frontOffset + rightX * latOffset;
-      const ry = this.truck.body.position.y + fwdY * frontOffset + rightY * latOffset;
-
-      const { left: leftOut, right: rightOut } = getEffectiveHeadlightStates(this.truck.damage, this.time.now);
-      const rayEmitters: HeadlightEmitterSpec[] = [];
-
-      if (this.headlightLeft) {
-        if (!leftOut.active) {
-          this.headlightLeft.setVisible(false).setIntensity(0);
-        } else {
-          const leftRadius = radius * (0.62 + 0.38 * leftOut.factor);
-          const leftIntensity = intensity * leftOut.factor;
-          this.headlightLeft
-            .setVisible(true)
-            .setPosition(lx, ly)
-            .setRadius(leftRadius)
-            .setColor(color)
-            .setIntensity(leftIntensity)
-            .setZ(z)
-            .setCone(heading - aimSpread, inner, outer);
-          rayEmitters.push({
-            x: lx,
-            y: ly,
-            heading: heading - aimSpread,
-            innerHalfAngle: inner * 0.5,
-            halfAngle: outer * 0.5,
-            radius: leftRadius,
-            z,
-            color,
-            shaderIntensity: leftIntensity,
-            intensity: leftOut.factor,
-            isHighBeam: isHigh,
-          });
-        }
-      }
-      if (this.headlightRight) {
-        if (!rightOut.active) {
-          this.headlightRight.setVisible(false).setIntensity(0);
-        } else {
-          const rightRadius = radius * (0.62 + 0.38 * rightOut.factor);
-          const rightIntensity = intensity * rightOut.factor;
-          this.headlightRight
-            .setVisible(true)
-            .setPosition(rx, ry)
-            .setRadius(rightRadius)
-            .setColor(color)
-            .setIntensity(rightIntensity)
-            .setZ(z)
-            .setCone(heading + aimSpread, inner, outer);
-          rayEmitters.push({
-            x: rx,
-            y: ry,
-            heading: heading + aimSpread,
-            innerHalfAngle: inner * 0.5,
-            halfAngle: outer * 0.5,
-            radius: rightRadius,
-            z,
-            color,
-            shaderIntensity: rightIntensity,
-            intensity: rightOut.factor,
-            isHighBeam: isHigh,
-          });
-        }
-      }
-
-      if (shadowsActive && this.lightOcclusionSystem) {
-        const dynamicOccluders: DynamicOccluderSpec[] = [];
-        const circleOccluders: CircleOccluderSpec[] = [];
-        const tx = this.truck.body.position.x;
-        const ty = this.truck.body.position.y;
-        const maxDynDist = radius + 240;
-        const maxDynDistSq = maxDynDist * maxDynDist;
-
-        // 1) Active AI traffic vehicles (cars, vans, trucks, police, ambulances on same layer)
-        if (this.trafficSystem) {
-          const aiVehicles = this.trafficSystem.getVehicleOccluders(this.truck.layer, tx, ty, maxDynDist);
-          for (let i = 0; i < aiVehicles.length; i++) {
-            const v = aiVehicles[i];
-            dynamicOccluders.push({
-              id: v.id,
-              x: v.x,
-              y: v.y,
-              w: v.w,
-              h: v.h,
-              angle: v.angle,
-              category: 'vehicle',
-            });
-          }
-        }
-
-        // 2) Loose trailers on same layer
-        const looseTrailers = TrailerManager.getInstance(this).loose;
-        for (let i = 0; i < looseTrailers.length; i++) {
-          const tr = looseTrailers[i];
-          if (tr.layer !== this.truck.layer) continue;
-          const dx = tr.body.position.x - tx;
-          const dy = tr.body.position.y - ty;
-          if (dx * dx + dy * dy > maxDynDistSq) continue;
-          dynamicOccluders.push({
-            id: `dyn_tr_${i}`,
-            x: tr.body.position.x,
-            y: tr.body.position.y,
-            w: tr.width,
-            h: tr.length,
-            angle: tr.body.angle,
-            category: 'vehicle',
-          });
-        }
-
-        // 3) Parked fleet trucks & procedural forest tree trunks (ground layer)
-        if (this.truck.layer === 0) {
-          if (this.parkedTruckManager) {
-            const parked = this.parkedTruckManager.getAll();
-            for (let i = 0; i < parked.length; i++) {
-              const p = parked[i];
-              const dx = p.body.position.x - tx;
-              const dy = p.body.position.y - ty;
-              if (dx * dx + dy * dy > maxDynDistSq) continue;
-              const spec = TRUCK_CATALOG[p.fleet.type];
-              dynamicOccluders.push({
-                id: `dyn_pt_${p.fleet.id}`,
-                x: p.body.position.x,
-                y: p.body.position.y,
-                w: spec?.width ?? 36,
-                h: spec?.length ?? 80,
-                angle: p.body.angle,
-                category: 'vehicle',
-              });
-            }
-          }
-
-          const trunks = this.world.terrain.getTreeTrunksInAABB(
-            tx - maxDynDist,
-            ty - maxDynDist,
-            tx + maxDynDist,
-            ty + maxDynDist,
-          );
-          for (let i = 0; i < trunks.length; i++) {
-            const t = trunks[i];
-            circleOccluders.push({
-              id: t.id,
-              x: t.x,
-              y: t.y,
-              r: Math.max(7, t.r * 1.15),
-              category: 'tree',
-            });
-          }
-        }
-
-        this.lightOcclusionSystem.updateHeadlights(
-          this.world.objects,
-          rayEmitters,
-          dynamicOccluders,
-          circleOccluders,
-          { r, g, b },
-          this.isEditorMode,
-          this.truck.layer,
-        );
-      } else {
-        this.lightOcclusionSystem?.updateHeadlights(
-          this.world.objects,
-          [],
-          [],
-          [],
-          { r, g, b },
-          this.isEditorMode,
-          this.truck.layer,
-        );
-      }
-    }
-
-    // 2. Rear Brake / Tail Light & Reverse Light on rearmost coupled unit
-    const rearEntity = this.pupTrailer || this.trailer || this.truck;
-    const ra = rearEntity.body.angle;
-    const rearLen = rearEntity.length;
-    const rearHw = rearEntity.width / 2;
-    const tailX = rearEntity.body.position.x - Math.sin(ra) * (rearLen / 2 - 2);
-    const tailY = rearEntity.body.position.y + Math.cos(ra) * (rearLen / 2 - 2);
-    const rRightX = Math.cos(ra);
-    const rRightY = Math.sin(ra);
-
-    const rearOut =
-      rearEntity === this.truck
-        ? getTruckEffectiveRearLightStates(this.truck.damage, this.time.now)
-        : getEffectiveRearLightStates(rearEntity.rearLights, this.time.now);
-
-    const bLeftF = rearOut.brakeLeft.active ? rearOut.brakeLeft.factor : 0;
-    const bRightF = rearOut.brakeRight.active ? rearOut.brakeRight.factor : 0;
-    const brakeFactor = (bLeftF + bRightF) * 0.5;
-    const brakeLatOffset =
-      bLeftF > 0 && bRightF === 0 ? -(rearHw - 8) : bRightF > 0 && bLeftF === 0 ? rearHw - 8 : 0;
-
-    if (this.brakeLight) {
-      if (brakeFactor <= 0) {
-        this.brakeLight.setVisible(false).setIntensity(0);
-      } else if (this.truck.isBraking) {
-        this.brakeLight
-          .setVisible(true)
-          .setPosition(tailX + rRightX * brakeLatOffset, tailY + rRightY * brakeLatOffset)
-          .setRadius(155 * (0.58 + 0.42 * brakeFactor))
-          .setColor(0xff1e4d)
-          .setIntensity((0.55 + lampFactor * 1.15) * brakeFactor)
-          .setZ(55);
-      } else if (mode !== 'off' && lampFactor > 0.1) {
-        this.brakeLight
-          .setVisible(true)
-          .setPosition(tailX + rRightX * brakeLatOffset, tailY + rRightY * brakeLatOffset)
-          .setRadius(95 * (0.58 + 0.42 * brakeFactor))
-          .setColor(0xdc2626)
-          .setIntensity(lampFactor * 0.65 * brakeFactor)
-          .setZ(45);
-      } else {
-        this.brakeLight.setVisible(false).setIntensity(0);
-      }
-    }
-
-    const rLeftF = rearOut.reverseLeft.active ? rearOut.reverseLeft.factor : 0;
-    const rRightF = rearOut.reverseRight.active ? rearOut.reverseRight.factor : 0;
-    const revFactor = (rLeftF + rRightF) * 0.5;
-    const revLatOffset =
-      rLeftF > 0 && rRightF === 0 ? -(rearHw - 16) : rRightF > 0 && rLeftF === 0 ? rearHw - 16 : 0;
-
-    if (this.reverseLight) {
-      if (this.truck.isReversing && revFactor > 0) {
-        this.reverseLight
-          .setVisible(true)
-          .setPosition(tailX + rRightX * revLatOffset, tailY + rRightY * revLatOffset)
-          .setRadius(185 * (0.58 + 0.42 * revFactor))
-          .setColor(0xf8fafc)
-          .setIntensity((0.75 + lampFactor * 1.60) * revFactor)
-          .setZ(62);
-      } else {
-        this.reverseLight.setVisible(false).setIntensity(0);
-      }
-    }
-
-    // World streetlamps, gas canopies/pumps, traffic lights & dominated hub neons
-    // are illuminated uniformly across the entire viewport by WorldLightPools
-    // (eliminating the 4-light slot pop-in at low zoom and halving Light2D shader cost).
   }
 
   /**

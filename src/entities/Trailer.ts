@@ -1,5 +1,10 @@
 import Phaser from 'phaser';
-import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
+import {
+  COLLISION_CAT,
+  COLLISION_MASK,
+  type MatterCollisionEvent,
+  type MatterCollisionPair,
+} from '../physics/CollisionLayers';
 import {
   CARGO_PROFILES,
   DAMAGE_COOLDOWN_MS,
@@ -18,7 +23,7 @@ import { SpriteRegistry } from '../systems/SpriteRegistry';
 
 interface WorldTrailerCollisionRouter {
   byBodyId: Map<number, Trailer>;
-  handler: (event: { pairs?: any[] }) => void;
+  handler: (event: MatterCollisionEvent) => void;
 }
 
 /** Single Matter `collisionstart` listener per physics world, dispatching O(1) by trailer body ID. */
@@ -346,7 +351,7 @@ export class Trailer {
     { x: 0, y: 0 },
   ];
 
-  private handleCollisionPair(pair: any, other: MatterJS.BodyType, now: number) {
+  private handleCollisionPair(pair: MatterCollisionPair, other: MatterJS.BodyType, now: number) {
     const sc = this.scene as unknown as {
       truck?: { body: MatterJS.BodyType; frontBody: MatterJS.BodyType; currentSpeed: number; vLong: number };
       trailer?: { body: MatterJS.BodyType } | null;
@@ -434,14 +439,14 @@ export class Trailer {
     let router = trailerCollisionRouters.get(world);
     if (!router) {
       const byBodyId = new Map<number, Trailer>();
-      const handler = (event: { pairs?: any[] }) => {
+      const handler = (event: MatterCollisionEvent) => {
         const pairs = event?.pairs;
         if (!pairs || pairs.length === 0 || byBodyId.size === 0) return;
         const now = this.scene.time?.now ?? performance.now();
         for (let i = 0; i < pairs.length; i++) {
           const pair = pairs[i];
-          const bodyA = pair.bodyA as MatterJS.BodyType | undefined;
-          const bodyB = pair.bodyB as MatterJS.BodyType | undefined;
+          const bodyA = pair.bodyA;
+          const bodyB = pair.bodyB;
           if (!bodyA || !bodyB) continue;
           const tA = byBodyId.get(bodyA.id);
           if (tA) tA.handleCollisionPair(pair, bodyB, now);
@@ -469,7 +474,23 @@ export class Trailer {
   private computeTailBlocked(): boolean {
     const world = this.scene.matter?.world;
     if (!world) return false;
-    const ML = (Phaser as unknown as { Physics?: { Matter?: { Matter?: any } } }).Physics?.Matter?.Matter;
+    const ML = (
+      Phaser as unknown as {
+        Physics?: {
+          Matter?: {
+            Matter?: {
+              Composite?: { allBodies?: (localWorld: unknown) => MatterJS.BodyType[] };
+              Query?: {
+                region?: (
+                  bodies: MatterJS.BodyType[],
+                  bounds: { min: { x: number; y: number }; max: { x: number; y: number } },
+                ) => MatterJS.BodyType[];
+              };
+            };
+          };
+        };
+      }
+    ).Physics?.Matter?.Matter;
     const allBodies: MatterJS.BodyType[] = ML?.Composite?.allBodies
       ? ML.Composite.allBodies(world.localWorld)
       : ((world.localWorld as { bodies?: MatterJS.BodyType[] }).bodies ?? []);

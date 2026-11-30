@@ -1649,33 +1649,46 @@ export class RoadNetwork {
   public fromJSON(data: unknown) {
     this.roads = [];
     this.nextId = 1;
-    const validRoadRail = new Set<RoadGuardrailMode>(['none', 'curves', 'both', 'left', 'right']);
-    const validPtRail = new Set<Exclude<RoadPointGuardrail, 'auto'>>(['none', 'both', 'left', 'right']);
+    const validRoadRail = new Set<string>(['none', 'curves', 'both', 'left', 'right']);
+    const validPtRail = new Set<string>(['none', 'both', 'left', 'right']);
     if (Array.isArray(data)) {
-      for (const raw of data as any[]) {
-        if (!raw || !Array.isArray(raw.points) || raw.points.length < 2) continue;
-        const surface: RoadSurface = ['asphalt', 'dirt', 'cobble'].includes(raw.surface) ? raw.surface : 'asphalt';
-        const points: RoadPoint[] = raw.points
-          .filter((p: any) => p && Number.isFinite(p.x) && Number.isFinite(p.y))
-          .map((p: any) => ({
-            x: p.x,
-            y: p.y,
+      for (const entry of data) {
+        if (!entry || typeof entry !== 'object') continue;
+        const raw = entry as Record<string, unknown>;
+        if (!Array.isArray(raw.points) || raw.points.length < 2) continue;
+        const rawSurface = raw.surface;
+        const surface: RoadSurface =
+          rawSurface === 'asphalt' || rawSurface === 'dirt' || rawSurface === 'cobble' ? rawSurface : 'asphalt';
+        const points: RoadPoint[] = [];
+        for (const ptEntry of raw.points) {
+          if (!ptEntry || typeof ptEntry !== 'object') continue;
+          const p = ptEntry as Record<string, unknown>;
+          const px = typeof p.x === 'number' ? p.x : Number.NaN;
+          const py = typeof p.y === 'number' ? p.y : Number.NaN;
+          if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+          const pt: RoadPoint = {
+            x: px,
+            y: py,
             w: clamp(Number(p.w) || 128, MIN_ROAD_WIDTH, MAX_ROAD_WIDTH),
-            ...(Number.isFinite(p.twist) ? { twist: clamp(degToRad(Number(p.twist)), -MAX_TWIST, MAX_TWIST) } : {}),
-            ...(typeof p.guardrail === 'string' && validPtRail.has(p.guardrail as any)
-              ? { guardrail: p.guardrail as Exclude<RoadPointGuardrail, 'auto'> }
-              : {}),
-          }));
+          };
+          if (typeof p.twist === 'number' && Number.isFinite(p.twist)) {
+            pt.twist = clamp(degToRad(p.twist), -MAX_TWIST, MAX_TWIST);
+          }
+          if (typeof p.guardrail === 'string' && validPtRail.has(p.guardrail)) {
+            pt.guardrail = p.guardrail as Exclude<RoadPointGuardrail, 'auto'>;
+          }
+          points.push(pt);
+        }
         if (points.length < 2) continue;
         const layer = Number(raw.layer) > 0 ? 1 : 0;
         const guardrail: RoadGuardrailMode | undefined =
-          typeof raw.guardrail === 'string' && validRoadRail.has(raw.guardrail as any) && raw.guardrail !== 'none'
+          typeof raw.guardrail === 'string' && validRoadRail.has(raw.guardrail) && raw.guardrail !== 'none'
             ? (raw.guardrail as RoadGuardrailMode)
             : undefined;
         const road: RoadData = {
           id: typeof raw.id === 'string' ? raw.id : `rd_${this.nextId++}`,
           surface,
-          closed: !!raw.closed,
+          closed: Boolean(raw.closed),
           ...(raw.oneWay ? { oneWay: true } : {}),
           ...(layer > 0 ? { layer } : {}),
           ...(layer === 0 && guardrail ? { guardrail } : {}),

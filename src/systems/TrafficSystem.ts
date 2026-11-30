@@ -307,9 +307,11 @@ export class TrafficSystem {
     cx: number,
     cy: number,
     maxDist: number,
+    out?: Array<{ id: string; x: number; y: number; w: number; h: number; angle: number }>,
   ): Array<{ id: string; x: number; y: number; w: number; h: number; angle: number }> {
-    if (this.editorHidden) return [];
-    const out: Array<{ id: string; x: number; y: number; w: number; h: number; angle: number }> = [];
+    const result = out ?? [];
+    result.length = 0;
+    if (this.editorHidden) return result;
     const maxDistSq = maxDist * maxDist;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
@@ -317,7 +319,7 @@ export class TrafficSystem {
       const dx = v.x - cx;
       const dy = v.y - cy;
       if (dx * dx + dy * dy > maxDistSq) continue;
-      out.push({
+      result.push({
         id: `dyn_ai_${v.id}`,
         x: v.x,
         y: v.y,
@@ -326,7 +328,7 @@ export class TrafficSystem {
         angle: v.angle,
       });
     }
-    return out;
+    return result;
   }
 
   public update(ctx: TrafficUpdateContext): void {
@@ -763,8 +765,10 @@ export class TrafficSystem {
     }
     this.scene.matter.body.setPosition(v.body, { x: v.x, y: v.y });
     this.scene.matter.body.setAngle(v.body, v.angle);
-    // Provide approximate velocity so DamageSystem computes realistic relative impact speed
-    this.scene.matter.body.setVelocity(v.body, { x: v.vx * 0.016, y: v.vy * 0.016 });
+    // Provide 60Hz-normalized Matter step velocity (intentionally paired with `* 60` in
+    // DamageSystem.computeNormalImpactSpeedPxS so relative impact speed is independent of frame rate)
+    const matterStepSec = 1 / 60;
+    this.scene.matter.body.setVelocity(v.body, { x: v.vx * matterStepSec, y: v.vy * matterStepSec });
   }
 
   // --------------------------------------------------------------------------

@@ -72,6 +72,8 @@ export class WeatherSystem {
   private dynamicEnabled: boolean = true;
   private cells: WeatherCell[] = [];
   private listeners: Set<WeatherListener> = new Set();
+  private cellListeners: Set<WeatherListener> = new Set();
+  private cellNotifyAccumSec: number = 0;
 
   // Continuous world-space cloud shadow drift accumulator (px)
   private cloudOffsetX: number = 0;
@@ -251,6 +253,8 @@ export class WeatherSystem {
       },
     ];
     this.roadWetness = 0;
+    this.cellNotifyAccumSec = 0;
+    this.notifyCells();
   }
 
   public subscribe(listener: WeatherListener): () => void {
@@ -260,8 +264,23 @@ export class WeatherSystem {
     };
   }
 
+  /**
+   * Subscribes to periodic (~0.6s) weather cell position pushes while dynamic
+   * weather fronts are drifting, replacing UI setInterval polling (P2-03).
+   */
+  public subscribeCells(listener: WeatherListener): () => void {
+    this.cellListeners.add(listener);
+    return () => {
+      this.cellListeners.delete(listener);
+    };
+  }
+
   private notify(): void {
     this.listeners.forEach((fn) => fn());
+  }
+
+  private notifyCells(): void {
+    this.cellListeners.forEach((fn) => fn());
   }
 
   public isDynamicEnabled(): boolean {
@@ -275,6 +294,7 @@ export class WeatherSystem {
       this.roadWetness = 0;
     }
     this.notify();
+    this.notifyCells();
   }
 
   public getCells(): readonly WeatherCell[] {
@@ -343,6 +363,14 @@ export class WeatherSystem {
         c.x < minX || c.x > maxX || c.y < minY || c.y > maxY || c.lifeSec >= c.maxLifeSec;
       if (outOfBounds) {
         this.respawnCell(c, worldMinX, worldMinY, worldSpanW, worldSpanH);
+      }
+    }
+
+    if (this.cellListeners.size > 0) {
+      this.cellNotifyAccumSec += dt;
+      if (this.cellNotifyAccumSec >= 0.6) {
+        this.cellNotifyAccumSec = 0;
+        this.notifyCells();
       }
     }
   }

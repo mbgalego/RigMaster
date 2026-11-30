@@ -19,6 +19,7 @@ import {
   formatEur,
   getUpgradePriceEur,
 } from './EconomyMath';
+import { SAVE_KEYS } from './SaveManager';
 
 export type GameMode = 'career' | 'sandbox';
 export type MissionRating = 'S' | 'A' | 'B' | 'C';
@@ -200,15 +201,7 @@ export const CERTIFICATE_IDS: CertificateId[] = [
   'Fragile_Expert',
 ];
 
-const STORAGE_KEYS = {
-  hubReputation: 'rigmaster_hubReputation',
-  economy: 'rigmaster_economy',
-  certificates: 'rigmaster_certificates',
-  certificateProgress: 'rigmaster_certificateProgress',
-  truckFleet: 'rigmaster_truckFleet',
-  activeTruckId: 'rigmaster_activeTruckId',
-  gameMode: 'rigmaster_gameMode',
-} as const;
+const STORAGE_KEYS = SAVE_KEYS;
 
 function cloneDamage(d: TruckDamageState): TruckDamageState {
   return {

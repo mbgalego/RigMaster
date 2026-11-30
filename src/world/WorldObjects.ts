@@ -673,16 +673,20 @@ export class WorldObjects {
 
   /** Applies time-of-day / weather ambient color to overhead roofs, turbine rotors, and treetops. */
   public setAmbientTint(ambientHex: number) {
-    if (this.ambientTint === ambientHex) return;
-    this.ambientTint = ambientHex;
+    const quantized =
+      ambientHex === 0xffffff
+        ? 0xffffff
+        : ((((ambientHex >> 16) & 0xfc) << 16) | (((ambientHex >> 8) & 0xfc) << 8) | (ambientHex & 0xfc));
+    if (this.ambientTint === quantized) return;
+    this.ambientTint = quantized;
     for (const pair of this.turbineSprites.values()) {
-      pair.rotor.setTint(ambientHex);
+      pair.rotor.setTint(quantized);
     }
     for (const pair of this.gasCanopySprites.values()) {
-      pair.roof.setTint(ambientHex);
+      pair.roof.setTint(quantized);
     }
     for (const entry of this.pineCanopySprites.values()) {
-      entry.canopy.setTint(ambientHex);
+      entry.canopy.setTint(quantized);
     }
   }
 
@@ -1564,14 +1568,21 @@ export class WorldObjects {
   public fromJSON(data: unknown) {
     this.clear();
     if (!Array.isArray(data)) return;
-    for (const raw of data as any[]) {
-      if (!raw || typeof raw.type !== 'string') continue;
+    for (const entry of data) {
+      if (!entry || typeof entry !== 'object') continue;
+      const raw = entry as Record<string, unknown>;
+      if (typeof raw.type !== 'string') continue;
       const type = raw.type as WObjType;
-      if (!Number.isFinite(raw.x) || !Number.isFinite(raw.y)) continue;
-      this.add(type, raw.x, raw.y, Number(raw.w) || 128, Number(raw.h) || 128, {
+      const x = typeof raw.x === 'number' ? raw.x : Number.NaN;
+      const y = typeof raw.y === 'number' ? raw.y : Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      this.add(type, x, y, Number(raw.w) || 128, Number(raw.h) || 128, {
         angle: Phaser.Math.DegToRad(Number(raw.angle) || 0),
-        variant: raw.variant,
-        params: raw.params,
+        variant: typeof raw.variant === 'string' ? raw.variant : undefined,
+        params:
+          raw.params && typeof raw.params === 'object'
+            ? (raw.params as Record<string, unknown>)
+            : undefined,
       });
       if (typeof raw.id === 'string') {
         const o = this.objects[this.objects.length - 1];

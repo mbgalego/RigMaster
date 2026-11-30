@@ -252,10 +252,14 @@ export class WorldTerrain {
   }
 
   public setAmbientTint(ambientHex: number) {
-    if (this.ambientTint === ambientHex) return;
-    this.ambientTint = ambientHex;
+    const quantized =
+      ambientHex === 0xffffff
+        ? 0xffffff
+        : ((((ambientHex >> 16) & 0xfc) << 16) | (((ambientHex >> 8) & 0xfc) << 8) | (ambientHex & 0xfc));
+    if (this.ambientTint === quantized) return;
+    this.ambientTint = quantized;
     for (const img of this.canopyChunks.values()) {
-      img.setTint(ambientHex);
+      img.setTint(quantized);
     }
   }
 
@@ -558,8 +562,31 @@ export class WorldTerrain {
     minY: number,
     maxX: number,
     maxY: number,
+    options?: {
+      originX?: number;
+      originY?: number;
+      /** Forward unit direction / heading in radians to cull trunks behind headlight cones. */
+      heading?: number;
+      /** Half-angle in radians (with generous margin) for angular cone culling. */
+      halfAngle?: number;
+      /** Maximum closest trunks to return in dense forests. */
+      maxCount?: number;
+      /** Optional reusable output array to avoid per-frame allocations. */
+      out?: Array<{ id: string; x: number; y: number; r: number }>;
+    },
   ): Array<{ id: string; x: number; y: number; r: number }> {
-    const out: Array<{ id: string; x: number; y: number; r: number }> = [];
+    const out = options?.out ?? [];
+    out.length = 0;
+
+    const hasOrigin = options?.originX !== undefined && options?.originY !== undefined;
+    const ox = options?.originX ?? (minX + maxX) * 0.5;
+    const oy = options?.originY ?? (minY + maxY) * 0.5;
+    const useConeCull = hasOrigin && options?.heading !== undefined && options?.halfAngle !== undefined;
+    const dirX = useConeCull ? Math.cos(options!.heading!) : 0;
+    const dirY = useConeCull ? Math.sin(options!.heading!) : 0;
+    const cosLimit = useConeCull ? Math.cos(Math.min(Math.PI, options!.halfAngle! + 0.18)) : -1;
+    const maxCount = options?.maxCount ?? 0;
+
     const scx0 = Math.floor(minX / TRUNK_CELL);
     const scy0 = Math.floor(minY / TRUNK_CELL);
     const scx1 = Math.floor(maxX / TRUNK_CELL);
@@ -571,10 +598,30 @@ export class WorldTerrain {
         for (let i = 0; i < list.length; i++) {
           const t = list[i];
           if (t.x + t.r < minX || t.x - t.r > maxX || t.y + t.r < minY || t.y - t.r > maxY) continue;
+          if (useConeCull) {
+            const dx = t.x - ox;
+            const dy = t.y - oy;
+            const distSq = dx * dx + dy * dy;
+            // Keep trunks very close to origin regardless of angle to avoid missing adjacent trees
+            if (distSq > 64 * 64) {
+              const invDist = 1 / Math.sqrt(distSq);
+              if ((dx * dirX + dy * dirY) * invDist < cosLimit) continue;
+            }
+          }
           out.push({ id: `ptree_${scx}_${scy}_${i}`, x: t.x, y: t.y, r: t.r });
         }
       }
     }
+
+    if (maxCount > 0 && out.length > maxCount) {
+      out.sort((a, b) => {
+        const da = (a.x - ox) * (a.x - ox) + (a.y - oy) * (a.y - oy);
+        const db = (b.x - ox) * (b.x - ox) + (b.y - oy) * (b.y - oy);
+        return da - db;
+      });
+      out.length = maxCount;
+    }
+
     return out;
   }
 

@@ -51,3 +51,17 @@ export const COLLISION_MASK = {
   BLOCKER_TRUCK_L0: COLLISION_CAT.TRUCK_L0,
   BLOCKER_TRUCK_L1: COLLISION_CAT.TRUCK_L1,
 } as const;
+
+export interface MatterCollisionPair {
+  bodyA?: MatterJS.BodyType;
+  bodyB?: MatterJS.BodyType;
+  collision?: {
+    normal?: { x: number; y: number };
+    supports?: Array<{ x: number; y: number }>;
+  };
+}
+
+export interface MatterCollisionEvent {
+  pairs?: MatterCollisionPair[];
+}
+

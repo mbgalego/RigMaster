@@ -152,12 +152,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const [hubsVersion, setHubsVersion] = useState(0);
   useEffect(() => GarageSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
 
-  // Poll live weather cell positions softly while the Strategic World Map is open
+  // Subscribe to throttled weather cell pushes while the Strategic World Map is open
   useEffect(() => {
     if (!open) return;
     setWeatherTick((t) => t + 1);
-    const id = window.setInterval(() => setWeatherTick((t) => t + 1), 600);
-    return () => window.clearInterval(id);
+    return WeatherSystem.getInstance().subscribeCells(() => setWeatherTick((t) => t + 1));
   }, [open]);
 
   const weatherSys = WeatherSystem.getInstance();

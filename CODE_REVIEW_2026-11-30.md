@@ -481,23 +481,49 @@ Recomenda-se marcar `CODE_REVIEW_REPORT.md` (2026-11-27) e `CODE_REVIEW_2026-11-
 
 ---
 
-## 8. Checklist para o próximo agente de IA
+## 8. Triagem Verificada & Tracking de Execução
 
-Ordem sugerida:
+> **Triagem realizada contra o código atual (`2026-11-30`):** cada achado foi verificado diretamente no código-fonte antes de iniciar correções.
+> Legenda de estado: `[ ] Pendente` · `[x] Concluído` · `[-] Falso positivo / Não aplicável` · `[~] Adiado (refactor estrutural)`
 
-- [ ] **P1-01** Bloquear exames para camiões rígidos e desacoplar `spawnOverride` da compatibilidade.
-- [ ] **P1-02** Remover/neutralizar `repair: true` no arranque de exame.
-- [ ] **N-01** Adicionar `lightOcclusionSystem?.hideAll()` ao ramo de editor/`!truck`.
-- [ ] **N-02** Limitar/reciclar `deliveredMissionTrailers` e `TrailerManager.loose`.
-- [ ] **N-03** Implementar dirty-check do mapa de sombras e reduzir candidatos (troncos).
-- [ ] **P2-01** Subscrição do `ReputationSystem` no `DealershipModal`.
-- [ ] **P2-04** Destruir `dealershipTexts` no shutdown.
-- [ ] **P2-05** Completar comparador de telemetria + testes.
-- [ ] **N-04** Indexar oclusores estáticos por camada (ou documentar a limitação).
-- [ ] **N-05/N-08** Centralizar chaves e persistir o modo de sombras de forma consistente.
-- [ ] **P3-02/P3-03/P3-06** Unificar storage keys, corrigir GPS one-way, reutilizar `isDomInput`.
-- [ ] **P2-02/P2-03** Refactor incremental (hooks/controladores + eventos), em PRs separados.
-- [ ] Atualizar `agents.md` (contagem de testes, limitações de camada) e arquivar relatórios antigos.
+### Fase 1 — Bugs Funcionais Críticos & Médios (Correção Imediata)
+
+| Estado | ID | Validação | O que corrigir |
+|---|---|---|---|
+| [x] | **P1-01** | ✅ Confirmado | Bloqueado início de exame com camião rígido em `App.tsx:handleStartExam` (toast explicativo) e removido `!options.spawnOverride` da guarda de compatibilidade em `MainScene.ts:spawnVehicleRig`. |
+| [x] | **P1-02** | ✅ Confirmado | Removido `repair: true` do arranque de exame (`App.tsx:handleStartExam`) e aplicada a nova regra pedida: o jogador só pode iniciar o exame com o trator a **100% de integridade** (`isTruckDamageAt100`), exibindo toast de bloqueio caso existam danos. |
+| [x] | **N-01** | ✅ Confirmado | Adicionado `this.lightOcclusionSystem?.hideAll()` no ramo `isEditorMode \|\| !this.truck` em `MainScene.ts:updateWebGLLighting` e ao entrar no editor (`toggleEditorMode`). |
+| [x] | **N-02** | ✅ Confirmado | Adicionado teto `MAX_DELIVERED_MISSION_TRAILERS = 8` com reciclagem FIFO (`pruneDeliveredMissionTrailers`) e limpeza da lista em `reseedWorld()` / `rebuildTrailers()`. |
+| [x] | **P2-01** | ✅ Confirmado | Subscrito `ReputationSystem.getInstance().subscribe(...)` com versão reativa (`fleetVersion`) em `DealershipModal.tsx` para atualizar o cartão imediatamente após "Comprar p/ Frota" em Sandbox. |
+| [x] | **P2-04** | ✅ Confirmado | Adicionado cleanup (`destroy()` + `.clear()`) de `this.dealershipTexts` no handler `shutdown` de `MainScene.ts`. |
+| [x] | **P2-05** | ✅ Confirmado (nuance) | Completado `hasTelemetryChanged` em `useGameTelemetry.ts` com `examTitle`, `maxCollisions`, `requireReverse`, `trailerLabel` e `gps.etaSec` + teste unitário dedicado. |
+| [x] | **N-05** | ✅ Confirmado | Persistido `saveShadowMode(next)` diretamente em `App.tsx:handleCycleShadowMode`, mesmo quando `scene === null`. |
+
+### Fase 2 — Otimização de Sombras & Robustez (Baixo/Médio)
+
+| Estado | ID | Validação | O que corrigir |
+|---|---|---|---|
+| [x] | **N-03** | ✅ Confirmado (nuance) | Adicionado *dirty-check* por assinatura (`lastHeadlightSignature`) em `LightOcclusionSystem.updateHeadlights` (salta raycast, `getImageData` e `putImageData` quando parado sem alteração) + resolução adaptativa (`160×160` em mobile `<768 px`, `224×224` em desktop). |
+| [x] | **N-09** | ✅ Confirmado | Adicionado filtro angular ao cone frontal + limite dos `48` troncos mais próximos em `WorldTerrain.getTreeTrunksInAABB`, invocada a partir de `MainScene.updateWebGLLighting`. |
+| [x] | **N-06** | ✅ Confirmado | Quantizado `ambientHex` em passos de 4 por canal RGB (`& 0xfc`, preservando `0xffffff`) em `WorldObjects.setAmbientTint` e `WorldTerrain.setAmbientTint`. |
+| [x] | **N-07** | ✅ Confirmado | Reutilizados arrays/buffers (`.length = 0`) nos hotspots de `MainScene`, `LightOcclusionSystem`, `TrafficSystem.getVehicleOccluders` e `WorldTerrain.getTreeTrunksInAABB`. |
+| [x] | **N-08 / P3-02** | ✅ Confirmado | Centralizado `PREFERENCE_KEYS.shadowMode` (`rigmaster_shadow_mode`) em `SaveManager.ts` (importado por `LightOcclusionSystem.ts`) e migrado `ReputationSystem.ts` para usar `SAVE_KEYS`. |
+| [x] | **P3-03** | ✅ Confirmado | Validada direção (`projStart <= projGoal + 1e-3`) no atalho de mesmo segmento em `GpsSystem.ts` quando `seg.oneWay === true` + teste unitário dedicado. |
+| [x] | **P3-06** | ✅ Confirmado | Criado helper `isDomInputElement` (incluindo `SELECT`) e aplicado aos atalhos globais em `App.tsx`. |
+| [x] | **P3-07** | ✅ Confirmado | `LicenseSystem.startExam` recusa sobrescrever exame ativo (`return false`, exceto `{ force: true }`) + guarda em `App.tsx` + teste unitário. |
+| [x] | **P3-08** | ✅ Confirmado | Validado `if (!scene)` antes de `licSys.startExam()` em `App.tsx:handleStartExam`. |
+| [x] | **P3-01** | ✅ Confirmado | Removidos campos de física divergentes de `SchoolTruckCatalog.ts`; metadados visuais (`width`, `length`, `cabColor`, `accentColor`, `canCoupleTrailer`) derivados diretamente de `TRUCK_CATALOG` + teste unitário. |
+
+### Achados com Nuance, Falsos Positivos ou Refactor Separado
+
+| Estado | ID | Validação | Observação técnica |
+|---|---|---|---|
+| [x] | **N-04** | ⚠️ Parcial | Clarificado em `agents.md` que `layer 1` isola edifícios/árvores do solo e aplica oclusão dinâmica a veículos IA e atrelados sobre a ponte, mantendo guarda-corpos metálicos abertos. |
+| [x] | **P3-05** | ⚠️ Nuance crítica | Ajustado `0.016` → `1 / 60` em `TrafficSystem.ts` com comentário explícito do pareamento obrigatório com `* 60` em `DamageSystem.computeNormalImpactSpeedPxS` (evitando quebra a 144 FPS). |
+| [-] | **P3-09** | ❌ Falso positivo | `MissionSystem.getAllTemplates()` (`MissionSystem.ts:917-919`) **já devolve `[...MISSION_TEMPLATES, ...this.customMissions]`**. Portanto, `MainScene.ts:2663` **já valida** o hub de origem nas missões customizadas. Nenhuma alteração necessária. |
+| [x] | **P3-04** | ✅ Confirmado (27 `any`) | Eliminadas 100% das 27 ocorrências de `any` em `src/` (`World.ts`, `RoadNetwork.ts`, `WorldObjects.ts`, `Trailer.ts`, `Truck.ts`, `MainScene.ts`, `EditorScene.ts`), substituídas por `MatterCollisionEvent`/`MatterCollisionPair`, `ExamStatus`, `Phaser.GameObjects.GameObject[]` e `unknown` + *runtime guards* (`grep` = 0). |
+| [x] | **P2-03** | ✅ Confirmado | Eliminados 100% dos `setInterval` de polling em `App.tsx` (`100 ms`) e `WorldMapModal.tsx` (`600 ms`). Migrados para subscrições *push* orientadas a eventos (`MainScene.subscribeTelemetry`, `subscribeEditorMode`, `subscribeZoom`, evento `main-scene-ready`, `LicenseSystem.subscribe` com guarda `hasExamChanged`, e `WeatherSystem.subscribeCells` com cadência de `0.6 s`). |
+| [x] | **P2-02** | ✅ Confirmado (incremental) | Extraído `LightingController` (`src/systems/LightingController.ts`, 584 linhas, com 4 funções puras testadas em Node) retirando a iluminação dinâmica WebGL de `MainScene.ts` (`6 598 → 6 280` linhas) e extraído o hook `useKeyboardShortcuts` (`src/hooks/useKeyboardShortcuts.ts`) de `App.tsx`. |
 
 ### Comandos de verificação
 
@@ -511,4 +537,4 @@ grep -rn "as any\|: any\|<any>" src --include=*.ts --include=*.tsx | wc -l
 
 ---
 
-*Revisão baseada no estado do repositório em `a25f15a` (2026-11-30). Nenhuma alteração ao código-fonte foi feita; este documento é o único artefacto criado nesta iteração.*
+*Revisão baseada no estado do repositório em `a25f15a` (2026-11-30). Triagem verificada contra o código-fonte em `2026-11-30`; este documento serve de tracker vivo das correções.*

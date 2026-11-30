@@ -462,7 +462,7 @@ export class EditorScene extends Phaser.Scene {
 
   private setupPointerInteractions() {
     // Zoom in editor with mouse wheel (pivots around cursor point)
-    this.input.on('wheel', (pointer: Phaser.Input.Pointer, _gameObjects: any, _deltaX: number, deltaY: number) => {
+    this.input.on('wheel', (pointer: Phaser.Input.Pointer, _gameObjects: Phaser.GameObjects.GameObject[], _deltaX: number, deltaY: number) => {
       const zoomFactor = deltaY > 0 ? 0.88 : 1.14;
       const currentZoom = this.cameras.main.zoom;
       const targetZoom = Phaser.Math.Clamp(currentZoom * zoomFactor, EditorScene.MIN_ZOOM, EditorScene.MAX_ZOOM);

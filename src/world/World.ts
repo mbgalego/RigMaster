@@ -205,35 +205,58 @@ export class World {
    * perder edições que o jogador tenha feito na ilha principal.
    */
   public restoreDraft(): boolean {
+    type RawDraftPoint = { x?: unknown; y?: unknown };
+    type RawDraftRoad = { id?: unknown; points?: RawDraftPoint[] };
+    type RawDraftObject = {
+      id?: unknown;
+      type?: unknown;
+      variant?: unknown;
+      x?: unknown;
+      y?: unknown;
+      w?: unknown;
+      h?: unknown;
+      angle?: unknown;
+      params?: { hubId?: unknown } & Record<string, unknown>;
+    };
+    type RawDraftPayload = {
+      version?: unknown;
+      worldMinX?: unknown;
+      worldMinY?: unknown;
+      roads?: RawDraftRoad[];
+      objects?: RawDraftObject[];
+      [key: string]: unknown;
+    };
+
     try {
       const raw = localStorage.getItem(World.DRAFT_KEY);
       if (!raw) return false;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return false;
+      const parsedUnknown: unknown = JSON.parse(raw);
+      if (!parsedUnknown || typeof parsedUnknown !== 'object') return false;
+      const parsed = parsedUnknown as RawDraftPayload;
 
-      const roads = Array.isArray(parsed.roads) ? parsed.roads : [];
-      const objects = Array.isArray(parsed.objects) ? parsed.objects : [];
+      const roads: RawDraftRoad[] = Array.isArray(parsed.roads) ? parsed.roads : [];
+      const objects: RawDraftObject[] = Array.isArray(parsed.objects) ? parsed.objects : [];
       const hasNwRoads = roads.some(
-        (r: any) =>
+        (r) =>
           Array.isArray(r?.points) &&
-          r.points.some((p: any) => Number(p?.x) < -500 && Number(p?.y) < -500),
+          r.points.some((p) => Number(p?.x) < -500 && Number(p?.y) < -500),
       );
       const hasNwObjects = objects.some(
-        (o: any) => Number(o?.x) < -500 && Number(o?.y) < -500,
+        (o) => Number(o?.x) < -500 && Number(o?.y) < -500,
       );
 
       let migrated = false;
       const draftVer = Number(parsed.version) || 0;
       if (!hasNwRoads || !hasNwObjects || draftVer < World.OFFICIAL_VERSION) {
-        const official = worldData as Record<string, any>;
-        const existingRoadIds = new Set(roads.map((r: any) => r?.id));
-        const existingObjIds = new Set(objects.map((o: any) => o?.id));
+        const official = worldData as RawDraftPayload;
+        const existingRoadIds = new Set(roads.map((r) => r?.id));
+        const existingObjIds = new Set(objects.map((o) => o?.id));
 
         if ((!hasNwRoads || draftVer < World.OFFICIAL_VERSION) && Array.isArray(official.roads)) {
           for (const r of official.roads) {
             const touchesNw =
               Array.isArray(r?.points) &&
-              r.points.some((p: any) => Number(p?.x) < 0 || Number(p?.y) < 0);
+              r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0);
             if (touchesNw && !existingRoadIds.has(r.id)) {
               roads.push(r);
               existingRoadIds.add(r.id);
@@ -242,22 +265,25 @@ export class World {
           }
         }
         if ((!hasNwObjects || draftVer < World.OFFICIAL_VERSION) && Array.isArray(official.objects)) {
-          const existingHubIds = new Set(
+          const existingHubIds = new Set<string>(
             objects
-              .filter((o: any) => o?.type === 'hub_sign' && typeof o?.params?.hubId === 'string')
-              .map((o: any) => o.params.hubId),
+              .filter(
+                (o): o is RawDraftObject & { params: { hubId: string } } =>
+                  o?.type === 'hub_sign' && typeof o?.params?.hubId === 'string',
+              )
+              .map((o) => o.params.hubId),
           );
           const hasDrivingSchool = objects.some(
-            (o: any) => o?.type === 'building' && o?.variant === 'driving_school',
+            (o) => o?.type === 'building' && o?.variant === 'driving_school',
           );
           const hasHubDispatchHq = objects.some(
-            (o: any) =>
+            (o) =>
               o?.type === 'building' &&
               typeof o?.variant === 'string' &&
               o.variant.startsWith('hub_hq_'),
           );
           const hasDealerships = objects.some(
-            (o: any) =>
+            (o) =>
               o?.type === 'building' &&
               typeof o?.variant === 'string' &&
               o.variant.startsWith('dealership_'),
@@ -265,17 +291,18 @@ export class World {
           const LEGACY_DOCK_IDS = new Set([
             'wo_6', 'wo_17', 'wo_18', 'wo_19', 'wo_24', 'wo_25', 'wo_26', 'wo_31', 'wo_32', 'wo_33',
           ]);
-          const objById = new Map<string, any>();
+          const objById = new Map<string, RawDraftObject>();
           for (const existing of objects) {
             if (typeof existing?.id === 'string') objById.set(existing.id, existing);
           }
 
           for (const o of official.objects) {
             const inNw = Number(o?.x) < -100 || Number(o?.y) < -100;
+            const officialHubId = typeof o?.params?.hubId === 'string' ? o.params.hubId : null;
             const isMissingOfficialHubSign =
               o?.type === 'hub_sign' &&
-              typeof o?.params?.hubId === 'string' &&
-              !existingHubIds.has(o.params.hubId);
+              officialHubId !== null &&
+              !existingHubIds.has(officialHubId);
             const isDrivingSchoolAsset =
               !hasDrivingSchool && typeof o?.id === 'string' && o.id.startsWith('wo_ds_');
             const isHubHqAsset =
@@ -284,11 +311,15 @@ export class World {
               !hasDealerships && typeof o?.id === 'string' && o.id.startsWith('wo_stand_');
             const isDockPadAsset =
               draftVer < 10 && typeof o?.id === 'string' && o.id.startsWith('wo_dock_pad_');
-            if ((inNw || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset) && !existingObjIds.has(o.id)) {
+            if (
+              (inNw || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset) &&
+              typeof o?.id === 'string' &&
+              !existingObjIds.has(o.id)
+            ) {
               objects.push(o);
               existingObjIds.add(o.id);
               objById.set(o.id, o);
-              if (isMissingOfficialHubSign) existingHubIds.add(o.params.hubId);
+              if (isMissingOfficialHubSign && officialHubId !== null) existingHubIds.add(officialHubId);
               migrated = true;
             } else if (draftVer < 10 && typeof o?.id === 'string' && existingObjIds.has(o.id)) {
               const cur = objById.get(o.id);

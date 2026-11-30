@@ -22,6 +22,11 @@ export const SAVE_KEYS = {
   weatherDynamic: 'rigmaster_weather_dynamic_v1',
 } as const;
 
+/** Device/UI preference keys kept separate from Career progression export bundles. */
+export const PREFERENCE_KEYS = {
+  shadowMode: 'rigmaster_shadow_mode',
+} as const;
+
 export type SaveKeyName = keyof typeof SAVE_KEYS;
 
 const ALLOWED_STORAGE_KEYS = new Set<string>(Object.values(SAVE_KEYS));

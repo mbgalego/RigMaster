@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   initGame,
   getMainScene,
@@ -11,7 +11,8 @@ import { LicenseSystem, LicenseInfo, ExamStatus, LicenseId } from './systems/Lic
 import { GarageSystem, HubData, HubId, WeatherModifier } from './systems/GarageSystem';
 import { TimeOfDaySystem, TimePeriod } from './systems/TimeOfDaySystem';
 import { WeatherSystem } from './systems/WeatherSystem';
-import { loadSavedShadowMode } from './world/LightOcclusionSystem';
+import { isTruckDamageAt100 } from './systems/DamageSystem';
+import { loadSavedShadowMode, saveShadowMode } from './world/LightOcclusionSystem';
 import type { ShadowQualityMode } from './systems/LightOcclusionMath';
 import { TRAILER_TYPE_TO_LICENSE } from './systems/TrailerManager';
 import type { TrailerType } from './entities/Trailer';
@@ -50,10 +51,12 @@ import { JsonMapModal } from './components/JsonMapModal';
 import { CREATE_CATALOG } from './data/editorCatalog';
 import {
   createInitialTelemetry,
-  cloneTelemetrySnapshot,
-  hasTelemetryChanged,
   hasExamChanged,
 } from './hooks/useGameTelemetry';
+import {
+  isDomInputElement,
+  useKeyboardShortcuts,
+} from './hooks/useKeyboardShortcuts';
 import {
   RotateCcw,
   Volume2,
@@ -370,40 +373,35 @@ export default function App() {
     }
   }, [modalOpen]);
 
-  // Global keyboard shortcuts: Escape closes active modals (even when focused inside inputs), M toggles World Map
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowMissionsModal(false);
-        setShowMissionEditorModal(false);
-        setShowFleetModal(false);
-        setActiveDealershipId(null);
-        setShowWorkshopModal(false);
-        setShowWorldMapModal(false);
-        setShowLicenseModal(false);
-        setShowGarageModal(false);
-        setShowJsonModal(false);
-        setIsMenuOpen(false);
-        MissionSystem.getInstance().clearLastCompletion();
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
-      if ((e.key === 'm' || e.key === 'M' || e.key === 'g' || e.key === 'G') && !isEditorMode) {
-        e.preventDefault();
-        setMapFocusTruckId(null);
-        setMapFocusPoint(null);
-        setMapInitialPoiFilter('all');
-        setShowWorldMapModal((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isEditorMode]);
+  // Global keyboard shortcuts: Escape closes active modals (even when focused inside inputs), M/G toggles World Map
+  const handleEscapeShortcut = useCallback(() => {
+    setShowMissionsModal(false);
+    setShowMissionEditorModal(false);
+    setShowFleetModal(false);
+    setActiveDealershipId(null);
+    setShowWorkshopModal(false);
+    setShowWorldMapModal(false);
+    setShowLicenseModal(false);
+    setShowGarageModal(false);
+    setShowJsonModal(false);
+    setIsMenuOpen(false);
+    MissionSystem.getInstance().clearLastCompletion();
+  }, []);
 
-  // Initialize Phaser
+  const handleToggleWorldMapShortcut = useCallback(() => {
+    setMapFocusTruckId(null);
+    setMapFocusPoint(null);
+    setMapInitialPoiFilter('all');
+    setShowWorldMapModal((v) => !v);
+  }, []);
+
+  useKeyboardShortcuts({
+    isEditorMode,
+    onEscape: handleEscapeShortcut,
+    onToggleWorldMap: handleToggleWorldMapShortcut,
+  });
+
+  // Initialize Phaser & subscribe to push-based scene/system events (zero setInterval polling — P2-03)
   useEffect(() => {
     if (!gameContainerRef.current) return;
 
@@ -415,9 +413,19 @@ export default function App() {
     setHubs(garSys.getHubs());
     setActiveWeather(garSys.getActiveModifier());
 
+    let lastExamSnap: ExamStatus | null = null;
+    const syncExamIfChanged = () => {
+      const ex = licSys.getActiveExam();
+      if (hasExamChanged(lastExamSnap, ex)) {
+        lastExamSnap = { ...ex };
+        setActiveExam(lastExamSnap);
+      }
+    };
+    syncExamIfChanged();
+
     const unsubLic = licSys.subscribe(() => {
       setLicenses(licSys.getLicenses());
-      setActiveExam(licSys.getActiveExam());
+      syncExamIfChanged();
     });
 
     const unsubGar = garSys.subscribe(() => {
@@ -437,11 +445,6 @@ export default function App() {
       setWeatherDynamic(weatherSys.isDynamicEnabled());
     });
 
-    // Telemetry polling loop from MainScene (shallow typed comparison — zero string/JSON GC churn)
-    let lastTelemetrySnap: MainScene['telemetry'] | null = null;
-    let lastEditorFlag: boolean | null = null;
-    let lastExamSnap: ExamStatus | null = null;
-    let attachedSchoolScene: MainScene | null = null;
     const onOpenDrivingSchool = () => {
       setIsMenuOpen(false);
       setShowLicenseModal(true);
@@ -460,56 +463,62 @@ export default function App() {
       setWorkshopInitialTab(tab === 'upgrades' ? 'upgrades' : 'repairs');
       setShowWorkshopModal(true);
     };
-    const interval = setInterval(() => {
-      const scene = getMainScene();
-      const edScene = getEditorScene();
-      if (scene) {
-        if (attachedSchoolScene !== scene) {
-          attachedSchoolScene?.events.off('open-driving-school', onOpenDrivingSchool);
-          attachedSchoolScene?.events.off('open-hub-missions', onOpenHubMissions);
-          attachedSchoolScene?.events.off('open-dealership', onOpenDealership);
-          attachedSchoolScene?.events.off('open-workshop', onOpenWorkshop);
-          scene.events.on('open-driving-school', onOpenDrivingSchool);
-          scene.events.on('open-hub-missions', onOpenHubMissions);
-          scene.events.on('open-dealership', onOpenDealership);
-          scene.events.on('open-workshop', onOpenWorkshop);
-          attachedSchoolScene = scene;
-        }
-        if (scene.world?.restoredFromDraft) {
-          scene.world.restoredFromDraft = false;
-          addToast('Mapa restaurado a partir do browser storage', 'success', 4000);
-        }
-        const t = scene.telemetry;
-        if (hasTelemetryChanged(lastTelemetrySnap, t)) {
-          lastTelemetrySnap = cloneTelemetrySnapshot(t);
-          setTelemetry(lastTelemetrySnap);
-        }
-        if (scene.isEditorMode !== lastEditorFlag) {
-          lastEditorFlag = scene.isEditorMode;
-          setIsEditorMode(scene.isEditorMode);
-        }
-        const ex = licSys.getActiveExam();
-        if (hasExamChanged(lastExamSnap, ex)) {
-          lastExamSnap = { ...ex };
-          setActiveExam(lastExamSnap);
-        }
-        const activeZoom =
-          (scene.isEditorMode ? edScene?.cameras?.main?.zoom : scene.cameras?.main?.zoom) ?? 1;
-        const roundedZoom = Math.round(activeZoom * 100) / 100;
-        if (Math.abs(roundedZoom - lastZoomRef.current) >= 0.01) {
-          lastZoomRef.current = roundedZoom;
-          setCameraZoom(roundedZoom);
-        }
+
+    let boundScene: MainScene | null = null;
+    let unsubSceneTelemetry: (() => void) | null = null;
+    let unsubSceneEditor: (() => void) | null = null;
+    let unsubSceneZoom: (() => void) | null = null;
+
+    const unbindMainScene = () => {
+      unsubSceneTelemetry?.();
+      unsubSceneTelemetry = null;
+      unsubSceneEditor?.();
+      unsubSceneEditor = null;
+      unsubSceneZoom?.();
+      unsubSceneZoom = null;
+      boundScene?.events.off('open-driving-school', onOpenDrivingSchool);
+      boundScene?.events.off('open-hub-missions', onOpenHubMissions);
+      boundScene?.events.off('open-dealership', onOpenDealership);
+      boundScene?.events.off('open-workshop', onOpenWorkshop);
+      boundScene = null;
+    };
+
+    const bindMainScene = (scene: MainScene) => {
+      if (boundScene === scene) return;
+      unbindMainScene();
+      boundScene = scene;
+
+      scene.events.on('open-driving-school', onOpenDrivingSchool);
+      scene.events.on('open-hub-missions', onOpenHubMissions);
+      scene.events.on('open-dealership', onOpenDealership);
+      scene.events.on('open-workshop', onOpenWorkshop);
+
+      unsubSceneTelemetry = scene.subscribeTelemetry((snap) => {
+        setTelemetry(snap);
+      });
+      unsubSceneEditor = scene.subscribeEditorMode((isEditor) => {
+        setIsEditorMode(isEditor);
+      });
+      unsubSceneZoom = scene.subscribeZoom((roundedZoom) => {
+        lastZoomRef.current = roundedZoom;
+        setCameraZoom(roundedZoom);
+      });
+
+      if (scene.world?.restoredFromDraft) {
+        scene.world.restoredFromDraft = false;
+        addToast('Mapa restaurado a partir do browser storage', 'success', 4000);
       }
-    }, 100);
+    };
+
+    game.events.on('main-scene-ready', bindMainScene);
+    const existingMainScene = getMainScene();
+    if (existingMainScene?.sys?.isActive() && existingMainScene.world) {
+      bindMainScene(existingMainScene);
+    }
 
     return () => {
-      clearInterval(interval);
-      attachedSchoolScene?.events.off('open-driving-school', onOpenDrivingSchool);
-      attachedSchoolScene?.events.off('open-hub-missions', onOpenHubMissions);
-      attachedSchoolScene?.events.off('open-dealership', onOpenDealership);
-      attachedSchoolScene?.events.off('open-workshop', onOpenWorkshop);
-      attachedSchoolScene = null;
+      game.events.off('main-scene-ready', bindMainScene);
+      unbindMainScene();
       for (const timerId of toastTimersRef.current) {
         window.clearTimeout(timerId);
       }
@@ -555,20 +564,13 @@ export default function App() {
   // Keep the Phaser canvas & keyboard plugins from stealing pointer or keyboard events
   // while any HTML modal is open or any text/select input has focus.
   useEffect(() => {
-    const isDomInput = (el: Element | null): boolean =>
-      el instanceof HTMLElement &&
-      (el.tagName === 'INPUT' ||
-        el.tagName === 'TEXTAREA' ||
-        el.tagName === 'SELECT' ||
-        el.isContentEditable);
-
     const applyIsolation = () => {
       const game = getGame();
       const canvas = game?.canvas as HTMLCanvasElement | undefined;
       if (canvas) {
         canvas.style.pointerEvents = modalOpen ? 'none' : 'auto';
       }
-      const blockKeyboard = modalOpen || isDomInput(document.activeElement);
+      const blockKeyboard = modalOpen || isDomInputElement(document.activeElement);
       const scenes = [getMainScene(), getEditorScene()];
       for (const sc of scenes) {
         const kb = sc?.input?.keyboard;
@@ -677,6 +679,7 @@ export default function App() {
     const next: ShadowQualityMode =
       shadowMode === 'full' ? 'headlights' : shadowMode === 'headlights' ? 'off' : 'full';
     setShadowMode(next);
+    saveShadowMode(next);
     const scene = getMainScene();
     if (scene) scene.setShadowMode(next);
     const label =
@@ -722,35 +725,62 @@ export default function App() {
     GarageSystem.getInstance().setActiveModifier('clear');
   };
 
-  // Start Exam (requires being at the Driving School in Career mode; spawns exam rig inside school yard)
+  // Start Exam (requires active scene, tractor unit at 100% integrity, and being at the Driving School in Career mode)
   const handleStartExam = (licenseId: LicenseId) => {
-    const isSandboxMode = ReputationSystem.getInstance().isSandbox();
     const scene = getMainScene();
-    const atSchool = Boolean(scene?.telemetry?.nearbyDrivingSchool ?? telemetry.nearbyDrivingSchool);
+    if (!scene) {
+      addToast('A cena ainda não está pronta. Tente novamente.', 'blocked', 3000);
+      return;
+    }
+
+    const licSys = LicenseSystem.getInstance();
+    if (licSys.getActiveExam().active) {
+      addToast('Já existe um exame em curso. Termina ou cancela o exame atual primeiro.', 'blocked', 3600);
+      return;
+    }
+
+    const truckIsRigid = scene.truck?.isRigid ?? telemetry.isRigidTruck;
+    if (truckIsRigid) {
+      addToast(
+        'Camiões rígidos não realizam exames. Troca para um trator ou completa missões vocacionais.',
+        'blocked',
+        4200,
+      );
+      return;
+    }
+
+    const isPristine = isTruckDamageAt100(scene.truck?.damage ?? telemetry.truckDamage);
+    if (!isPristine) {
+      addToast(
+        'O trator tem de estar a 100% de integridade para iniciar um exame. Repara-o primeiro na Oficina.',
+        'blocked',
+        4200,
+      );
+      return;
+    }
+
+    const isSandboxMode = ReputationSystem.getInstance().isSandbox();
+    const atSchool = Boolean(scene.telemetry?.nearbyDrivingSchool ?? telemetry.nearbyDrivingSchool);
     if (!isSandboxMode && !atSchool) {
       addToast('Tem de se deslocar até à Escola de Camionagem para iniciar um exame', 'blocked', 3800);
       return;
     }
 
-    const licSys = LicenseSystem.getInstance();
-    licSys.startExam(licenseId);
+    if (!licSys.startExam(licenseId)) return;
     prevFocusedRef.current = null;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setShowLicenseModal(false);
 
-    // Spawn the exam vehicle inside the Driving School's departure lane (bypassing license gate)
+    // Spawn the exam vehicle inside the Driving School's departure lane (bypassing license gate, without free repair)
     const lic = licSys.getLicense(licenseId);
     if (lic) {
       setVehicleConfig(lic.exam.vehicleType);
-      if (scene) {
-        const schoolSpawn = scene.getDrivingSchoolExamSpawn();
-        scene.spawnVehicleRig(lic.exam.vehicleType, {
-          repair: true,
-          spawnOverride: schoolSpawn ?? undefined,
-        });
-      }
+      const schoolSpawn = scene.getDrivingSchoolExamSpawn();
+      scene.spawnVehicleRig(lic.exam.vehicleType, {
+        spawnOverride: schoolSpawn ?? undefined,
+      });
     }
   };
 

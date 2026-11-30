@@ -243,9 +243,12 @@ export class LicenseSystem {
     return this.licenses[id]?.unlocked ?? false;
   }
 
-  public startExam(id: LicenseId) {
+  public startExam(id: LicenseId, options?: { force?: boolean }): boolean {
     const lic = this.licenses[id];
-    if (!lic) return;
+    if (!lic) return false;
+    if (this.activeExamStatus.active && !options?.force) {
+      return false;
+    }
 
     this.activeExamStatus = {
       active: true,
@@ -269,6 +272,7 @@ export class LicenseSystem {
     this.dockHoldTimer = 0;
 
     this.notify();
+    return true;
   }
 
   public cancelExam() {

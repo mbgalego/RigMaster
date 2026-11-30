@@ -22,12 +22,14 @@ import {
   evalPhaserConePower,
   solveHeadlightShadowByte,
 } from '../systems/LightOcclusionMath';
+import { PREFERENCE_KEYS } from '../systems/SaveManager';
 
-export const SHADOW_MODE_STORAGE_KEY = 'rigmaster_shadow_mode';
+export const SHADOW_MODE_STORAGE_KEY = PREFERENCE_KEYS.shadowMode;
 
 const HEADLIGHT_SHADOW_TEX_KEY = 'rigmaster_headlight_shadow_map';
 const STATIC_ATLAS_TEX_KEY = 'rigmaster_occluded_lamp_atlas';
-const SHADOW_TEX_SIZE = 224;
+const SHADOW_TEX_SIZE_DESKTOP = 224;
+const SHADOW_TEX_SIZE_MOBILE = 160;
 const ATLAS_TILE_SIZE = 128;
 const VIEW_MARGIN = 420;
 
@@ -144,17 +146,25 @@ export class LightOcclusionSystem {
   private scene: Phaser.Scene;
   private mode: ShadowQualityMode = 'full';
 
-  // Headlight real-time MULTIPLY shadow-map resources (192×192 reusable buffers = zero per-frame GC)
+  // Headlight real-time MULTIPLY shadow-map resources (reusable buffers, adaptive desktop/mobile resolution)
+  private shadowTexSize: number;
   private scratchCanvas: HTMLCanvasElement;
   private scratchCtx: CanvasRenderingContext2D | null;
-  private maskBuffers: Uint8Array[] = [
-    new Uint8Array(SHADOW_TEX_SIZE * SHADOW_TEX_SIZE),
-    new Uint8Array(SHADOW_TEX_SIZE * SHADOW_TEX_SIZE),
-  ];
+  private maskBuffers: Uint8Array[];
   private outImageData: ImageData | null = null;
   private outUint32: Uint32Array | null = null;
   private headlightShadowTex: Phaser.Textures.CanvasTexture | null = null;
   private headlightShadowImg: Phaser.GameObjects.Image | null = null;
+
+  // Reusable per-frame working buffers to avoid GC churn
+  private candidatesBuf: OccluderPolygon[] = [];
+  private activeEmittersBuf: HeadlightEmitterSpec[] = [];
+  private perEmitterShadowsBuf: ReturnType<typeof computeConeShadowPolygons>[] = [];
+  private compiledBuf: CompiledHeadlightShaderParams[] = [];
+
+  // Headlight dirty-check cache (skips Canvas2D rasterization & pixel solve when unchanged)
+  private lastHeadlightSignature = '';
+  private lastHeadlightHadShadows = false;
 
   // Static occluded streetlamp/canopy sprite pool (backed by baked smooth-gradient atlas)
   private lampSpritePool: Phaser.GameObjects.Image[] = [];
@@ -186,9 +196,17 @@ export class LightOcclusionSystem {
     this.scene = scene;
     this.mode = initialMode ?? loadSavedShadowMode();
 
+    const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 768;
+    const texSize = isNarrowViewport ? SHADOW_TEX_SIZE_MOBILE : SHADOW_TEX_SIZE_DESKTOP;
+    this.shadowTexSize = texSize;
+    this.maskBuffers = [
+      new Uint8Array(texSize * texSize),
+      new Uint8Array(texSize * texSize),
+    ];
+
     this.scratchCanvas = document.createElement('canvas');
-    this.scratchCanvas.width = SHADOW_TEX_SIZE;
-    this.scratchCanvas.height = SHADOW_TEX_SIZE;
+    this.scratchCanvas.width = texSize;
+    this.scratchCanvas.height = texSize;
     this.scratchCtx = this.scratchCanvas.getContext('2d', { willReadFrequently: true });
 
     if (scene.textures.exists(HEADLIGHT_SHADOW_TEX_KEY)) {
@@ -196,12 +214,12 @@ export class LightOcclusionSystem {
     }
     this.headlightShadowTex = scene.textures.createCanvas(
       HEADLIGHT_SHADOW_TEX_KEY,
-      SHADOW_TEX_SIZE,
-      SHADOW_TEX_SIZE,
+      texSize,
+      texSize,
     );
     if (this.headlightShadowTex) {
       const ctx = this.headlightShadowTex.getContext();
-      this.outImageData = ctx.createImageData(SHADOW_TEX_SIZE, SHADOW_TEX_SIZE);
+      this.outImageData = ctx.createImageData(texSize, texSize);
       this.outUint32 = new Uint32Array(this.outImageData.data.buffer);
       this.outUint32.fill(0xffffffff);
       ctx.putImageData(this.outImageData, 0, 0);
@@ -224,6 +242,7 @@ export class LightOcclusionSystem {
     this.mode = mode;
     saveShadowMode(mode);
     this.staticDirty = true;
+    this.lastHeadlightSignature = '';
     if (mode === 'off') {
       this.hideAll();
     } else if (mode === 'headlights') {
@@ -247,7 +266,12 @@ export class LightOcclusionSystem {
   }
 
   public hideAll(): void {
-    if (this.wasHidden) return;
+    this.lastHeadlightSignature = '';
+    this.lastHeadlightHadShadows = false;
+    if (this.wasHidden) {
+      this.headlightShadowImg?.setVisible(false);
+      return;
+    }
     this.wasHidden = true;
     this.hideStaticLamps();
     this.headlightShadowImg?.setVisible(false);
@@ -380,6 +404,7 @@ export class LightOcclusionSystem {
 
     this.bakeStaticLampAtlas();
     this.staticDirty = true;
+    this.lastHeadlightSignature = '';
   }
 
   private bakeStaticLampAtlas(): void {
@@ -567,6 +592,8 @@ export class LightOcclusionSystem {
       this.headlightShadowImg?.setVisible(false);
       this.activeDynamicOccluders = 0;
       this.lastHeadlightShadowPolys = 0;
+      this.lastHeadlightSignature = '';
+      this.lastHeadlightHadShadows = false;
       return;
     }
 
@@ -592,13 +619,15 @@ export class LightOcclusionSystem {
       if (py > maxY) maxY = py;
     };
 
-    for (let i = 0; i < emitters.length; i++) {
+    let sig = `${this.lastObjVersion}|${vehicleLayer}|${this.mode}|${ambientRgb.r >> 2},${ambientRgb.g >> 2},${ambientRgb.b >> 2}`;
+    for (let i = 0; i < emitters.length && i < 2; i++) {
       const e = emitters[i];
       expand(e.x, e.y);
       for (let step = -2; step <= 2; step++) {
         const ang = e.heading + (step * 0.5) * e.halfAngle;
         expand(e.x + Math.cos(ang) * e.radius, e.y + Math.sin(ang) * e.radius);
       }
+      sig += `;E${Math.round(e.x)},${Math.round(e.y)},${Math.round(e.heading * 100)},${Math.round(e.radius)},${Math.round(e.shaderIntensity * 40)},${e.color}`;
     }
 
     const pad = 20;
@@ -612,53 +641,87 @@ export class LightOcclusionSystem {
     const boxMidY = (minY + maxY) * 0.5;
     const boxLeft = boxMidX - boxSize * 0.5;
     const boxTop = boxMidY - boxSize * 0.5;
+    const boxRight = boxLeft + boxSize;
+    const boxBottom = boxTop + boxSize;
 
-    // 1. Gather all static solids (layer 0) + dynamic vehicles/trailers + procedural forest tree trunks
-    const candidates: OccluderPolygon[] =
-      vehicleLayer === 0
-        ? querySpatialOccluderGrid(this.spatialGrid, boxLeft, boxTop, boxLeft + boxSize, boxTop + boxSize)
-        : [];
-
-    let dynCount = 0;
+    // Include only in-box dynamic occluders in the dirty-check signature so distant moving traffic
+    // does not invalidate a stationary truck's shadow map.
+    let dynInBoxCount = 0;
     for (let i = 0; i < dynamicObbSpecs.length; i++) {
       const d = dynamicObbSpecs[i];
       const dPad = Math.max(d.w, d.h) * 0.6;
-      if (
-        d.x + dPad < boxLeft ||
-        d.x - dPad > boxLeft + boxSize ||
-        d.y + dPad < boxTop ||
-        d.y - dPad > boxTop + boxSize
-      ) {
+      if (d.x + dPad < boxLeft || d.x - dPad > boxRight || d.y + dPad < boxTop || d.y - dPad > boxBottom) {
         continue;
       }
-      candidates.push(extractObbPolygon(d.id, d.x, d.y, d.w, d.h, d.angle, 0.5, d.category ?? 'vehicle'));
-      dynCount++;
+      dynInBoxCount++;
+      sig += `;D${d.id},${Math.round(d.x * 0.5)},${Math.round(d.y * 0.5)},${Math.round(d.angle * 20)}`;
     }
-
+    let circInBoxCount = 0;
     for (let i = 0; i < circleSpecs.length; i++) {
       const c = circleSpecs[i];
-      if (
-        c.x + c.r < boxLeft ||
-        c.x - c.r > boxLeft + boxSize ||
-        c.y + c.r < boxTop ||
-        c.y - c.r > boxTop + boxSize
-      ) {
+      if (c.x + c.r < boxLeft || c.x - c.r > boxRight || c.y + c.r < boxTop || c.y - c.r > boxBottom) {
         continue;
       }
-      candidates.push(extractRegularPolygon(c.id, c.x, c.y, c.r, 6, 0, c.category ?? 'tree'));
-      dynCount++;
+      circInBoxCount++;
+      sig += `;C${c.id}`;
+    }
+
+    // Dirty-check fast path: skip raycast, Canvas2D rasterization, getImageData & pixel solve when unchanged
+    if (sig === this.lastHeadlightSignature) {
+      if (this.headlightShadowImg.visible !== this.lastHeadlightHadShadows) {
+        this.headlightShadowImg.setVisible(this.lastHeadlightHadShadows);
+      }
+      return;
+    }
+    this.lastHeadlightSignature = sig;
+
+    // 1. Gather all static solids (layer 0) + dynamic vehicles/trailers + procedural forest tree trunks
+    const candidates = this.candidatesBuf;
+    candidates.length = 0;
+    if (vehicleLayer === 0) {
+      const staticHits = querySpatialOccluderGrid(this.spatialGrid, boxLeft, boxTop, boxRight, boxBottom);
+      for (let i = 0; i < staticHits.length; i++) {
+        candidates.push(staticHits[i]);
+      }
+    }
+
+    let dynCount = 0;
+    if (dynInBoxCount > 0) {
+      for (let i = 0; i < dynamicObbSpecs.length; i++) {
+        const d = dynamicObbSpecs[i];
+        const dPad = Math.max(d.w, d.h) * 0.6;
+        if (d.x + dPad < boxLeft || d.x - dPad > boxRight || d.y + dPad < boxTop || d.y - dPad > boxBottom) {
+          continue;
+        }
+        candidates.push(extractObbPolygon(d.id, d.x, d.y, d.w, d.h, d.angle, 0.5, d.category ?? 'vehicle'));
+        dynCount++;
+      }
+    }
+
+    if (circInBoxCount > 0) {
+      for (let i = 0; i < circleSpecs.length; i++) {
+        const c = circleSpecs[i];
+        if (c.x + c.r < boxLeft || c.x - c.r > boxRight || c.y + c.r < boxTop || c.y - c.r > boxBottom) {
+          continue;
+        }
+        candidates.push(extractRegularPolygon(c.id, c.x, c.y, c.r, 6, 0, c.category ?? 'tree'));
+        dynCount++;
+      }
     }
     this.activeDynamicOccluders = dynCount;
 
     if (candidates.length === 0) {
       this.headlightShadowImg.setVisible(false);
       this.lastHeadlightShadowPolys = 0;
+      this.lastHeadlightHadShadows = false;
       return;
     }
 
     // 2. Compute back-face shadow polygons per active headlight
-    const activeEmitters: HeadlightEmitterSpec[] = [];
-    const perEmitterShadows: ReturnType<typeof computeConeShadowPolygons>[] = [];
+    const activeEmitters = this.activeEmittersBuf;
+    const perEmitterShadows = this.perEmitterShadowsBuf;
+    activeEmitters.length = 0;
+    perEmitterShadows.length = 0;
     let totalShadowPolys = 0;
 
     for (let i = 0; i < emitters.length && activeEmitters.length < 2; i++) {
@@ -676,14 +739,17 @@ export class LightOcclusionSystem {
     // Fast path: zero obstacles inside headlight cones => 100% untouched native WebGL ConeLight!
     if (totalShadowPolys === 0) {
       this.headlightShadowImg.setVisible(false);
+      this.lastHeadlightHadShadows = false;
       return;
     }
 
     // 3. Rasterize anti-aliased shadow mask per headlight into reusable 1-byte mask buffers
+    const texSize = this.shadowTexSize;
     const sctx = this.scratchCtx;
-    const scale = SHADOW_TEX_SIZE / boxSize;
-    const invScale = boxSize / SHADOW_TEX_SIZE;
-    const compiled: CompiledHeadlightShaderParams[] = [];
+    const scale = texSize / boxSize;
+    const invScale = boxSize / texSize;
+    const compiled = this.compiledBuf;
+    compiled.length = 0;
 
     for (let i = 0; i < activeEmitters.length; i++) {
       const e = activeEmitters[i];
@@ -693,7 +759,7 @@ export class LightOcclusionSystem {
       if (shadows.length === 0) {
         mask.fill(0);
       } else {
-        sctx.clearRect(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE);
+        sctx.clearRect(0, 0, texSize, texSize);
         sctx.fillStyle = '#ffffff';
         sctx.shadowColor = '#ffffff';
         sctx.shadowBlur = 0.85;
@@ -711,7 +777,7 @@ export class LightOcclusionSystem {
         sctx.fill('nonzero');
         sctx.shadowBlur = 0;
 
-        const raw = sctx.getImageData(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE).data;
+        const raw = sctx.getImageData(0, 0, texSize, texSize).data;
         for (let p = 0, q = 3; p < mask.length; p++, q += 4) {
           mask[p] = raw[q];
         }
@@ -752,9 +818,9 @@ export class LightOcclusionSystem {
     const m1 = c1 ? c1.mask : null;
 
     let pIdx = 0;
-    for (let py = 0; py < SHADOW_TEX_SIZE; py++) {
+    for (let py = 0; py < texSize; py++) {
       const wy = boxTop + (py + 0.5) * invScale;
-      for (let px = 0; px < SHADOW_TEX_SIZE; px++, pIdx++) {
+      for (let px = 0; px < texSize; px++, pIdx++) {
         const b0 = m0[pIdx];
         const b1 = m1 ? m1[pIdx] : 0;
         if ((b0 | b1) === 0) {
@@ -797,6 +863,7 @@ export class LightOcclusionSystem {
       .setPosition(boxMidX, boxMidY)
       .setDisplaySize(boxSize, boxSize)
       .setVisible(true);
+    this.lastHeadlightHadShadows = true;
   }
 
   public getStats(): LightOcclusionStats {

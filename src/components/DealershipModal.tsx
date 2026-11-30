@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle,
   Compass,
@@ -66,9 +66,15 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
     () => (open && dealershipId ? getTrucksForDealership(dealershipId) : []),
     [open, dealershipId],
   );
+  const [fleetVersion, setFleetVersion] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    return repSys.subscribe(() => setFleetVersion((v) => v + 1));
+  }, [open, repSys]);
+
   const fleet = useMemo(
     () => (open ? repSys.getFleet() : []),
-    [open, gameMode, activeTruckId, hubReputation, money],
+    [open, gameMode, activeTruckId, hubReputation, money, fleetVersion, repSys],
   );
 
   if (!open || !dealershipId || !stand) return null;

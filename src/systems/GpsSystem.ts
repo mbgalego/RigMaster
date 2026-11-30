@@ -800,16 +800,24 @@ export class GpsSystem {
       }
     }
 
-    // Same-segment shortcut check
+    // Same-segment shortcut check (respecting one-way travel direction A -> B)
     let sameSegBest: GpsPathPoint[] | null = null;
     if (startAttach[0].segIndex === goalAttach[0].segIndex) {
       const seg = this.graphSegments[startAttach[0].segIndex];
-      sameSegBest = [
-        { x: startX, y: startY, layer: startLayer },
-        { x: startAttach[0].projX, y: startAttach[0].projY, layer: seg.layer },
-        { x: goalAttach[0].projX, y: goalAttach[0].projY, layer: seg.layer },
-        { x: goalX, y: goalY, layer: 0 },
-      ];
+      const na = this.nodes[seg.aId];
+      const nb = this.nodes[seg.bId];
+      const segDx = nb.x - na.x;
+      const segDy = nb.y - na.y;
+      const projStart = (startAttach[0].projX - na.x) * segDx + (startAttach[0].projY - na.y) * segDy;
+      const projGoal = (goalAttach[0].projX - na.x) * segDx + (goalAttach[0].projY - na.y) * segDy;
+      if (!seg.oneWay || projStart <= projGoal + 1e-3) {
+        sameSegBest = [
+          { x: startX, y: startY, layer: startLayer },
+          { x: startAttach[0].projX, y: startAttach[0].projY, layer: seg.layer },
+          { x: goalAttach[0].projX, y: goalAttach[0].projY, layer: seg.layer },
+          { x: goalX, y: goalY, layer: 0 },
+        ];
+      }
     }
 
     // A* search

@@ -201,6 +201,26 @@ export function computeTruckOverall(d: TruckDamageState): number {
   return Math.max(0, Math.min(100, Math.round(raw)));
 }
 
+/** Returns true only when the tractor has zero structural/mechanical/optical damage (100% integrity). */
+export function isTruckDamageAt100(d: TruckDamageState): boolean {
+  const rad = typeof d.radiator === 'number' ? d.radiator : 100;
+  const r = d.rearLights;
+  return (
+    d.overall >= 100 &&
+    Math.round(d.engine) >= 100 &&
+    Math.round(rad) >= 100 &&
+    Math.round(d.steering) >= 100 &&
+    Math.round(d.chassis) >= 100 &&
+    Math.round(d.lights) >= 100 &&
+    Math.round(d.leftLight) >= 100 &&
+    Math.round(d.rightLight) >= 100 &&
+    Math.round(r.brakeLeft) >= 100 &&
+    Math.round(r.brakeRight) >= 100 &&
+    Math.round(r.reverseLeft) >= 100 &&
+    Math.round(r.reverseRight) >= 100
+  );
+}
+
 export interface HeadlightOutput {
   active: boolean;
   factor: number; // 0..1 brightness/range scale
