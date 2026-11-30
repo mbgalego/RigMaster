@@ -301,6 +301,34 @@ export class TrafficSystem {
     return out;
   }
 
+  /** Returns active AI traffic vehicles on `layer` within `maxDist` px of `(cx, cy)` for real-time 2D shadows. */
+  public getVehicleOccluders(
+    layer: 0 | 1,
+    cx: number,
+    cy: number,
+    maxDist: number,
+  ): Array<{ id: string; x: number; y: number; w: number; h: number; angle: number }> {
+    if (this.editorHidden) return [];
+    const out: Array<{ id: string; x: number; y: number; w: number; h: number; angle: number }> = [];
+    const maxDistSq = maxDist * maxDist;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.layer !== layer) continue;
+      const dx = v.x - cx;
+      const dy = v.y - cy;
+      if (dx * dx + dy * dy > maxDistSq) continue;
+      out.push({
+        id: `dyn_ai_${v.id}`,
+        x: v.x,
+        y: v.y,
+        w: v.spec.width,
+        h: v.spec.length,
+        angle: v.angle,
+      });
+    }
+    return out;
+  }
+
   public update(ctx: TrafficUpdateContext): void {
     this.rebuildGraphIfNeeded();
 

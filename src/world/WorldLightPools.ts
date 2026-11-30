@@ -64,6 +64,8 @@ export class WorldLightPools {
   private lastTrafficKey = '';
   private lastHubSpots: HubGlowSpot[] = [];
   private lastLampFactor = -1;
+  private lastOccludedRef: ReadonlySet<string> | null = null;
+  private lastOccludedCount = -1;
   private wasHidden = true;
 
   constructor(scene: Phaser.Scene) {
@@ -156,6 +158,7 @@ export class WorldLightPools {
     lampFactor: number,
     hubSpots: HubGlowSpot[],
     isEditorMode: boolean,
+    occludedEmitterIds?: ReadonlySet<string>,
   ) {
     if (isEditorMode || camZoom < 0.12) {
       this.hideAll();
@@ -180,6 +183,9 @@ export class WorldLightPools {
 
     const nightActive = lf > 0.025;
     const prevNightActive = this.lastLampFactor > 0.025;
+    const occRef = occludedEmitterIds ?? null;
+    const occCount = occludedEmitterIds?.size ?? 0;
+    const occludedChanged = occRef !== this.lastOccludedRef || occCount !== this.lastOccludedCount;
 
     const needsLayout =
       this.wasHidden ||
@@ -192,6 +198,7 @@ export class WorldLightPools {
       objects.version !== this.lastObjVersion ||
       trafficKey !== this.lastTrafficKey ||
       hubsChanged ||
+      occludedChanged ||
       nightActive !== prevNightActive;
 
     if (needsLayout) {
@@ -203,8 +210,10 @@ export class WorldLightPools {
       this.lastCamH = view.height;
       this.lastObjVersion = objects.version;
       this.lastTrafficKey = trafficKey;
+      this.lastOccludedRef = occRef;
+      this.lastOccludedCount = occCount;
       this.lastHubSpots = hubSpots.map((h) => ({ x: h.x, y: h.y, color: h.color }));
-      this.rebuildLayout(objects, view, lf, hubSpots);
+      this.rebuildLayout(objects, view, lf, hubSpots, occludedEmitterIds);
       this.lastLampFactor = lf;
       return;
     }
@@ -224,6 +233,7 @@ export class WorldLightPools {
     view: Phaser.Geom.Rectangle,
     lf: number,
     hubSpots: HubGlowSpot[],
+    occludedEmitterIds?: ReadonlySet<string>,
   ) {
     const emitters = objects.getEmittersInView(view, VIEW_MARGIN);
     let gIdx = 0;
@@ -240,17 +250,19 @@ export class WorldLightPools {
       if (o.type === 'lamp') {
         if (!nightActive) continue;
         const bulb = WorldObjects.getLampBulbPos(o);
-        // 1. Uniform warm streetlamp pool on asphalt, markings, sidewalks & buildings
-        const gImg = this.acquireGroundSprite(gIdx++);
-        const radius = 265;
-        const alpha = 0.48 * lf;
-        gImg
-          .setPosition(bulb.x, bulb.y)
-          .setDisplaySize(radius * 2, radius * 2)
-          .setTint(0xffc966)
-          .setAlpha(alpha)
-          .setVisible(true);
-        bindings.push({ img: gImg, kind: 'lamp', baseAlpha: 0.48, dayFloor: 0 });
+        // 1. Uniform warm streetlamp pool on asphalt (skipped when LightOcclusionSystem renders raycast-clipped pool)
+        if (!occludedEmitterIds?.has(o.id)) {
+          const gImg = this.acquireGroundSprite(gIdx++);
+          const radius = 265;
+          const alpha = 0.48 * lf;
+          gImg
+            .setPosition(bulb.x, bulb.y)
+            .setDisplaySize(radius * 2, radius * 2)
+            .setTint(0xffc966)
+            .setAlpha(alpha)
+            .setVisible(true);
+          bindings.push({ img: gImg, kind: 'lamp', baseAlpha: 0.48, dayFloor: 0 });
+        }
         lampCount++;
 
         // 2. Subtle overhead luminaire spill over cabs/trailers passing directly beneath
@@ -266,15 +278,17 @@ export class WorldLightPools {
       } else if (o.type === 'gas_canopy') {
         if (!nightActive) continue;
         const core = getGasCanopyCore(o);
-        const gImg = this.acquireGroundSprite(gIdx++);
-        const radius = core.style === 'secondary' ? 210 : 315;
-        gImg
-          .setPosition(core.cx, core.cy)
-          .setDisplaySize(radius * 2, radius * 2)
-          .setTint(0xfff0cc)
-          .setAlpha(0.52 * lf)
-          .setVisible(true);
-        bindings.push({ img: gImg, kind: 'gas_canopy', baseAlpha: 0.52, dayFloor: 0 });
+        if (!occludedEmitterIds?.has(o.id)) {
+          const gImg = this.acquireGroundSprite(gIdx++);
+          const radius = core.style === 'secondary' ? 210 : 315;
+          gImg
+            .setPosition(core.cx, core.cy)
+            .setDisplaySize(radius * 2, radius * 2)
+            .setTint(0xfff0cc)
+            .setAlpha(0.52 * lf)
+            .setVisible(true);
+          bindings.push({ img: gImg, kind: 'gas_canopy', baseAlpha: 0.52, dayFloor: 0 });
+        }
 
         const oImg = this.acquireOverheadSprite(oIdx++);
         const oRadius = core.style === 'secondary' ? 135 : 195;

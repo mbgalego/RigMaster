@@ -48,6 +48,17 @@ import { WeatherSystem } from '../src/systems/WeatherSystem';
 import { TimeOfDaySystem } from '../src/systems/TimeOfDaySystem';
 import { MissionSystem } from '../src/systems/MissionSystem';
 import { GarageSystem } from '../src/systems/GarageSystem';
+import {
+  isOccludingWorldObject,
+  extractWorldObjectOccluder,
+  extractObbPolygon,
+  buildSpatialOccluderGrid,
+  querySpatialOccluderGrid,
+  pointInConvexPolygon,
+  computeRadialVisibilityPolygon,
+  computeConeVisibilityPolygon,
+  computeConeShadowPolygons,
+} from '../src/systems/LightOcclusionMath';
 import { LicenseSystem, type ExamStatus } from '../src/systems/LicenseSystem';
 import {
   createInitialTelemetry,
@@ -1338,6 +1349,159 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       heavy8x4Burn.litersBurned > soloIveco.litersBurned * 1.8 &&
       rigidLoaded.litersBurned > rigidEmpty.litersBurned * 1.25,
     `iveco=${soloIveco.litersBurned.toFixed(2)}L(${soloIveco.instantL100Km.toFixed(1)}L/100), trailer=${loadedTrailer.litersBurned.toFixed(2)}L, uphill=${uphillBurn.litersBurned.toFixed(2)}L, 8x4=${heavy8x4Burn.litersBurned.toFixed(2)}L`,
+  );
+}
+
+// =========================================================================
+// 11. LightOcclusionMath (2D Raycast Light Occlusion & Shadow Volumes)
+// =========================================================================
+{
+  const solidBldg = extractWorldObjectOccluder({
+    id: 'b1',
+    type: 'building',
+    variant: 'warehouse',
+    x: 200,
+    y: 0,
+    w: 80,
+    h: 120,
+    angle: 0,
+  });
+  const siloPoly = extractWorldObjectOccluder({
+    id: 's1',
+    type: 'silo',
+    x: 600,
+    y: 0,
+    w: 90,
+    h: 90,
+    angle: 0,
+  });
+  const fenceSkip = isOccludingWorldObject({ type: 'wall', variant: 'iron_fence' });
+  const chainSkip = isOccludingWorldObject({ type: 'wall', variant: 'chain_fence' });
+  const bollardSkip = isOccludingWorldObject({ type: 'jersey_barrier', variant: 'bollards' });
+  const archSkip = isOccludingWorldObject({ type: 'building', variant: 'archway' });
+  const solidWallOk = isOccludingWorldObject({ type: 'wall', variant: 'concrete' });
+  const pinePoly = extractWorldObjectOccluder({
+    id: 'pine1',
+    type: 'pine_tree',
+    x: 900,
+    y: 0,
+    w: 50,
+    h: 50,
+    angle: 0,
+  });
+  const pumpPoly = extractWorldObjectOccluder({
+    id: 'pump1',
+    type: 'gas_pump',
+    x: 1100,
+    y: 0,
+    w: 22,
+    h: 44,
+    angle: 0,
+  });
+  const lampPolePoly = extractWorldObjectOccluder({
+    id: 'lamp_self',
+    type: 'lamp',
+    x: 12,
+    y: 0,
+    w: 10,
+    h: 10,
+    angle: 0,
+  });
+
+  const grid = buildSpatialOccluderGrid([solidBldg!, siloPoly!, pinePoly!, pumpPoly!], 160);
+  const nearQuery = querySpatialOccluderGrid(grid, 0, -200, 350, 200);
+  // Streetlamp ignoring its own pole stays unoccluded (returns null fast-path)
+  const selfLampVis = computeRadialVisibilityPolygon(0, 0, 265, [lampPolePoly!], {
+    ignoreId: 'lamp_self',
+  });
+
+  check(
+    'LightOcclusionMath: extracts buildings, silos, trees, gas pumps & lamp poles, excludes open fences, and prevents lamp self-occlusion',
+    Boolean(
+      solidBldg &&
+        solidBldg.vertices.length === 4 &&
+        siloPoly &&
+        siloPoly.vertices.length === 8 &&
+        pinePoly &&
+        pinePoly.category === 'tree' &&
+        pumpPoly &&
+        pumpPoly.category === 'prop' &&
+        lampPolePoly &&
+        lampPolePoly.category === 'pole' &&
+        selfLampVis === null &&
+        !fenceSkip &&
+        !chainSkip &&
+        !bollardSkip &&
+        !archSkip &&
+        solidWallOk &&
+        nearQuery.length === 1 &&
+        nearQuery[0].id === 'b1',
+    ),
+    `bldgVerts=${solidBldg?.vertices.length}, pineCat=${pinePoly?.category}, pumpCat=${pumpPoly?.category}, selfLampNull=${selfLampVis === null}`,
+  );
+
+  // Radial 360° streetlamp visibility: null fast-path when clear, exact wall clip when occluded
+  const wallBox = extractObbPolygon('wall_east', 150, 0, 40, 140, 0, 0); // front face at x = 130
+  const unoccludedVis = computeRadialVisibilityPolygon(-500, 0, 265, [wallBox]);
+  const occludedVis = computeRadialVisibilityPolygon(0, 0, 265, [wallBox]);
+
+  // Every ray pointing straight East (|y| < 40, x > 0) must stop at x <= 130.5 (never pass through wall)
+  const eastPoints = (occludedVis ?? []).filter((p) => p.x > 50 && Math.abs(p.y) < 40);
+  const eastBlockedCleanly = eastPoints.length > 0 && eastPoints.every((p) => p.x <= 130.5);
+  // Rays pointing West (-X) must still reach the full 265px lamp radius
+  const westPoints = (occludedVis ?? []).filter((p) => p.x < -200);
+  const westFullReach = westPoints.some((p) => Math.hypot(p.x, p.y) >= 264);
+
+  check(
+    'LightOcclusionMath: 360° radial visibility returns null when clear and clips streetlamp rays sharply at wall face',
+    unoccludedVis === null && occludedVis !== null && eastBlockedCleanly && westFullReach,
+    `clearNull=${unoccludedVis === null}, eastPts=${eastPoints.length}, eastBlocked=${eastBlockedCleanly}, westFull=${westFullReach}`,
+  );
+
+  // Directional headlight cone visibility: stops dead on obstacle front face while keeping side clearance
+  const pillar = extractObbPolygon('pillar', 180, 0, 40, 60, 0, 0); // x in [160, 200], y in [-30, 30]
+  const coneVis = computeConeVisibilityPolygon(0, 0, 0, 0.65, 420, [pillar], 18);
+  const centerHits = coneVis.points.slice(1).filter((p) => Math.abs(p.y) < 20);
+  const sideHits = coneVis.points.slice(1).filter((p) => Math.abs(p.y) > 80);
+  const centerStoppedAtFront = centerHits.length > 0 && centerHits.every((p) => p.x <= 160.5);
+  const sideReachesFull = sideHits.some((p) => Math.hypot(p.x, p.y) >= 419);
+
+  check(
+    'LightOcclusionMath: headlight cone raycast stops cleanly on obstacle front face while side rays reach full range',
+    coneVis.hasOcclusion && centerStoppedAtFront && sideReachesFull,
+    `rays=${coneVis.rayCount}, centerStopped=${centerStoppedAtFront}, sideFull=${sideReachesFull}`,
+  );
+
+  // Back-face shadow volume extrusion: strictly behind obstacle (never covering roof/interior) & clipped to cone
+  const shadows = computeConeShadowPolygons(0, 0, 0, 0.65, 420, [pillar]);
+  const allPointsOutsideInterior = shadows.every((sh) =>
+    sh.points.every((pt) => !pointInConvexPolygon(pt.x, pt.y, pillar, -0.5)),
+  );
+  const allPointsBehindFront = shadows.every((sh) => sh.points.every((pt) => pt.x >= 159.5));
+  const allPointsInsideCone = shadows.every((sh) =>
+    sh.points.every((pt) => Math.abs(Math.atan2(pt.y, pt.x)) <= 0.65 + 1e-3),
+  );
+
+  check(
+    'LightOcclusionMath: back-face shadow volumes stay strictly behind obstacle (never darkening roofs) and inside cone',
+    shadows.length > 0 && allPointsOutsideInterior && allPointsBehindFront && allPointsInsideCone,
+    `shadowPolys=${shadows.length}, outsideInterior=${allPointsOutsideInterior}, behindFront=${allPointsBehindFront}, insideCone=${allPointsInsideCone}`,
+  );
+
+  // Long wall (1200px tall, endpoints at y = ±600 > 420px headlight radius!) 80px ahead of headlights:
+  // MUST NOT be skipped and MUST extrude completely past the far tip of the 420px headlight cone (x >= 420).
+  const longWall = extractObbPolygon('long_wall', 90, 0, 20, 1200, 0, 0); // x in [80, 100], y in [-600, 600]
+  const longWallShadows = computeConeShadowPolygons(0, 0, 0, 0.82, 420, [longWall]);
+  const maxShadowX = longWallShadows.reduce(
+    (m, sh) => Math.max(m, ...sh.points.map((pt) => pt.x)),
+    0,
+  );
+  const longWallStaysBehindBack = longWallShadows.every((sh) => sh.points.every((pt) => pt.x >= 99.5));
+
+  check(
+    'LightOcclusionMath: long walls whose endpoints exceed headlight radius cast gap-free shadows all the way to cone tip',
+    longWallShadows.length > 0 && maxShadowX >= 420 && longWallStaysBehindBack,
+    `polys=${longWallShadows.length}, maxShadowX=${maxShadowX.toFixed(1)}, behindBack=${longWallStaysBehindBack}`,
   );
 }
 

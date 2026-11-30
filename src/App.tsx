@@ -11,6 +11,8 @@ import { LicenseSystem, LicenseInfo, ExamStatus, LicenseId } from './systems/Lic
 import { GarageSystem, HubData, HubId, WeatherModifier } from './systems/GarageSystem';
 import { TimeOfDaySystem, TimePeriod } from './systems/TimeOfDaySystem';
 import { WeatherSystem } from './systems/WeatherSystem';
+import { loadSavedShadowMode } from './world/LightOcclusionSystem';
+import type { ShadowQualityMode } from './systems/LightOcclusionMath';
 import { TRAILER_TYPE_TO_LICENSE } from './systems/TrailerManager';
 import type { TrailerType } from './entities/Trailer';
 import type { RoadSurface, RoadGuardrailMode, RoadPointGuardrail } from './systems/RoadNetwork';
@@ -105,6 +107,7 @@ export default function App() {
   const [isEditorMode, setIsEditorMode] = useState<boolean>(false);
   const [vehicleConfig, setVehicleConfig] = useState<VehicleConfigType>('solo');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [shadowMode, setShadowMode] = useState<ShadowQualityMode>(() => loadSavedShadowMode());
   const [debugWireframe, setDebugWireframe] = useState<boolean>(false);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(true);
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
@@ -667,6 +670,22 @@ export default function App() {
     const next = !soundEnabled;
     setSoundEnabled(next);
     if (scene) scene.setSoundEnabled(next);
+  };
+
+  // 2D Raycast Shadows Quality Cycle (Completo -> Só Faróis -> Desligado)
+  const handleCycleShadowMode = () => {
+    const next: ShadowQualityMode =
+      shadowMode === 'full' ? 'headlights' : shadowMode === 'headlights' ? 'off' : 'full';
+    setShadowMode(next);
+    const scene = getMainScene();
+    if (scene) scene.setShadowMode(next);
+    const label =
+      next === 'full'
+        ? 'Sombras 2D: Completo (faróis + candeeiros)'
+        : next === 'headlights'
+          ? 'Sombras 2D: Só Faróis'
+          : 'Sombras 2D: Desligado';
+    addToast(label, 'info', 2200);
   };
 
   // Full Screen Toggle
@@ -1490,6 +1509,17 @@ export default function App() {
                       <Smartphone className="w-4 h-4 text-cyan-400" />
                       <span>Comandos Touch no HUD</span>
                       <span className="ml-auto text-[10px]">{showTouchControls ? 'Visíveis' : 'Ocultos'}</span>
+                    </button>
+                    <button
+                      onClick={handleCycleShadowMode}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                      title="Alterna oclusão de luz 2D por raycasting (Completo, Só Faróis ou Desligado)"
+                    >
+                      <Lamp className={`w-4 h-4 ${shadowMode === 'off' ? 'text-slate-600' : 'text-amber-400'}`} />
+                      <span>Sombras 2D</span>
+                      <span className="ml-auto text-[10px]">
+                        {shadowMode === 'full' ? 'Completo' : shadowMode === 'headlights' ? 'Só Faróis' : 'Desligado'}
+                      </span>
                     </button>
 
                     {/* Zoom Slider (covers exceptions without wheel/pinch) */}

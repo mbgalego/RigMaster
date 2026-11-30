@@ -6,6 +6,14 @@ import { World } from '../world/World';
 import { WorldObjects, RepairBay } from '../world/WorldObjects';
 import { StaticWorldChunks, type StaticChunkStats, type RoadSurfacePatterns } from '../world/StaticWorldChunks';
 import { WorldLightPools, type HubGlowSpot, type LightPoolStats } from '../world/WorldLightPools';
+import {
+  LightOcclusionSystem,
+  type CircleOccluderSpec,
+  type DynamicOccluderSpec,
+  type HeadlightEmitterSpec,
+  type LightOcclusionStats,
+} from '../world/LightOcclusionSystem';
+import type { ShadowQualityMode } from '../systems/LightOcclusionMath';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 import { LicenseSystem, LicenseExam, LicenseId } from '../systems/LicenseSystem';
 import { GarageSystem, HubDockSpec, HubId, WeatherModifier } from '../systems/GarageSystem';
@@ -113,6 +121,7 @@ export class MainScene extends Phaser.Scene {
   private brakeLight: Phaser.GameObjects.Light | null = null;
   private reverseLight: Phaser.GameObjects.Light | null = null;
   private worldLightPools: WorldLightPools | null = null;
+  private lightOcclusionSystem: LightOcclusionSystem | null = null;
   public trafficSystem: TrafficSystem | null = null;
 
   // The single procedural island world (no tiles)
@@ -245,6 +254,8 @@ export class MainScene extends Phaser.Scene {
   private missionPickupLead: Trailer | null = null;
   private missionPickupPup: Trailer | null = null;
   private missionSpawnedTrailers: Trailer[] = [];
+  /** Trailers auto-decoupled inside delivery docks on mission completion (cleared if a later mission needs that dock). */
+  private deliveredMissionTrailers: Trailer[] = [];
   private unsubReputation: (() => void) | null = null;
   private lastFleetAutosaveAt: number = 0;
   private pageHideFlushHandler: (() => void) | null = null;
@@ -601,6 +612,8 @@ export class MainScene extends Phaser.Scene {
     this.lightsGraphics = this.add.graphics().setDepth(4).setLighting(false);
     // Seamless batched additive light pools (ground at 4.2 + overhead luminaire spill at 14.2)
     this.worldLightPools = new WorldLightPools(this);
+    // Hybrid 2D raycast occlusion & shadow volumes (cached streetlamps at 4.25 + real-time headlights at 4.30/4.35)
+    this.lightOcclusionSystem = new LightOcclusionSystem(this);
     // Overhead streetlamp arms & luminaires render above trucks/trailers (depth 10..12)
     this.overheadGraphics = this.add.graphics().setDepth(14).setLighting(false);
     this.overheadLightsGraphics = this.add.graphics().setDepth(14.5).setLighting(false);
@@ -711,6 +724,8 @@ export class MainScene extends Phaser.Scene {
       this.staticWorldChunks = null;
       this.worldLightPools?.destroy();
       this.worldLightPools = null;
+      this.lightOcclusionSystem?.destroy();
+      this.lightOcclusionSystem = null;
       for (const txt of this.drivingSchoolTexts.values()) {
         txt.destroy();
       }
@@ -723,6 +738,7 @@ export class MainScene extends Phaser.Scene {
       this.trafficSystem?.destroy();
       this.trafficSystem = null;
       this.parkedTruckManager?.destroyAll();
+      this.deliveredMissionTrailers = [];
       TrailerManager.resetInstance();
       if ((window as unknown as { __rig?: unknown }).__rig === this) {
         delete (window as unknown as { __rig?: unknown }).__rig;
@@ -2418,6 +2434,34 @@ export class MainScene extends Phaser.Scene {
     this.missionPickupPup = null;
   }
 
+  /** Removes previously delivered auto-decoupled trailers if they occupy a newly accepted mission's docks. */
+  private clearDeliveredTrailersBlockingDocks(mission: MissionOffer): void {
+    if (this.deliveredMissionTrailers.length === 0) return;
+    const mgr = TrailerManager.getInstance(this);
+    const docksToKeepClear = [
+      mission.targetDock,
+      ...(mission.pickupDock ? [mission.pickupDock] : []),
+      ...(mission.resolvedStops ? mission.resolvedStops.map((s) => s.dock) : []),
+    ];
+    const remaining: Trailer[] = [];
+    for (const tr of this.deliveredMissionTrailers) {
+      if (!mgr.isLoose(tr)) continue;
+      if (tr === this.trailer || tr === this.pupTrailer) {
+        remaining.push(tr);
+        continue;
+      }
+      const blocksDock = docksToKeepClear.some(
+        (d) => Phaser.Math.Distance.Between(tr.body.position.x, tr.body.position.y, d.x, d.y) < 300,
+      );
+      if (blocksDock) {
+        mgr.removeLoose(tr);
+      } else {
+        remaining.push(tr);
+      }
+    }
+    this.deliveredMissionTrailers = remaining;
+  }
+
   /**
    * Guarantees a physical, visible, 100%-cargo trailer of `mission.trailerType` (plus pup
    * for bitrens) exists right at `mission.originHub` so the amber pickup ring ALWAYS sits on
@@ -2638,6 +2682,7 @@ export class MainScene extends Phaser.Scene {
       return false;
     }
     this.missionCollisionTracker = this.getTotalRigCollisions();
+    this.clearDeliveredTrailersBlockingDocks(res.state.mission);
 
     if (res.state.isRigidMission) {
       this.cleanupMissionSpawnedTrailers();
@@ -3543,6 +3588,13 @@ export class MainScene extends Phaser.Scene {
           });
         }
       }
+      this.lightOcclusionSystem?.updateStaticLamps(
+        this.world.objects,
+        liveView,
+        cam.zoom,
+        lampFactor,
+        this.isEditorMode,
+      );
       this.worldLightPools?.update(
         this.world.objects,
         liveView,
@@ -3550,12 +3602,14 @@ export class MainScene extends Phaser.Scene {
         lampFactor,
         hubGlowSpots,
         this.isEditorMode,
+        this.lightOcclusionSystem?.getOccludedEmitterIds(),
       );
     } else {
       this.lightsGraphics?.clear();
       this.overheadGraphics?.clear();
       this.overheadLightsGraphics?.setVisible(false);
       this.worldLightPools?.hideAll();
+      this.lightOcclusionSystem?.hideAll();
       this.lastObjRender.x = Number.NaN;
       this.lastTrafficRender.x = Number.NaN;
       this.lastLampBulbRender.x = Number.NaN;
@@ -4052,15 +4106,27 @@ export class MainScene extends Phaser.Scene {
           this.missionPickupLead = null;
           this.missionPickupPup = null;
           this.missionSpawnedTrailers = [];
+          const deliveredPup = this.pupTrailer;
+          const deliveredLead = this.trailer;
+          const hadCoupledTrailer = deliveredLead !== null || deliveredPup !== null;
+          if (deliveredPup) {
+            this.decoupleTrailer(true);
+            this.deliveredMissionTrailers.push(deliveredPup);
+          }
+          if (deliveredLead) {
+            this.decoupleTrailer(false);
+            this.deliveredMissionTrailers.push(deliveredLead);
+          }
           this.truck.resetRigidPayload();
           this.syncActiveTruckStateToFleet(true);
           this.parkedTruckManager?.syncWithFleet();
+          const decoupleMsg = hadCoupledTrailer ? ' · Atrelado desacoplado' : '';
           const unlockMsg =
             completed.newlyUnlockedTrucks.length > 0
               ? ` · Novo camião: ${completed.newlyUnlockedTrucks.map((k) => TRUCK_CATALOG[k].name).join(', ')}`
               : '';
           this.setCouplingNotice(
-            `Entrega Rating ${completed.rating}! +${completed.reputationAwarded} rep${unlockMsg}`,
+            `Entrega Rating ${completed.rating}! +${formatEur(completed.payoutEur)} · +${completed.reputationAwarded} rep${decoupleMsg}${unlockMsg}`,
             'success',
             7000,
           );
@@ -4996,6 +5062,18 @@ export class MainScene extends Phaser.Scene {
 
   public getLightPoolStats(): LightPoolStats | null {
     return this.worldLightPools?.getStats() ?? null;
+  }
+
+  public getShadowMode(): ShadowQualityMode {
+    return this.lightOcclusionSystem?.getMode() ?? 'off';
+  }
+
+  public setShadowMode(mode: ShadowQualityMode): void {
+    this.lightOcclusionSystem?.setMode(mode);
+  }
+
+  public getLightOcclusionStats(): LightOcclusionStats | null {
+    return this.lightOcclusionSystem?.getStats() ?? null;
   }
 
   public getMinimapTrafficVehicles(): MinimapTrafficDot[] {
@@ -6150,6 +6228,7 @@ export class MainScene extends Phaser.Scene {
       this.headlightRight?.setVisible(false);
       this.brakeLight?.setVisible(false);
       this.reverseLight?.setVisible(false);
+      this.lightOcclusionSystem?.hideAll();
       return;
     }
 
@@ -6170,11 +6249,21 @@ export class MainScene extends Phaser.Scene {
     const hw = this.truck.width / 2;
     const hl = this.truck.length / 2;
 
-    // 1. Truck Headlights (Phaser 4 ConeLight shaders illuminating terrain/roads/buildings/vehicles)
+    // 1. Truck Headlights (Full 100% Phaser 4 ConeLight shader realism + smooth MULTIPLY 2D raycast shadows)
     const mode = this.truck.headlightMode;
+    const shadowsActive = (this.lightOcclusionSystem?.getMode() ?? 'off') !== 'off' && !this.isEditorMode;
     if (mode === 'off') {
       this.headlightLeft?.setVisible(false).setIntensity(0);
       this.headlightRight?.setVisible(false).setIntensity(0);
+      this.lightOcclusionSystem?.updateHeadlights(
+        this.world.objects,
+        [],
+        [],
+        [],
+        { r, g, b },
+        this.isEditorMode,
+        this.truck.layer,
+      );
     } else {
       const isHigh = mode === 'high';
       const radius = isHigh ? 720 : 420;
@@ -6194,34 +6283,170 @@ export class MainScene extends Phaser.Scene {
       const ry = this.truck.body.position.y + fwdY * frontOffset + rightY * latOffset;
 
       const { left: leftOut, right: rightOut } = getEffectiveHeadlightStates(this.truck.damage, this.time.now);
+      const rayEmitters: HeadlightEmitterSpec[] = [];
 
       if (this.headlightLeft) {
         if (!leftOut.active) {
           this.headlightLeft.setVisible(false).setIntensity(0);
         } else {
+          const leftRadius = radius * (0.62 + 0.38 * leftOut.factor);
+          const leftIntensity = intensity * leftOut.factor;
           this.headlightLeft
             .setVisible(true)
             .setPosition(lx, ly)
-            .setRadius(radius * (0.62 + 0.38 * leftOut.factor))
+            .setRadius(leftRadius)
             .setColor(color)
-            .setIntensity(intensity * leftOut.factor)
+            .setIntensity(leftIntensity)
             .setZ(z)
             .setCone(heading - aimSpread, inner, outer);
+          rayEmitters.push({
+            x: lx,
+            y: ly,
+            heading: heading - aimSpread,
+            innerHalfAngle: inner,
+            halfAngle: outer,
+            radius: leftRadius,
+            z,
+            color,
+            shaderIntensity: leftIntensity,
+            intensity: leftOut.factor,
+            isHighBeam: isHigh,
+          });
         }
       }
       if (this.headlightRight) {
         if (!rightOut.active) {
           this.headlightRight.setVisible(false).setIntensity(0);
         } else {
+          const rightRadius = radius * (0.62 + 0.38 * rightOut.factor);
+          const rightIntensity = intensity * rightOut.factor;
           this.headlightRight
             .setVisible(true)
             .setPosition(rx, ry)
-            .setRadius(radius * (0.62 + 0.38 * rightOut.factor))
+            .setRadius(rightRadius)
             .setColor(color)
-            .setIntensity(intensity * rightOut.factor)
+            .setIntensity(rightIntensity)
             .setZ(z)
             .setCone(heading + aimSpread, inner, outer);
+          rayEmitters.push({
+            x: rx,
+            y: ry,
+            heading: heading + aimSpread,
+            innerHalfAngle: inner,
+            halfAngle: outer,
+            radius: rightRadius,
+            z,
+            color,
+            shaderIntensity: rightIntensity,
+            intensity: rightOut.factor,
+            isHighBeam: isHigh,
+          });
         }
+      }
+
+      if (shadowsActive && this.lightOcclusionSystem) {
+        const dynamicOccluders: DynamicOccluderSpec[] = [];
+        const circleOccluders: CircleOccluderSpec[] = [];
+        const tx = this.truck.body.position.x;
+        const ty = this.truck.body.position.y;
+        const maxDynDist = radius + 240;
+        const maxDynDistSq = maxDynDist * maxDynDist;
+
+        // 1) Active AI traffic vehicles (cars, vans, trucks, police, ambulances on same layer)
+        if (this.trafficSystem) {
+          const aiVehicles = this.trafficSystem.getVehicleOccluders(this.truck.layer, tx, ty, maxDynDist);
+          for (let i = 0; i < aiVehicles.length; i++) {
+            const v = aiVehicles[i];
+            dynamicOccluders.push({
+              id: v.id,
+              x: v.x,
+              y: v.y,
+              w: v.w,
+              h: v.h,
+              angle: v.angle,
+              category: 'vehicle',
+            });
+          }
+        }
+
+        // 2) Loose trailers on same layer
+        const looseTrailers = TrailerManager.getInstance(this).loose;
+        for (let i = 0; i < looseTrailers.length; i++) {
+          const tr = looseTrailers[i];
+          if (tr.layer !== this.truck.layer) continue;
+          const dx = tr.body.position.x - tx;
+          const dy = tr.body.position.y - ty;
+          if (dx * dx + dy * dy > maxDynDistSq) continue;
+          dynamicOccluders.push({
+            id: `dyn_tr_${i}`,
+            x: tr.body.position.x,
+            y: tr.body.position.y,
+            w: tr.width,
+            h: tr.length,
+            angle: tr.body.angle,
+            category: 'vehicle',
+          });
+        }
+
+        // 3) Parked fleet trucks & procedural forest tree trunks (ground layer)
+        if (this.truck.layer === 0) {
+          if (this.parkedTruckManager) {
+            const parked = this.parkedTruckManager.getAll();
+            for (let i = 0; i < parked.length; i++) {
+              const p = parked[i];
+              const dx = p.body.position.x - tx;
+              const dy = p.body.position.y - ty;
+              if (dx * dx + dy * dy > maxDynDistSq) continue;
+              const spec = TRUCK_CATALOG[p.fleet.type];
+              dynamicOccluders.push({
+                id: `dyn_pt_${p.fleet.id}`,
+                x: p.body.position.x,
+                y: p.body.position.y,
+                w: spec?.width ?? 36,
+                h: spec?.length ?? 80,
+                angle: p.body.angle,
+                category: 'vehicle',
+              });
+            }
+          }
+
+          const trunks = this.world.terrain.getTreeTrunksInAABB(
+            tx - maxDynDist,
+            ty - maxDynDist,
+            tx + maxDynDist,
+            ty + maxDynDist,
+          );
+          for (let i = 0; i < trunks.length; i++) {
+            const t = trunks[i];
+            circleOccluders.push({
+              id: t.id,
+              x: t.x,
+              y: t.y,
+              r: Math.max(7, t.r * 1.15),
+              category: 'tree',
+            });
+          }
+        }
+
+        this.lightOcclusionSystem.updateHeadlights(
+          this.world.objects,
+          rayEmitters,
+          dynamicOccluders,
+          circleOccluders,
+          { r, g, b },
+          this.isEditorMode,
+          this.truck.layer,
+        );
+      } else {
+        this.lightOcclusionSystem?.updateHeadlights(
+          this.world.objects,
+          [],
+          [],
+          [],
+          { r, g, b },
+          this.isEditorMode,
+          this.truck.layer,
+        );
       }
     }
 

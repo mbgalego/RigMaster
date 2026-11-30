@@ -541,6 +541,32 @@ export class WorldTerrain {
     return best;
   }
 
+  /** Fast spatial-cell lookup of procedural forest tree trunks inside a world-space AABB (for 2D raycast shadows). */
+  public getTreeTrunksInAABB(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+  ): Array<{ id: string; x: number; y: number; r: number }> {
+    const out: Array<{ id: string; x: number; y: number; r: number }> = [];
+    const scx0 = Math.floor(minX / TRUNK_CELL);
+    const scy0 = Math.floor(minY / TRUNK_CELL);
+    const scx1 = Math.floor(maxX / TRUNK_CELL);
+    const scy1 = Math.floor(maxY / TRUNK_CELL);
+    for (let scy = scy0; scy <= scy1; scy++) {
+      for (let scx = scx0; scx <= scx1; scx++) {
+        const list = this.trunkSubCells.get(`${scx}_${scy}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const t = list[i];
+          if (t.x + t.r < minX || t.x - t.r > maxX || t.y + t.r < minY || t.y - t.r > maxY) continue;
+          out.push({ id: `ptree_${scx}_${scy}_${i}`, x: t.x, y: t.y, r: t.r });
+        }
+      }
+    }
+    return out;
+  }
+
   // ======================================================================
   // ARBITRARY TERRAIN SURFACE PAINTING (freeform strokes + eraser + grip)
   // ======================================================================
