@@ -88,7 +88,7 @@ function rigmasterDevStabilityPlugin(): Plugin {
           }
         }
 
-        // 3. Fast-path static sprite/tile images with clean Content-Type & browser cache
+        // 3. Fast-path static sprite/tile images with ETag/304 & long browser cache
         if (pathname.startsWith('/assets/')) {
           const rel = pathname.slice('/assets/'.length);
           const fullPath = path.resolve(publicAssetsDir, rel);
@@ -97,10 +97,17 @@ function rigmasterDevStabilityPlugin(): Plugin {
           if (mime && fullPath.startsWith(publicAssetsDir + path.sep) && fs.existsSync(fullPath)) {
             const stat = fs.statSync(fullPath);
             if (stat.isFile()) {
+              const etag = `"${Math.floor(stat.mtimeMs).toString(36)}-${stat.size.toString(36)}"`;
+              res.setHeader('ETag', etag);
+              res.setHeader('Cache-Control', 'public, max-age=86400');
+              if (req.headers['if-none-match'] === etag) {
+                res.statusCode = 304;
+                res.end();
+                return;
+              }
               res.statusCode = 200;
               res.setHeader('Content-Type', mime);
               res.setHeader('Content-Length', stat.size);
-              res.setHeader('Cache-Control', 'public, max-age=3600');
               fs.createReadStream(fullPath).pipe(res);
               return;
             }
@@ -118,7 +125,7 @@ function rigmasterDevStabilityPlugin(): Plugin {
             return origSetHeader(name, value);
           }) as typeof res.setHeader;
 
-          if (pathname.startsWith('/src/') && /\.(ts|tsx|js|jsx)$/.test(pathname)) {
+          if (pathname.startsWith('/src/') && /\.(ts|tsx|js|jsx|json)$/.test(pathname)) {
             let wroteChunks = false;
             const origWrite = res.write.bind(res);
             res.write = ((...args: Parameters<typeof res.write>) => {
@@ -192,6 +199,17 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/phaser')) return 'vendor-phaser';
+            if (id.includes('node_modules/lucide-react')) return 'vendor-icons';
+            if (id.includes('node_modules/react')) return 'vendor-react';
+          },
+        },
+      },
     },
     preview: {
       port: 3000,

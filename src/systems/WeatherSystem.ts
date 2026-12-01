@@ -28,10 +28,37 @@ export interface LocalWeatherSample {
   windVx: number;
   windVy: number;
   windSpeedKmh: number;
+  /** Synchronized wind-gust burst strength (0..1) shared by crosswind physics, visual ribbons & HUD. */
+  windGustIntensity: number;
   surfaceGrip: number;
   dominantCondition: WeatherCondition;
   isForcedOverride: boolean;
   dynamicEnabled: boolean;
+}
+
+export interface WindGustSampleInput {
+  windSpeedKmh: number;
+  stormIntensity: number;
+  rainIntensity: number;
+  altitudeM: number;
+  timeSec: number;
+  isDesert?: boolean;
+}
+
+export interface CrosswindVehicleProfile {
+  hasTrailer: boolean;
+  trailerType?: string | null;
+  hasPupTrailer?: boolean;
+  isRigidTruck?: boolean;
+}
+
+export interface CrosswindImpulseInput extends CrosswindVehicleProfile {
+  windVx: number;
+  windVy: number;
+  truckAngleRad: number;
+  vLongPxS: number;
+  windGustIntensity: number;
+  dtSec: number;
 }
 
 type WeatherListener = () => void;
@@ -46,6 +73,87 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   if (edge1 === edge0) return x < edge0 ? 0 : 1;
   const t = clamp01((x - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * Computes a rolling, physically synchronized wind-gust intensity (0..1) from local weather
+ * conditions and simulation time. Calm low-altitude clear weather returns 0; storms, desert
+ * sandstorms, heavy wind speeds, and exposed Serra dos Ventos ridges produce distinct rolling gusts.
+ */
+export function computeWindGustIntensity(input: WindGustSampleInput): number {
+  const stormTerm = clamp01(input.stormIntensity) * 0.96;
+  const precipTerm = clamp01(input.rainIntensity) * (input.isDesert ? 0.86 : 0.42);
+  const speedTerm = smoothstep(32, 64, input.windSpeedKmh) * 0.68;
+  const ridgeTerm = smoothstep(310, 580, input.altitudeM) * 0.46;
+
+  const basePotential = clamp01(Math.max(stormTerm, precipTerm, speedTerm, ridgeTerm));
+  if (basePotential <= 0.02) return 0;
+
+  // Multi-harmonic rolling gust wave: realistic 3–6 s bursts separated by brief lulls
+  const w1 = 0.5 + 0.5 * Math.sin(input.timeSec * 0.85);
+  const w2 = 0.5 + 0.5 * Math.sin(input.timeSec * 2.15 + 1.35);
+  const pulse = Math.pow(w1 * 0.68 + w2 * 0.32, 1.3);
+  const gustEnvelope = 0.32 + 0.68 * pulse;
+  return Math.round(clamp01(basePotential * gustEnvelope) * 1000) / 1000;
+}
+
+/**
+ * Returns the aerodynamic lateral "sail" vulnerability factor (0..1) for a vehicle configuration.
+ * - Solo tractor cab (no trailer, low profile, heavy chassis): 0 (immune to being pushed off-road)
+ * - Rigid truck (fixed box/mixer/tipper body): 0.16 (very subtle nudge only)
+ * - Low/open trailers (flatbed/timber/long cargo): 0.28
+ * - Cylindrical tankers: 0.42
+ * - High-sided box/reefer/container trailers: 0.72
+ * - Double/bitrem rigs: up to 0.92–1.0
+ */
+export function computeCrosswindSailFactor(profile: CrosswindVehicleProfile): number {
+  if (!profile.hasTrailer) {
+    return profile.isRigidTruck ? 0.16 : 0;
+  }
+
+  const t = profile.trailerType ?? 'standard';
+  let baseSail = 0.72;
+  if (t === 'flatbed_heavy' || t === 'long_cargo' || t === 'timber') {
+    baseSail = 0.28;
+  } else if (
+    t === 'tanker_milk' ||
+    t === 'tanker_fuel' ||
+    t === 'tanker_hazmat' ||
+    t === 'bitrem_tanker_lead' ||
+    t === 'bitrem_tanker_pup'
+  ) {
+    baseSail = 0.42;
+  }
+
+  if (profile.hasPupTrailer) {
+    baseSail = Math.min(1.0, baseSail * 1.28);
+  }
+  return Math.round(baseSail * 1000) / 1000;
+}
+
+/**
+ * Computes lateral crosswind velocity delta (px/s) for one frame.
+ * Strictly 0 for solo tractors, slow maneuvers, or weak wind; smooth, counter-steerable
+ * lateral gust push for tall coupled trailers during active gusts.
+ */
+export function computeCrosswindLateralImpulse(input: CrosswindImpulseInput): number {
+  const sailFactor = computeCrosswindSailFactor(input);
+  if (sailFactor <= 0) return 0;
+
+  const gustActive = smoothstep(0.24, 0.92, input.windGustIntensity);
+  if (gustActive <= 0.001) return 0;
+
+  const absSpeed = Math.abs(input.vLongPxS);
+  if (absSpeed < 32) return 0;
+  const speedFactor = smoothstep(32, 135, absSpeed);
+
+  const latX = Math.cos(input.truckAngleRad);
+  const latY = Math.sin(input.truckAngleRad);
+  const windProj = input.windVx * latX + input.windVy * latY;
+
+  const rawAccel = windProj * 0.22 * sailFactor * gustActive * speedFactor;
+  const clampedAccel = Math.max(-20, Math.min(20, rawAccel));
+  return clampedAccel * Math.max(0, Math.min(0.1, input.dtSec));
 }
 
 /**
@@ -98,6 +206,7 @@ export class WeatherSystem {
     windVx: 48,
     windVy: 19,
     windSpeedKmh: 23,
+    windGustIntensity: 0,
     surfaceGrip: 1.0,
     dominantCondition: 'clear',
     isForcedOverride: false,
@@ -250,6 +359,36 @@ export class WeatherSystem {
         lifeSec: 70,
         maxLifeSec: 590,
         seed: 83,
+      },
+      {
+        id: 'storm-arctic-ne',
+        kind: 'storm',
+        x: 21800,
+        y: -700,
+        radiusX: 3000,
+        radiusY: 2200,
+        angle: -0.22,
+        vx: 48,
+        vy: 14,
+        intensity: 0.90,
+        lifeSec: 45,
+        maxLifeSec: 600,
+        seed: 97,
+      },
+      {
+        id: 'storm-desert-se',
+        kind: 'storm',
+        x: 24200,
+        y: 11400,
+        radiusX: 3200,
+        radiusY: 2200,
+        angle: 0.14,
+        vx: 58,
+        vy: 12,
+        intensity: 0.88,
+        lifeSec: 50,
+        maxLifeSec: 600,
+        seed: 109,
       },
     ];
     this.roadWetness = 0;
@@ -429,24 +568,38 @@ export class WeatherSystem {
     timeOfDayHours: number = 12,
     forcedModifier: WeatherModifier = 'clear',
     roadWetnessOverride?: number,
+    biome: string = 'temperate',
   ): LocalWeatherSample {
     const altBoost = smoothstep(260, 560, altitudeM); // Serra dos Ventos alpine microclimate
     const localWindScale = 1 + altBoost * 0.35;
     const windVx = this.windVx * localWindScale;
     const windVy = this.windVy * localWindScale;
     const windSpeedKmh = Math.round(Math.hypot(windVx, windVy) * 0.45);
+    const isDesert = biome === 'desert';
 
     // 1. Forced global overrides from Exam X or Garages / Hubs quick bar
     if (forcedModifier === 'storm') {
+      const stormVx = windVx * 1.65;
+      const stormVy = windVy * 1.65;
+      const baseKmh = Math.round(windSpeedKmh * 1.65);
+      const windGustIntensity = computeWindGustIntensity({
+        windSpeedKmh: baseKmh,
+        stormIntensity: 1,
+        rainIntensity: 1,
+        altitudeM,
+        timeSec: this.elapsedSec,
+        isDesert,
+      });
       return {
         rainIntensity: 1,
         stormIntensity: 1,
         fogDensity: 0.24,
         cloudCover: 1,
         roadWetness: 1,
-        windVx: windVx * 1.65,
-        windVy: windVy * 1.65,
-        windSpeedKmh: Math.round(windSpeedKmh * 1.65),
+        windVx: stormVx,
+        windVy: stormVy,
+        windSpeedKmh: Math.round(baseKmh * (1 + windGustIntensity * 0.42)),
+        windGustIntensity,
         surfaceGrip: 0.40,
         dominantCondition: 'storm',
         isForcedOverride: true,
@@ -454,15 +607,27 @@ export class WeatherSystem {
       };
     }
     if (forcedModifier === 'rain') {
+      const rainVx = windVx * 1.35;
+      const rainVy = windVy * 1.35;
+      const baseKmh = Math.round(windSpeedKmh * 1.35);
+      const windGustIntensity = computeWindGustIntensity({
+        windSpeedKmh: baseKmh,
+        stormIntensity: 0,
+        rainIntensity: 1,
+        altitudeM,
+        timeSec: this.elapsedSec,
+        isDesert,
+      });
       return {
         rainIntensity: 1,
         stormIntensity: 0,
         fogDensity: 0.18,
         cloudCover: 0.92,
         roadWetness: 1,
-        windVx: windVx * 1.35,
-        windVy: windVy * 1.35,
-        windSpeedKmh: Math.round(windSpeedKmh * 1.35),
+        windVx: rainVx,
+        windVy: rainVy,
+        windSpeedKmh: Math.round(baseKmh * (1 + windGustIntensity * 0.35)),
+        windGustIntensity,
         surfaceGrip: 0.45,
         dominantCondition: 'rain',
         isForcedOverride: true,
@@ -479,6 +644,7 @@ export class WeatherSystem {
         windVx: windVx * 0.6,
         windVy: windVy * 0.6,
         windSpeedKmh: Math.round(windSpeedKmh * 0.6),
+        windGustIntensity: 0,
         surfaceGrip: 0.85,
         dominantCondition: 'fog',
         isForcedOverride: true,
@@ -497,6 +663,7 @@ export class WeatherSystem {
         windVx,
         windVy,
         windSpeedKmh,
+        windGustIntensity: 0,
         surfaceGrip: forcedModifier === 'night' ? 0.95 : 1.0,
         dominantCondition: 'clear',
         isForcedOverride: forcedModifier === 'night',
@@ -568,7 +735,16 @@ export class WeatherSystem {
     const stormWindMul = 1 + stormIntensity * 0.65;
     const finalWindVx = windVx * stormWindMul;
     const finalWindVy = windVy * stormWindMul;
-    const finalWindSpeedKmh = Math.round(Math.hypot(finalWindVx, finalWindVy) * 0.45);
+    const baseWindSpeedKmh = Math.round(Math.hypot(finalWindVx, finalWindVy) * 0.45);
+    const windGustIntensity = computeWindGustIntensity({
+      windSpeedKmh: baseWindSpeedKmh,
+      stormIntensity,
+      rainIntensity,
+      altitudeM,
+      timeSec: this.elapsedSec,
+      isDesert,
+    });
+    const finalWindSpeedKmh = Math.round(baseWindSpeedKmh * (1 + windGustIntensity * 0.42));
 
     const wetness =
       roadWetnessOverride !== undefined ? clamp01(roadWetnessOverride) : Math.max(rainIntensity, this.roadWetness);
@@ -601,6 +777,7 @@ export class WeatherSystem {
       windVx: finalWindVx,
       windVy: finalWindVy,
       windSpeedKmh: finalWindSpeedKmh,
+      windGustIntensity,
       surfaceGrip: Math.round(surfaceGrip * 1000) / 1000,
       dominantCondition,
       isForcedOverride: forcedModifier === 'night',
@@ -618,9 +795,10 @@ export class WeatherSystem {
     altitudeM: number,
     timeOfDayHours: number,
     forcedModifier: WeatherModifier,
+    biome: string = 'temperate',
   ): LocalWeatherSample {
     const dt = Math.min(Math.max(dtSec, 0), 0.1);
-    const raw = this.sampleAt(wx, wy, altitudeM, timeOfDayHours, forcedModifier, this.roadWetness);
+    const raw = this.sampleAt(wx, wy, altitudeM, timeOfDayHours, forcedModifier, this.roadWetness, biome);
 
     if (forcedModifier === 'rain' || forcedModifier === 'storm') {
       this.roadWetness = 1;
@@ -645,6 +823,7 @@ export class WeatherSystem {
       timeOfDayHours,
       forcedModifier,
       this.roadWetness,
+      biome,
     );
     this.latestSample = finalSample;
     return finalSample;

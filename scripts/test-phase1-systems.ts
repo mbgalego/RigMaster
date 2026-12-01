@@ -81,13 +81,15 @@ check(
 const garage = GarageSystem.getInstance();
 const hubs = garage.getHubs();
 check(
-  'GarageSystem mantém os 4 hubs originais + Serra dos Ventos (5 hubs) com coordenadas reais em RigWorld',
-  hubs.length === 5 &&
+  'GarageSystem mantém os 4 hubs originais + Serra dos Ventos + Base Ártica + Oásis do Deserto (7 hubs) com coordenadas reais em RigWorld',
+  hubs.length === 7 &&
     garage.getHub('harbor').name === 'Porto Comercial' &&
     garage.getHub('shipyard').name === 'Estaleiro Logístico' &&
     garage.getHub('industrial').name === 'Zona Industrial Sul' &&
     garage.getHub('historic').name === 'Centro Histórico' &&
     garage.getHub('serra').name === 'Serra dos Ventos' &&
+    garage.getHub('arctic').locationWorld.x > 18000 &&
+    garage.getHub('desert').locationWorld.x > 18000 &&
     garage.getHub('serra').locationWorld.x < 0 &&
     garage.getHub('serra').locationWorld.y < 0 &&
     garage.getHub('shipyard').locationWorld.x > 10000 &&
@@ -114,7 +116,8 @@ const starterMissionsSerra = missions.getAvailableMissions('serra');
 check(
   'Carreira inicial (Classe C, Iveco 4×2): só mostra missões elegíveis, oculta CE/H/X/6×4 e bloqueia noturnas fora de 22h–06h',
   starterMissionsHarbor.length === 4 &&
-    starterMissionsShipyard.length === 0 &&
+    starterMissionsShipyard.every((m) => m.requiredLicense === 'C') &&
+    !starterMissionsShipyard.some((m) => m.id === 'shipyard_fuel_supply') &&
     !starterMissionsHistoricDay.some((m) => m.id === 'historic_night_supply') &&
     starterMissionsHistoricNight.some((m) => m.id === 'historic_night_supply') &&
     !starterMissionsHistoricNight.some((m) => m.id === 'historic_bitrem_tanker_adr') &&
@@ -523,8 +526,8 @@ check(
   const allPlaced = dealershipIds.every((v) => placedVariants.has(v));
   const allInEditor = dealershipIds.every((v) => editorVariants.has(v));
   check(
-    '5 Stands com edifícios distintos presentes em rigworld.json (v11) e disponíveis no Editor de Mundo',
-    (rigworldData as { version?: number }).version === 11 && allPlaced && allInEditor,
+    '5 Stands com edifícios distintos presentes em rigworld.json (v12+) e disponíveis no Editor de Mundo',
+    ((rigworldData as { version?: number }).version ?? 0) >= 12 && allPlaced && allInEditor,
     `version=${(rigworldData as { version?: number }).version}, placed=${allPlaced}, editor=${allInEditor}`,
   );
 }

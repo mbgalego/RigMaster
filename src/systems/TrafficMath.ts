@@ -406,6 +406,9 @@ function sampleRoadCenterline(road: RoadData): Array<{ x: number; y: number; w: 
 }
 
 function defaultRoadSpeedLimit(road: RoadData, avgWidth: number): number {
+  if (road.surface === 'ice') return 42;
+  if (road.surface === 'snow') return 62;
+  if (road.surface === 'desert_sand') return 68;
   if (road.surface === 'dirt') return 72;
   if (road.surface === 'cobble') return 84;
   if (avgWidth >= 132) return 156; // highway A1 / main arterial
@@ -2442,6 +2445,16 @@ export type TrafficTimePeriodTag =
   | 'evening_rush'
   | 'evening';
 
+export type TrafficBiomeKind = 'temperate' | 'alpine' | 'snow' | 'desert';
+
+export function isSparseTrafficBiome(biome: TrafficBiomeKind): boolean {
+  return biome === 'snow' || biome === 'desert';
+}
+
+export function isSparseTrafficSurface(surface: RoadSurface): boolean {
+  return surface === 'snow' || surface === 'ice' || surface === 'desert_sand';
+}
+
 export interface TrafficTimeDensityProfile {
   /** Normalized fractional hour in [0, 24). */
   hourOfDay: number;
@@ -2461,6 +2474,10 @@ export interface TrafficTimeDensityProfile {
   commercialWeight: number;
   /** Probability that a spawned police/ambulance unit runs in urgent siren mode. */
   emergencyUrgentChance: number;
+  /** Whether police and ambulance units are allowed to spawn/patrol in this regime. */
+  allowEmergency: boolean;
+  /** Climate/biome context used to scale density. */
+  biome: TrafficBiomeKind;
   /** Semantic time-of-day traffic regime. */
   periodTag: TrafficTimePeriodTag;
 }
@@ -2561,9 +2578,44 @@ export function evaluateTrafficDensityForHour(hourOfDay: number): TrafficTimeDen
     commuterWeight: Number(commuterWeight.toFixed(3)),
     commercialWeight: Number(commercialWeight.toFixed(3)),
     emergencyUrgentChance,
+    allowEmergency: true,
+    biome: 'temperate',
     periodTag: classifyTrafficPeriod(safeHour),
   };
 }
 
+/**
+ * Biome-aware AI traffic density evaluator:
+ * - Main island ('temperate') & 'alpine' retain the full 24h urban-regional curve.
+ * - Remote frontier biomes ('snow' & 'desert') have ultra-sparse traffic (1–3 vehicles
+ *   across the entire streaming bubble, wide highway spacing) and ZERO emergency units.
+ */
+export function evaluateTrafficDensityForBiome(
+  hourOfDay: number,
+  biome: TrafficBiomeKind = 'temperate',
+): TrafficTimeDensityProfile {
+  const base = evaluateTrafficDensityForHour(hourOfDay);
+  if (!isSparseTrafficBiome(biome)) {
+    return { ...base, biome };
+  }
 
+  // Ultra-sparse frontier traffic: 1 at late night, 2 midday, max 3 during peak hours
+  const targetMaxVehicles = Math.max(1, Math.min(3, Math.round(1 + base.densityFactor * 2)));
+  const initialSeedVehicles = Math.max(1, Math.min(targetMaxVehicles, Math.round(targetMaxVehicles * 0.65)));
+  const spawnIntervalSec = Number(Math.max(3.6, base.spawnIntervalSec * 3.8).toFixed(2));
+  const minSpawnClearancePx = Math.max(680, Math.round(base.minSpawnClearancePx * 3.2));
 
+  return {
+    ...base,
+    biome,
+    densityFactor: Number((base.densityFactor * 0.12).toFixed(4)),
+    targetMaxVehicles,
+    initialSeedVehicles,
+    spawnIntervalSec,
+    minSpawnClearancePx,
+    commuterWeight: 0.35,
+    commercialWeight: 0.65,
+    emergencyUrgentChance: 0,
+    allowEmergency: false,
+  };
+}

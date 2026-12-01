@@ -39,15 +39,21 @@ import {
   applyTrailerAndCargoImpact,
   applyTruckImpactDamage,
   computeNormalImpactSpeedPxS,
+  computeSurfaceCargoWearRate,
   createCleanRearLightsDamage,
   createCleanTruckDamage,
   impactSpeedPxSToG,
   isTruckDamageAt100,
   localizeImpact,
 } from '../src/systems/DamageSystem';
-import { WeatherSystem } from '../src/systems/WeatherSystem';
+import {
+  WeatherSystem,
+  computeWindGustIntensity,
+  computeCrosswindSailFactor,
+  computeCrosswindLateralImpulse,
+} from '../src/systems/WeatherSystem';
 import { TimeOfDaySystem } from '../src/systems/TimeOfDaySystem';
-import { MissionSystem } from '../src/systems/MissionSystem';
+import { MissionSystem, getMissionBiomeAdvisories } from '../src/systems/MissionSystem';
 import { GarageSystem } from '../src/systems/GarageSystem';
 import {
   isOccludingWorldObject,
@@ -80,7 +86,11 @@ import {
 import { SaveManager, SAVE_KEYS, PREFERENCE_KEYS, SAVE_SCHEMA_VERSION } from '../src/systems/SaveManager';
 import { GpsSystem } from '../src/systems/GpsSystem';
 import { SCHOOL_TRUCK_LIST } from '../src/systems/SchoolTruckCatalog';
-import { TRUCK_CATALOG } from '../src/systems/TruckCatalog';
+import {
+  TRUCK_CATALOG,
+  computeEffectiveTruckStats,
+  DEFAULT_TRUCK_UPGRADES,
+} from '../src/systems/TruckCatalog';
 import {
   findClearExamDockPlacement,
   obbIntersects,
@@ -93,8 +103,11 @@ import {
   evaluateEmergencyOvertake,
   evaluateIntersectionRightOfWay,
   evaluateTrafficControls,
+  evaluateTrafficDensityForBiome,
   evaluateTrafficDensityForHour,
   evaluateWideTurnYield,
+  isSparseTrafficBiome,
+  isSparseTrafficSurface,
   type JunctionGroup,
   type TrafficWorldObjectLike,
 } from '../src/systems/TrafficMath';
@@ -112,6 +125,34 @@ import {
   shouldEnableWebGLLighting,
 } from '../src/systems/LightingController';
 import { isDomInputElement } from '../src/hooks/useKeyboardShortcuts';
+import { CREATE_CATALOG } from '../src/data/editorCatalog';
+import {
+  AUDIO_CATALOG,
+  AUDIO_CATALOG_MAP,
+  ENGINE_RPM_BANDS,
+  computeDieselRpm,
+  computeGearRpmNorm,
+  computeRpmBandWeights,
+  computeVirtualGear,
+  parseAudioManifest,
+} from '../src/systems/AudioCatalog';
+import {
+  ROOF_DETAIL_ORDER,
+  SPRITE_FLIP_ORDER,
+  SPRITE_SHADOW_ORDER,
+  SPRITE_TONE_ORDER,
+  blendRgbTint,
+  cycleRoofDetail,
+  cycleSpriteFlip,
+  cycleSpriteShadow,
+  cycleSpriteTone,
+  hasCustomSpriteStyle,
+  pickRandomSpriteStyle,
+  readSpriteVisualStyle,
+  supportsRoofDetail,
+  supportsSpriteVisualStyle,
+  writeSpriteVisualStyle,
+} from '../src/systems/SpriteStylePresets';
 import fs from 'fs';
 
 let failures = 0;
@@ -461,7 +502,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   check(
     'GarageSystem: survives malformed JSON in localStorage with valid default hubs',
-    freshGarage.getHubs().length === 5 && freshGarage.getActiveModifier() === 'clear',
+    freshGarage.getHubs().length === 7 && freshGarage.getActiveModifier() === 'clear',
   );
   check(
     'LicenseSystem: filters invalid entries from localStorage without crashing',
@@ -1926,6 +1967,587 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       !isDomInputElement(fakeEl('DIV', false)) &&
       !isDomInputElement(null),
     'checked INPUT/TEXTAREA/SELECT/contentEditable/DIV/null',
+  );
+  // Garden & Port/Ferry objects: light occlusion + editor catalog + terrain brush palette
+  const gardenTreeOcc = extractWorldObjectOccluder({
+    id: 'gt_1', type: 'garden_tree', variant: 'jacaranda', x: 100, y: 100, w: 144, h: 144, angle: 0,
+  });
+  const fountainOcc = extractWorldObjectOccluder({
+    id: 'gf_1', type: 'garden_fountain', variant: 'octagonal', x: 300, y: 100, w: 156, h: 156, angle: 0,
+  });
+  const boardingOcc = extractWorldObjectOccluder({
+    id: 'fp_1', type: 'ferry_pedestrian_boarding', variant: 'covered_pier', x: 500, y: 100, w: 220, h: 56, angle: 0,
+  });
+  check(
+    'LightOcclusionMath: garden_tree (trunk-only), garden_fountain, and ferry_pedestrian_boarding occlude while drivable ramps/staging/flowerbeds do not',
+    gardenTreeOcc !== null &&
+      gardenTreeOcc.category === 'tree' &&
+      gardenTreeOcc.vertices.length === 6 &&
+      fountainOcc !== null &&
+      fountainOcc.vertices.length === 8 &&
+      boardingOcc !== null &&
+      boardingOcc.occludeRoof === true &&
+      !isOccludingWorldObject({ type: 'garden_flowerbed', variant: 'roses_rect' }) &&
+      !isOccludingWorldObject({ type: 'ferry_vehicle_ramp', variant: 'roro_heavy' }) &&
+      !isOccludingWorldObject({ type: 'ferry_staging_area', variant: 'trucks_4' }),
+    `treeVerts=${gardenTreeOcc?.vertices.length}, fountainVerts=${fountainOcc?.vertices.length}, boardingRoof=${boardingOcc?.occludeRoof}`,
+  );
+
+  const jardimCat = CREATE_CATALOG.find((c) => c.id === 'jardim');
+  const portoCat = CREATE_CATALOG.find((c) => c.id === 'porto');
+  const jardimTypes = new Set(jardimCat?.items.map((i) => i.spec.type) ?? []);
+  const portoTypes = new Set(portoCat?.items.map((i) => i.spec.type) ?? []);
+  check(
+    'EditorCatalog: Jardim and Porto / Ferry categories expose all requested garden and port props',
+    Boolean(jardimCat) &&
+      Boolean(portoCat) &&
+      jardimTypes.has('garden_bench') &&
+      jardimTypes.has('garden_fountain') &&
+      jardimTypes.has('garden_playground') &&
+      jardimTypes.has('garden_flowerbed') &&
+      jardimTypes.has('garden_tree') &&
+      portoTypes.has('ferry_pedestrian_boarding') &&
+      portoTypes.has('ferry_vehicle_ramp') &&
+      portoTypes.has('ferry_staging_area') &&
+      portoTypes.has('mooring_bollard') &&
+      portoTypes.has('quay_fender') &&
+      (portoCat?.items.some((i) => i.spec.type === 'building' && i.spec.variant === 'port_office') ?? false),
+    `jardimItems=${jardimCat?.items.length ?? 0}, portoItems=${portoCat?.items.length ?? 0}`,
+  );
+
+  const terrainSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+  check(
+    'WorldTerrain: terrain paint catalog removes flower_garden brush and adds water depths & forest gradients',
+    !terrainSrc.includes("id: 'flower_garden'") &&
+      terrainSrc.includes("id: 'water_shallow'") &&
+      terrainSrc.includes("id: 'water_deep'") &&
+      terrainSrc.includes("id: 'forest_alpine'") &&
+      terrainSrc.includes("id: 'forest_floor'") &&
+      terrainSrc.includes("id: 'concrete_port'") &&
+      terrainSrc.includes("r.material === 'flower_garden' ? 'city_garden'"),
+    'verified water_shallow/water_deep/forest_alpine/forest_floor/concrete_port + legacy flower_garden migration',
+  );
+
+  // AudioCatalog: manifest parsing, checklist parity, 12 live truck MP3 assets & 6-speed gearbox + RPM crossfade
+  const manifestJson = JSON.parse(fs.readFileSync('public/assets/audio/audio-manifest.json', 'utf8'));
+  const defaultManifestResolved = parseAudioManifest(manifestJson);
+  const configuredAudioUrls = Object.values(defaultManifestResolved).filter((v): v is string => typeof v === 'string');
+  const allConfiguredAudioFilesExist =
+    configuredAudioUrls.length === 12 &&
+    configuredAudioUrls.every((u) => fs.existsSync(`public${u}`));
+  const customManifestResolved = parseAudioManifest({
+    sounds: {
+      engine_idle: 'engine/engine_idle.ogg',
+      trailer_couple: '/assets/audio/sfx/couple.mp3',
+      gear_shift_up: null,
+      unknown_id: 'sfx/ignore.ogg',
+      horn_truck: '../escape.ogg',
+    },
+  });
+  const checklistMd = fs.readFileSync('AUDIO_CHECKLIST.md', 'utf8');
+  const allIdsInChecklist = AUDIO_CATALOG.every((s) => checklistMd.includes(`\`${s.id}\``));
+
+  const gIdle = computeVirtualGear(0, false, false, 0);
+  const gRev = computeVirtualGear(8, true, true, 1);
+  const g1 = computeVirtualGear(10, false, true, 0);
+  const g2 = computeVirtualGear(18, false, true, g1);
+  // Hysteresis: staying in 2nd at 12 km/h (between DOWNSHIFT 9 and UPSHIFT 14) must NOT chatter back to 1st
+  const g2Hold = computeVirtualGear(12, false, false, g2);
+  const g1Down = computeVirtualGear(8, false, false, g2);
+  const rpmMid = computeGearRpmNorm(20, 2, true);
+
+  const idleRpm = computeDieselRpm(0, 0, 0, false);
+  const cruiseRpm = computeDieselRpm(0.55, 52, 4, true);
+  const highLoadRpm = computeDieselRpm(0.98, 86, 6, true);
+  const mixMid = computeRpmBandWeights(1750, ENGINE_RPM_BANDS);
+  const activeMidBands = mixMid.filter((m) => m.weight > 0.001);
+  const midEnergySum = mixMid.reduce((acc, m) => acc + m.weight * m.weight, 0);
+  const mixIdle = computeRpmBandWeights(520, ENGINE_RPM_BANDS);
+  const mixTop = computeRpmBandWeights(3700, ENGINE_RPM_BANDS);
+
+  check(
+    'AudioCatalog: manifest wires all 12 live truck MP3s (diesel + horn + reverse), balanced engine gains, AUDIO_CHECKLIST parity & RPM crossfade',
+    AUDIO_CATALOG.length === 31 &&
+      allConfiguredAudioFilesExist &&
+      Boolean(defaultManifestResolved.engine_start) &&
+      Boolean(defaultManifestResolved.engine_stop) &&
+      Boolean(defaultManifestResolved.engine_exhaust_idle) &&
+      Boolean(defaultManifestResolved.reverse_beep) &&
+      Boolean(defaultManifestResolved.horn_truck) &&
+      ENGINE_RPM_BANDS.every((b) => Boolean(defaultManifestResolved[b.id]) && AUDIO_CATALOG_MAP[b.id].defaultGain <= 0.15) &&
+      AUDIO_CATALOG_MAP.engine_exhaust_idle.defaultGain <= 0.1 &&
+      customManifestResolved.engine_idle === '/assets/audio/engine/engine_idle.ogg' &&
+      customManifestResolved.trailer_couple === '/assets/audio/sfx/couple.mp3' &&
+      customManifestResolved.gear_shift_up === undefined &&
+      customManifestResolved.horn_truck === undefined &&
+      allIdsInChecklist &&
+      gIdle === 0 &&
+      gRev === -1 &&
+      g1 === 1 &&
+      g2 === 2 &&
+      g2Hold === 2 &&
+      g1Down === 1 &&
+      rpmMid > 0.2 &&
+      rpmMid <= 1 &&
+      idleRpm >= 500 &&
+      idleRpm <= 600 &&
+      cruiseRpm > idleRpm &&
+      highLoadRpm >= 3400 &&
+      activeMidBands.length === 2 &&
+      activeMidBands[0].id === 'engine_rpm_1500' &&
+      activeMidBands[1].id === 'engine_rpm_2000' &&
+      Math.abs(midEnergySum - 1) < 0.001 &&
+      mixIdle[0].weight > 0.9 &&
+      mixTop[mixTop.length - 1].weight === 1,
+    `slots=${AUDIO_CATALOG.length}, mp3s=${configuredAudioUrls.length}, rpmGain=${AUDIO_CATALOG_MAP.engine_rpm_2000.defaultGain}, energy=${midEnergySum.toFixed(3)}`,
+  );
+
+  // SpriteRegistry: every registered sprite URL in AVAILABLE_SPRITES and UI sprite maps must physically exist on disk (0 404s)
+  const spriteRegSrc = fs.readFileSync('src/systems/SpriteRegistry.ts', 'utf8');
+  const spriteUrls = [...spriteRegSrc.matchAll(/url:\s*'(\/assets\/sprites\/[^']+)'/g)].map((m) => m[1]);
+  const allReferencedSpriteUrls = [...spriteRegSrc.matchAll(/'(\/assets\/sprites\/[^']+)'/g)].map((m) => m[1]);
+  const missingSprites = allReferencedSpriteUrls.filter((u) => !fs.existsSync(`public${u}`));
+  const requiredNewSprites = [
+    '/assets/sprites/buildings/port_office.webp',
+    '/assets/sprites/props/tree_jacaranda.webp',
+    '/assets/sprites/props/tree_willow.webp',
+    '/assets/sprites/props/tree_cherry.webp',
+    '/assets/sprites/props/tree_palm.webp',
+    '/assets/sprites/props/tree_cypress.webp',
+    '/assets/sprites/props/garden_tree_base.webp',
+    '/assets/sprites/props/garden_fountain_round.webp',
+    '/assets/sprites/props/garden_fountain_octagonal.webp',
+    '/assets/sprites/props/garden_playground_classic.webp',
+    '/assets/sprites/props/garden_playground_mini.webp',
+    '/assets/sprites/props/garden_flowerbed_roses.webp',
+    '/assets/sprites/props/garden_flowerbed_lavender.webp',
+    '/assets/sprites/props/garden_flowerbed_mixed_round.webp',
+    '/assets/sprites/props/garden_flowerbed_sunflower.webp',
+    '/assets/sprites/props/garden_flowerbed_parterre.webp',
+    '/assets/sprites/props/garden_bench_wood.webp',
+    '/assets/sprites/props/garden_bench_stone.webp',
+    '/assets/sprites/props/garden_bench_picnic.webp',
+    '/assets/sprites/props/ferry_boarding_covered.webp',
+    '/assets/sprites/props/ferry_boarding_gangway.webp',
+    '/assets/sprites/props/ferry_ramp_heavy.webp',
+    '/assets/sprites/props/ferry_ramp_double.webp',
+    '/assets/sprites/props/ferry_staging_trucks.webp',
+    '/assets/sprites/props/ferry_staging_mixed.webp',
+    '/assets/sprites/props/mooring_bollard_single.webp',
+    '/assets/sprites/props/mooring_bollard_single_alt.webp',
+    '/assets/sprites/props/mooring_bollard_double.webp',
+    '/assets/sprites/props/mooring_bollard_row.webp',
+    '/assets/sprites/props/quay_fender_tires_strip.webp',
+    '/assets/sprites/props/quay_fender_tires_cluster.webp',
+    '/assets/sprites/props/quay_fender_rubber_block.webp',
+  ];
+  const requiredBiomeSprites = [
+    '/assets/sprites/tiles/terrain_snow.webp',
+    '/assets/sprites/tiles/road_snow.webp',
+    '/assets/sprites/tiles/road_ice.webp',
+    '/assets/sprites/tiles/terrain_desert_dunes.webp',
+    '/assets/sprites/tiles/terrain_desert_mesa.webp',
+    '/assets/sprites/props/pine_snow_1.webp',
+    '/assets/sprites/props/pine_snow_2.webp',
+    '/assets/sprites/props/desert_rock_cactus.webp',
+    '/assets/sprites/props/desert_oasis_palms.webp',
+    '/assets/sprites/buildings/arctic_outpost.webp',
+    '/assets/sprites/buildings/desert_outpost.webp',
+  ];
+  const allNewRegistered =
+    requiredNewSprites.every((u) => spriteUrls.includes(u)) &&
+    requiredBiomeSprites.every((u) => spriteUrls.includes(u));
+  const criticalBlockMatch = spriteRegSrc.match(/BASE_CRITICAL_SPRITE_KEYS[\s\S]*?\] as const;/);
+  const criticalKeyCount = criticalBlockMatch ? (criticalBlockMatch[0].match(/'[a-z0-9_]+'/g) ?? []).length : 999;
+  const noStalePngs = !allReferencedSpriteUrls.some((u) => u.endsWith('.png'));
+  check(
+    'SpriteRegistry: all WebP sprites exist on disk (0 404s, 0 stale PNGs) and Tier-1 critical boot pack stays lean (< 65 assets)',
+    spriteUrls.length >= 140 &&
+      missingSprites.length === 0 &&
+      allNewRegistered &&
+      noStalePngs &&
+      criticalKeyCount >= 40 &&
+      criticalKeyCount < 65,
+    `total=${spriteUrls.length}, allRefs=${allReferencedSpriteUrls.length}, missing=${missingSprites.length}, critical=${criticalKeyCount}, noStalePngs=${noStalePngs}`,
+  );
+
+  // Tripled-Map Snow/Ice & Desert Biome Expansion checks
+  const rawWorldExp = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+    version: number;
+    worldMinX: number;
+    worldMinY: number;
+    worldW: number;
+    worldH: number;
+    roads: Array<{ id: string; surface: string; points: Array<{ x: number; y: number; w: number }> }>;
+    objects: Array<{ id: string; type: string; variant?: string; x: number; y: number }>;
+  };
+  const rnExp = new RoadNetwork();
+  rnExp.fromJSON(rawWorldExp.roads);
+  const hasSnowRoad = rawWorldExp.roads.some((r) => r.surface === 'snow');
+  const hasIceRoad = rawWorldExp.roads.some((r) => r.surface === 'ice');
+  const hasDesertRoad = rawWorldExp.roads.some((r) => r.surface === 'desert_sand');
+  const iceRoadSurf = rnExp.surfaceAt(21400, 1250, 0);
+  const snowRoadSurf = rnExp.surfaceAt(20100, -960, 0);
+  const desertRoadSurf = rnExp.surfaceAt(19600, 8250, 0);
+  const worldSpanArea = (rawWorldExp.worldW - rawWorldExp.worldMinX) * (rawWorldExp.worldH - rawWorldExp.worldMinY);
+  const origSpanArea = (13824 - -6144) * (10240 - -5120);
+  const hasArcticAndDesertHubs =
+    rawWorldExp.objects.some((o) => o.id === 'wo_arctic_hq') &&
+    rawWorldExp.objects.some((o) => o.id === 'wo_desert_hq') &&
+    rawWorldExp.objects.some((o) => o.id === 'wo_arctic_garage') &&
+    rawWorldExp.objects.some((o) => o.id === 'wo_desert_garage');
+
+  check(
+    'BiomeExpansion: rigworld.json triples map bounds with connected Snow, Ice & Desert Sand roads and Arctic/Desert hubs',
+    rawWorldExp.version >= 12 &&
+      worldSpanArea > origSpanArea * 2.4 &&
+      hasSnowRoad &&
+      hasIceRoad &&
+      hasDesertRoad &&
+      iceRoadSurf === 'ice' &&
+      snowRoadSurf === 'snow' &&
+      desertRoadSurf === 'desert_sand' &&
+      SURFACE_GRIP.ice < 0.25 &&
+      hasArcticAndDesertHubs,
+    `ver=${rawWorldExp.version}, areaRatio=${(worldSpanArea / origSpanArea).toFixed(2)}x, surf=(${snowRoadSurf}/${iceRoadSurf}/${desertRoadSurf})`,
+  );
+
+  const stockStats = computeEffectiveTruckStats('iveco_daily_4x2', { ...DEFAULT_TRUCK_UPGRADES });
+  const chainsStats = computeEffectiveTruckStats('iveco_daily_4x2', {
+    ...DEFAULT_TRUCK_UPGRADES,
+    snowChainsMounted: true,
+  });
+  const studdedStats = computeEffectiveTruckStats('iveco_daily_4x2', {
+    ...DEFAULT_TRUCK_UPGRADES,
+    tires: 'studded_chains',
+  });
+  const mudSandStats = computeEffectiveTruckStats('iveco_daily_4x2', {
+    ...DEFAULT_TRUCK_UPGRADES,
+    tires: 'offroad_mud',
+    desertCooling: true,
+  });
+
+  const repExp = ReputationSystem.getInstance();
+  repExp.setGameMode('career');
+  repExp.addMoney(20_000);
+  const activeId = repExp.getActiveTruck().id;
+  const buyChainsRes = repExp.purchaseSnowChainsKit(activeId);
+  const mountChainsRes = repExp.setSnowChainsMounted(activeId, true);
+  const buyCoolRes = repExp.purchaseOrToggleDesertCoolingKit(activeId);
+
+  check(
+    'BiomeExpansion: ice tires/snow chains restore glacial traction, offroad tires excel in sand & ReputationSystem persists kits',
+    stockStats.iceGrip <= 0.20 &&
+      chainsStats.iceGrip >= 0.85 &&
+      studdedStats.iceGrip >= 0.90 &&
+      chainsStats.asphaltGrip < stockStats.asphaltGrip &&
+      mudSandStats.sandGrip >= 0.95 &&
+      mudSandStats.desertCooling === true &&
+      buyChainsRes.ok &&
+      mountChainsRes.ok &&
+      Boolean(repExp.getActiveTruck().upgrades.snowChainsMounted) &&
+      buyCoolRes.ok &&
+      buyCoolRes.active,
+    `iceGrip=(stock:${stockStats.iceGrip}, chains:${chainsStats.iceGrip}, studded:${studdedStats.iceGrip}), sandGrip=${mudSandStats.sandGrip}`,
+  );
+
+  const cityRush = evaluateTrafficDensityForBiome(18.0, 'temperate');
+  const snowRush = evaluateTrafficDensityForBiome(18.0, 'snow');
+  const snowNight = evaluateTrafficDensityForBiome(3.0, 'snow');
+  const desertRush = evaluateTrafficDensityForBiome(18.0, 'desert');
+  const desertMidday = evaluateTrafficDensityForBiome(12.0, 'desert');
+
+  check(
+    'TrafficMath: Snow & Desert biomes enforce ultra-sparse traffic (1..3 vehicles, wide spacing) and disable emergency units',
+    cityRush.targetMaxVehicles >= 28 &&
+      cityRush.allowEmergency === true &&
+      snowRush.targetMaxVehicles <= 3 &&
+      snowNight.targetMaxVehicles === 1 &&
+      desertRush.targetMaxVehicles <= 3 &&
+      desertMidday.targetMaxVehicles <= 2 &&
+      snowRush.allowEmergency === false &&
+      desertRush.allowEmergency === false &&
+      snowRush.emergencyUrgentChance === 0 &&
+      desertRush.emergencyUrgentChance === 0 &&
+      snowRush.minSpawnClearancePx >= 680 &&
+      desertRush.minSpawnClearancePx >= 680 &&
+      isSparseTrafficBiome('snow') &&
+      isSparseTrafficBiome('desert') &&
+      !isSparseTrafficBiome('temperate') &&
+      isSparseTrafficSurface('snow') &&
+      isSparseTrafficSurface('ice') &&
+      isSparseTrafficSurface('desert_sand') &&
+      !isSparseTrafficSurface('asphalt'),
+    `city18h=${cityRush.targetMaxVehicles}, snow18h=${snowRush.targetMaxVehicles}, snow03h=${snowNight.targetMaxVehicles}, desert12h=${desertMidday.targetMaxVehicles}, emerg=(${snowRush.allowEmergency}/${desertRush.allowEmergency})`,
+  );
+
+  // Surface cargo wear fix: Desert sand, Snow & Ice roads must NOT damage cargo at normal driving speeds
+  const desertStock55Kmh = computeSurfaceCargoWearRate('desert_sand', 135, 2.6, stockStats);
+  const desertOffroad80Kmh = computeSurfaceCargoWearRate('desert_sand', 196, 2.6, mudSandStats);
+  const desertStockOverspeed = computeSurfaceCargoWearRate('desert_sand', 200, 2.6, stockStats);
+  const snowNormal = computeSurfaceCargoWearRate('snow', 150, 2.6, stockStats);
+  const iceNormal = computeSurfaceCargoWearRate('ice', 120, 2.6, studdedStats);
+  const trueOffroadFast = computeSurfaceCargoWearRate('offroad', 140, 2.6, stockStats);
+
+  check(
+    'DamageSystem: desert_sand, snow & ice roads cause zero cargo damage at normal speeds while true off-road still penalizes',
+    desertStock55Kmh === 0 &&
+      desertOffroad80Kmh === 0 &&
+      desertStockOverspeed > 0 &&
+      snowNormal === 0 &&
+      iceNormal === 0 &&
+      trueOffroadFast > 0,
+    `desert55=${desertStock55Kmh}, desertOff80=${desertOffroad80Kmh}, desertOver=${desertStockOverspeed.toFixed(2)}, snow=${snowNormal}, offroad=${trueOffroadFast}`,
+  );
+
+  // Mission biome equipment advisories
+  const arcticWarn = getMissionBiomeAdvisories(
+    { originHub: 'shipyard', targetHub: 'arctic' },
+    { ...DEFAULT_TRUCK_UPGRADES },
+    false,
+    false,
+  );
+  const arcticAction = getMissionBiomeAdvisories(
+    { originHub: 'shipyard', targetHub: 'arctic' },
+    { ...DEFAULT_TRUCK_UPGRADES, snowChainsMounted: false },
+    true,
+    false,
+  );
+  const arcticReady = getMissionBiomeAdvisories(
+    { originHub: 'shipyard', targetHub: 'arctic' },
+    { ...DEFAULT_TRUCK_UPGRADES, snowChainsMounted: true },
+    true,
+    false,
+  );
+  const desertWarn = getMissionBiomeAdvisories(
+    { originHub: 'industrial', targetHub: 'desert' },
+    { ...DEFAULT_TRUCK_UPGRADES },
+    false,
+    false,
+  );
+  const desertReady = getMissionBiomeAdvisories(
+    { originHub: 'industrial', targetHub: 'desert' },
+    { ...DEFAULT_TRUCK_UPGRADES, tires: 'offroad_mud', desertCooling: true },
+    false,
+    true,
+  );
+  const transcontinental = getMissionBiomeAdvisories(
+    { originHub: 'arctic', targetHub: 'desert' },
+    { ...DEFAULT_TRUCK_UPGRADES },
+    false,
+    false,
+  );
+  const urbanNone = getMissionBiomeAdvisories(
+    { originHub: 'harbor', targetHub: 'industrial' },
+    { ...DEFAULT_TRUCK_UPGRADES },
+    false,
+    false,
+  );
+
+  check(
+    'MissionSystem: getMissionBiomeAdvisories informs Snow Chains, Desert Tires & Cooling accurately for Arctic/Desert routes',
+    arcticWarn.length === 1 &&
+      arcticWarn[0].status === 'warning' &&
+      arcticWarn[0].action === 'workshop' &&
+      arcticAction[0].status === 'action_needed' &&
+      arcticAction[0].action === 'mount_chains' &&
+      arcticReady[0].status === 'ready' &&
+      desertWarn.length === 2 &&
+      desertWarn.every((a) => a.status === 'warning' && a.action === 'workshop') &&
+      desertReady.length === 2 &&
+      desertReady.every((a) => a.status === 'ready') &&
+      transcontinental.length === 3 &&
+      urbanNone.length === 0,
+    `arctic=(${arcticWarn[0].status}/${arcticAction[0].status}/${arcticReady[0].status}), desert=(${desertWarn.length}/${desertReady.every((a) => a.status === 'ready')}), trans=${transcontinental.length}`,
+  );
+
+  // Southern Downtown New York District & 9 Top-Down Skyscraper/Urban Building Sprites
+  const downtownVariants = [
+    'skyscraper_glass',
+    'skyscraper_artdeco',
+    'skyscraper_twin',
+    'skyscraper_helipad',
+    'downtown_office_midrise',
+    'downtown_commercial_block',
+    'downtown_apartments_2',
+    'downtown_office_modern',
+    'downtown_library',
+  ];
+  const downtownCat = CREATE_CATALOG.find((c) => c.id === 'downtown');
+  const dtEditorVariants = new Set((downtownCat?.items ?? []).map((it) => it.spec.variant));
+  const dtWorldBuildings = rawWorldExp.objects.filter(
+    (o) => o.type === 'building' && o.x >= 1600 && o.x <= 12400 && o.y >= 9800,
+  );
+  const dtWorldVariantSet = new Set(dtWorldBuildings.map((o) => o.variant));
+  const dtRoads = rawWorldExp.roads.filter((r) =>
+    r.points.some((p) => p.x >= 2000 && p.x <= 11000 && p.y >= 10500),
+  );
+  const dtSpritesOnDisk = downtownVariants.every((v) =>
+    fs.existsSync(`public/assets/sprites/buildings/${v}.webp`),
+  );
+
+  check(
+    'DowntownExpansion: Southern NY Downtown district has connected grid, 100+ buildings, and all 9 top-down building sprites in Editor',
+    rawWorldExp.version >= 14 &&
+      rawWorldExp.worldH >= 19000 &&
+      dtRoads.length >= 12 &&
+      dtWorldBuildings.length >= 100 &&
+      dtSpritesOnDisk &&
+      downtownVariants.every((v) => dtEditorVariants.has(v) && dtWorldVariantSet.has(v)),
+    `ver=${rawWorldExp.version}, worldH=${rawWorldExp.worldH}, dtRoads=${dtRoads.length}, dtBldgs=${dtWorldBuildings.length}, sprites=${dtSpritesOnDisk}`,
+  );
+
+  // SpriteStylePresets: cycling, sparse params serialization, RGB tint multiply & eligibility
+  let f = readSpriteVisualStyle(undefined).flip;
+  for (let i = 0; i < SPRITE_FLIP_ORDER.length; i++) f = cycleSpriteFlip(f);
+  let t = readSpriteVisualStyle(undefined).tone;
+  for (let i = 0; i < SPRITE_TONE_ORDER.length; i++) t = cycleSpriteTone(t);
+  let s = readSpriteVisualStyle(undefined).shadow;
+  for (let i = 0; i < SPRITE_SHADOW_ORDER.length; i++) s = cycleSpriteShadow(s);
+  let r = readSpriteVisualStyle(undefined).roofDetail;
+  for (let i = 0; i < ROOF_DETAIL_ORDER.length; i++) r = cycleRoofDetail(r);
+
+  const styledParams = writeSpriteVisualStyle({ existing: 1 }, { flip: 'hv', tone: 'bronze', shadow: 'tower', roofDetail: 'solar' });
+  const parsedStyle = readSpriteVisualStyle(styledParams);
+  const resetParams = writeSpriteVisualStyle(styledParams, { flip: 'none', tone: 'default', shadow: 'auto', roofDetail: 'none' });
+  const randStyle = pickRandomSpriteStyle(true, parsedStyle, () => 0.25);
+  const blended = blendRgbTint(0x808080, 0x80ff00);
+
+  check(
+    'SpriteStylePresets: full cycle wrap-around, sparse params cleanup, tint blending & eligibility work across world sprites',
+    f === 'none' &&
+      t === 'default' &&
+      s === 'auto' &&
+      r === 'none' &&
+      parsedStyle.flip === 'hv' &&
+      parsedStyle.tone === 'bronze' &&
+      parsedStyle.shadow === 'tower' &&
+      parsedStyle.roofDetail === 'solar' &&
+      hasCustomSpriteStyle(parsedStyle) &&
+      resetParams?.existing === 1 &&
+      !('spriteFlip' in (resetParams ?? {})) &&
+      !('spriteTone' in (resetParams ?? {})) &&
+      !hasCustomSpriteStyle(readSpriteVisualStyle(resetParams)) &&
+      supportsSpriteVisualStyle('building') &&
+      supportsSpriteVisualStyle('garden_fountain') &&
+      supportsSpriteVisualStyle('pine_tree') &&
+      !supportsSpriteVisualStyle('hub_sign') &&
+      supportsRoofDetail('building', 'skyscraper_glass') &&
+      !supportsRoofDetail('building', 'crop_field') &&
+      randStyle.flip !== parsedStyle.flip &&
+      randStyle.tone !== parsedStyle.tone &&
+      blended === 0x408000,
+    `cycles=ok, sparseReset=${Object.keys(resetParams ?? {}).join(',')}, blend=0x${blended.toString(16)}`,
+  );
+
+  // WindGust & Realistic Crosswind Physics: solo tractor immune, trailers scale by side profile, rolling gust waves
+  const calmGust = computeWindGustIntensity({
+    windSpeedKmh: 22,
+    stormIntensity: 0,
+    rainIntensity: 0,
+    altitudeM: 0,
+    timeSec: 1.8,
+  });
+  const desertStormGustPeak = Math.max(
+    ...Array.from({ length: 20 }, (_, i) =>
+      computeWindGustIntensity({
+        windSpeedKmh: 52,
+        stormIntensity: 0.9,
+        rainIntensity: 0.85,
+        altitudeM: 40,
+        timeSec: i * 0.4,
+        isDesert: true,
+      }),
+    ),
+  );
+  const serraRidgeGustPeak = Math.max(
+    ...Array.from({ length: 20 }, (_, i) =>
+      computeWindGustIntensity({
+        windSpeedKmh: 34,
+        stormIntensity: 0,
+        rainIntensity: 0,
+        altitudeM: 520,
+        timeSec: i * 0.4,
+      }),
+    ),
+  );
+
+  const soloTractorImpulse = computeCrosswindLateralImpulse({
+    hasTrailer: false,
+    isRigidTruck: false,
+    windVx: 85,
+    windVy: 20,
+    truckAngleRad: 0,
+    vLongPxS: 160,
+    windGustIntensity: 0.95,
+    dtSec: 0.016,
+  });
+  const rigidImpulse = computeCrosswindLateralImpulse({
+    hasTrailer: false,
+    isRigidTruck: true,
+    windVx: 85,
+    windVy: 20,
+    truckAngleRad: 0,
+    vLongPxS: 160,
+    windGustIntensity: 0.95,
+    dtSec: 0.016,
+  });
+  const flatbedImpulse = computeCrosswindLateralImpulse({
+    hasTrailer: true,
+    trailerType: 'flatbed_heavy',
+    windVx: 85,
+    windVy: 20,
+    truckAngleRad: 0,
+    vLongPxS: 160,
+    windGustIntensity: 0.95,
+    dtSec: 0.016,
+  });
+  const boxTrailerImpulse = computeCrosswindLateralImpulse({
+    hasTrailer: true,
+    trailerType: 'reefer',
+    windVx: 85,
+    windVy: 20,
+    truckAngleRad: 0,
+    vLongPxS: 160,
+    windGustIntensity: 0.95,
+    dtSec: 0.016,
+  });
+  const bitremImpulse = computeCrosswindLateralImpulse({
+    hasTrailer: true,
+    trailerType: 'bitrem_lead',
+    hasPupTrailer: true,
+    windVx: 85,
+    windVy: 20,
+    truckAngleRad: 0,
+    vLongPxS: 160,
+    windGustIntensity: 0.95,
+    dtSec: 0.016,
+  });
+  const parkedTrailerImpulse = computeCrosswindLateralImpulse({
+    hasTrailer: true,
+    trailerType: 'reefer',
+    windVx: 85,
+    windVy: 20,
+    truckAngleRad: 0,
+    vLongPxS: 10,
+    windGustIntensity: 0.95,
+    dtSec: 0.016,
+  });
+
+  check(
+    'WeatherSystem: solo tractors are immune to crosswind push while trailers scale realistically with profile & gust intensity',
+    calmGust === 0 &&
+      desertStormGustPeak >= 0.75 &&
+      serraRidgeGustPeak >= 0.3 &&
+      computeCrosswindSailFactor({ hasTrailer: false, isRigidTruck: false }) === 0 &&
+      soloTractorImpulse === 0 &&
+      parkedTrailerImpulse === 0 &&
+      rigidImpulse > 0 &&
+      rigidImpulse < flatbedImpulse &&
+      flatbedImpulse < boxTrailerImpulse &&
+      boxTrailerImpulse < bitremImpulse &&
+      bitremImpulse <= 20 * 0.016,
+    `calm=${calmGust}, desertPeak=${desertStormGustPeak.toFixed(2)}, serraPeak=${serraRidgeGustPeak.toFixed(2)}, solo=${soloTractorImpulse}, rigid=${rigidImpulse.toFixed(4)}, flat=${flatbedImpulse.toFixed(4)}, box=${boxTrailerImpulse.toFixed(4)}, bitrem=${bitremImpulse.toFixed(4)}`,
   );
 }
 

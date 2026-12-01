@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   initGame,
   getMainScene,
@@ -39,16 +39,25 @@ import { BootProgress, type BootProgressState } from './systems/BootProgress';
 import { TouchControls } from './components/TouchControls';
 import { TopDrivingBar, DrivingOverlays } from './components/GameHUD';
 import { LoadingOverlay } from './components/LoadingOverlay';
-import { MissionsModal } from './components/MissionsModal';
-import { FleetGarageModal } from './components/FleetGarageModal';
-import { DealershipModal } from './components/DealershipModal';
-import { WorkshopUpgradesModal, type WorkshopTab } from './components/WorkshopUpgradesModal';
-import { WorldMapModal } from './components/WorldMapModal';
-import { MissionEditorModal } from './components/MissionEditorModal';
-import { LicensesModal } from './components/LicensesModal';
-import { GaragesModal } from './components/GaragesModal';
-import { JsonMapModal } from './components/JsonMapModal';
+import type { WorkshopTab } from './components/WorkshopUpgradesModal';
 import { CREATE_CATALOG } from './data/editorCatalog';
+import {
+  ROOF_DETAIL_PRESETS,
+  SPRITE_FLIP_PRESETS,
+  SPRITE_SHADOW_PRESETS,
+  SPRITE_TONE_PRESETS,
+  hasCustomSpriteStyle,
+} from './systems/SpriteStylePresets';
+
+const MissionsModal = lazy(() => import('./components/MissionsModal').then((m) => ({ default: m.MissionsModal })));
+const FleetGarageModal = lazy(() => import('./components/FleetGarageModal').then((m) => ({ default: m.FleetGarageModal })));
+const DealershipModal = lazy(() => import('./components/DealershipModal').then((m) => ({ default: m.DealershipModal })));
+const WorkshopUpgradesModal = lazy(() => import('./components/WorkshopUpgradesModal').then((m) => ({ default: m.WorkshopUpgradesModal })));
+const WorldMapModal = lazy(() => import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })));
+const MissionEditorModal = lazy(() => import('./components/MissionEditorModal').then((m) => ({ default: m.MissionEditorModal })));
+const LicensesModal = lazy(() => import('./components/LicensesModal').then((m) => ({ default: m.LicensesModal })));
+const GaragesModal = lazy(() => import('./components/GaragesModal').then((m) => ({ default: m.GaragesModal })));
+const JsonMapModal = lazy(() => import('./components/JsonMapModal').then((m) => ({ default: m.JsonMapModal })));
 import {
   createInitialTelemetry,
   hasExamChanged,
@@ -103,6 +112,11 @@ import {
   Eraser,
   Waves,
   Trash2,
+  RotateCw,
+  FlipHorizontal2,
+  Palette,
+  Sparkles,
+  Dices,
 } from 'lucide-react';
 
 export default function App() {
@@ -208,6 +222,7 @@ export default function App() {
     hubSign: null,
     gasCanopy: null,
     buildingFeatures: null,
+    spriteStyle: null,
   });
 
   // Real-time Telemetry
@@ -985,6 +1000,21 @@ export default function App() {
     }
   };
 
+  const handleToggleIgnition = useCallback(() => {
+    const scene = getMainScene();
+    scene?.toggleIgnition();
+  }, []);
+
+  const handleHornStart = useCallback(() => {
+    const scene = getMainScene();
+    scene?.startHorn();
+  }, []);
+
+  const handleHornStop = useCallback(() => {
+    const scene = getMainScene();
+    scene?.stopHorn();
+  }, []);
+
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0f17] font-sans text-slate-100 select-none">
       {/* Phaser Canvas Viewport */}
@@ -1662,6 +1692,10 @@ export default function App() {
           setActiveDealershipId(dealershipId);
         }}
         onToggleRigidPto={() => getMainScene()?.toggleRigidPto()}
+        onToggleSnowChains={() => getMainScene()?.toggleSnowChains()}
+        onToggleIgnition={handleToggleIgnition}
+        onHornStart={handleHornStart}
+        onHornStop={handleHornStop}
       />
 
 
@@ -1954,12 +1988,12 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Surface Material Palette (10 seamless surfaces) */}
+                {/* Surface Material Palette (water depths, forests, coast, mountain & port surfaces) */}
                 <div>
                   <div className="ed-fs-xs font-mono uppercase tracking-wider text-slate-400 mb-1 px-0.5">
-                    Textura de Superfície
+                    Textura de Superfície ({TERRAIN_PAINT_CATALOG.length})
                   </div>
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-2 gap-1 max-h-[268px] overflow-y-auto pr-0.5">
                     {TERRAIN_PAINT_CATALOG.map((mat) => {
                       const active = terrainUI.mode === 'paint' && terrainUI.material === mat.id;
                       return (
@@ -2100,7 +2134,14 @@ export default function App() {
                 className="absolute top-2 left-[74px] md:left-[90px] z-40 w-48 sm:w-52 md:w-56 max-w-[calc(100vw-4.5rem)] max-h-[calc(100dvh-9rem)] overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain touch-pan-y bg-slate-950/95 border border-sky-400/60 rounded-xl shadow-2xl py-1.5 px-1.5 flex flex-col gap-1"
               >
                 <div className="ed-fs-sm font-mono uppercase tracking-wider text-sky-300 px-1 pb-0.5 font-bold shrink-0">ESTRADA</div>
-                {([['asphalt', 'Asfalto'], ['dirt', 'Terra'], ['cobble', 'Calçada']] as Array<[RoadSurface, string]>).map(([id, label]) => (
+                {([
+                  ['asphalt', 'Asfalto'],
+                  ['dirt', 'Terra'],
+                  ['cobble', 'Calçada'],
+                  ['snow', 'Neve'],
+                  ['ice', 'Gelo (Escorregadio)'],
+                  ['desert_sand', 'Areia (Deserto)'],
+                ] as Array<[RoadSurface, string]>).map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => { const ed = getEditorScene(); if (ed) ed.setRoadSurface(id); }}
@@ -2383,6 +2424,145 @@ export default function App() {
                     <span className="ed-fs-lg font-bold text-amber-300 whitespace-nowrap shrink-0">
                       OBJECTO: {objectUI.type} · {objectUI.angleDeg}°
                     </span>
+                    {objectUI.spriteStyle ? (
+                      <div
+                        data-testid="sprite-style-controls"
+                        className="shrink-0 bg-slate-900/90 border border-slate-700/80 rounded-lg p-1.5 flex flex-col gap-1"
+                      >
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-400 font-bold">
+                            Variação Sprite
+                          </span>
+                          {hasCustomSpriteStyle(objectUI.spriteStyle) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const ed = getEditorScene();
+                                if (ed) ed.resetSelectedSpriteStyle();
+                              }}
+                              className="text-[9px] font-mono text-slate-400 hover:text-amber-300 transition px-1"
+                              title="Repor estilo original do sprite"
+                            >
+                              Repor
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          <button
+                            type="button"
+                            data-testid="btn-sprite-rotate90"
+                            onClick={() => {
+                              const ed = getEditorScene();
+                              if (ed) ed.rotateSelectedObject(90);
+                            }}
+                            className="relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded border bg-slate-800/90 text-slate-200 border-slate-600/80 hover:bg-slate-700 hover:border-amber-400/60 transition"
+                            title={`Rodar +90° (atual: ${objectUI.angleDeg}°)`}
+                          >
+                            <RotateCw className="w-3.5 h-3.5 text-amber-300" />
+                            <span className="text-[9px] font-mono leading-none text-slate-300">
+                              {((objectUI.angleDeg % 360) + 360) % 360}°
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="btn-sprite-flip"
+                            onClick={() => {
+                              const ed = getEditorScene();
+                              if (ed) ed.cycleSelectedSpriteFlip();
+                            }}
+                            className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded border transition ${
+                              objectUI.spriteStyle.flip !== 'none'
+                                ? 'bg-amber-400/20 text-amber-200 border-amber-400/70'
+                                : 'bg-slate-800/90 text-slate-200 border-slate-600/80 hover:bg-slate-700'
+                            }`}
+                            title={`Alternar espelho: ${SPRITE_FLIP_PRESETS[objectUI.spriteStyle.flip].label}`}
+                          >
+                            <FlipHorizontal2 className="w-3.5 h-3.5" />
+                            <span className="text-[9px] font-mono leading-none">
+                              {SPRITE_FLIP_PRESETS[objectUI.spriteStyle.flip].shortTag || 'Esp.'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="btn-sprite-tone"
+                            onClick={() => {
+                              const ed = getEditorScene();
+                              if (ed) ed.cycleSelectedSpriteTone();
+                            }}
+                            className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded border transition ${
+                              objectUI.spriteStyle.tone !== 'default'
+                                ? 'bg-cyan-400/20 text-cyan-200 border-cyan-400/70'
+                                : 'bg-slate-800/90 text-slate-200 border-slate-600/80 hover:bg-slate-700'
+                            }`}
+                            title={`Alternar tonalidade/tint: ${SPRITE_TONE_PRESETS[objectUI.spriteStyle.tone].label}`}
+                          >
+                            <span className="relative inline-flex items-center justify-center">
+                              <Palette className="w-3.5 h-3.5" />
+                              <span
+                                className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full border border-slate-950"
+                                style={{ backgroundColor: SPRITE_TONE_PRESETS[objectUI.spriteStyle.tone].swatch }}
+                              />
+                            </span>
+                            <span className="text-[9px] font-mono leading-none truncate max-w-full">
+                              {SPRITE_TONE_PRESETS[objectUI.spriteStyle.tone].shortTag || 'Tom'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="btn-sprite-shadow"
+                            onClick={() => {
+                              const ed = getEditorScene();
+                              if (ed) ed.cycleSelectedSpriteShadow();
+                            }}
+                            className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded border transition ${
+                              objectUI.spriteStyle.shadow !== 'auto'
+                                ? 'bg-indigo-400/20 text-indigo-200 border-indigo-400/70'
+                                : 'bg-slate-800/90 text-slate-200 border-slate-600/80 hover:bg-slate-700'
+                            }`}
+                            title={`Alternar altura/sombra: ${SPRITE_SHADOW_PRESETS[objectUI.spriteStyle.shadow].label}`}
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            <span className="text-[9px] font-mono leading-none">
+                              {SPRITE_SHADOW_PRESETS[objectUI.spriteStyle.shadow].label}
+                            </span>
+                          </button>
+                          {objectUI.spriteStyle.supportsRoofDetail ? (
+                            <button
+                              type="button"
+                              data-testid="btn-sprite-roof"
+                              onClick={() => {
+                                const ed = getEditorScene();
+                                if (ed) ed.cycleSelectedRoofDetail();
+                              }}
+                              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded border transition ${
+                                objectUI.spriteStyle.roofDetail !== 'none'
+                                  ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/70'
+                                  : 'bg-slate-800/90 text-slate-200 border-slate-600/80 hover:bg-slate-700'
+                              }`}
+                              title={`Alternar detalhe no terraço: ${ROOF_DETAIL_PRESETS[objectUI.spriteStyle.roofDetail].label}`}
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span className="text-[9px] font-mono leading-none truncate max-w-full">
+                                {ROOF_DETAIL_PRESETS[objectUI.spriteStyle.roofDetail].shortTag || 'Teto'}
+                              </span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            data-testid="btn-sprite-random"
+                            onClick={() => {
+                              const ed = getEditorScene();
+                              if (ed) ed.randomizeSelectedSpriteStyle();
+                            }}
+                            className="relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded border bg-slate-800/90 text-violet-300 border-slate-600/80 hover:bg-violet-500/20 hover:border-violet-400/60 transition"
+                            title="Misturar variação aleatória"
+                          >
+                            <Dices className="w-3.5 h-3.5" />
+                            <span className="text-[9px] font-mono leading-none">Mix</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     <button
                       onClick={() => { const ed = getEditorScene(); if (ed) ed.duplicateSelectedObject(); }}
                       className="shrink-0 ed-fs font-bold bg-violet-500 text-black border border-violet-300 hover:bg-violet-400 px-2 py-1 rounded flex items-center gap-1 text-left"
@@ -2848,192 +3028,217 @@ export default function App() {
         </>
       )}
 
-      {/* LICENSE SYSTEM MODAL */}
-      <LicensesModal
-        open={showLicenseModal}
-        onClose={() => setShowLicenseModal(false)}
-        licenses={licenses}
-        onStartExam={handleStartExam}
-        atDrivingSchool={Boolean(telemetry.nearbyDrivingSchool)}
-        drivingSchoolDistPx={telemetry.drivingSchoolPos?.dist ?? null}
-        isSandbox={telemetry.gameMode === 'sandbox'}
-        truckNeedsRepair={!isTruckDamageAt100(telemetry.truckDamage)}
-        truckHealthPercent={telemetry.truckHealth}
-        onLocateDrivingSchool={() => {
-          setShowLicenseModal(false);
-          setMapFocusTruckId(null);
-          const pos = telemetry.drivingSchoolPos;
-          setMapFocusPoint(pos ? { x: pos.x, y: pos.y, zoom: 2.6 } : null);
-          setShowWorldMapModal(true);
-        }}
-      />
+      {/* LAZY-LOADED MODALS (never parsed or fetched until opened) */}
+      <Suspense fallback={null}>
+        {showLicenseModal && (
+          <LicensesModal
+            open={showLicenseModal}
+            onClose={() => setShowLicenseModal(false)}
+            licenses={licenses}
+            onStartExam={handleStartExam}
+            atDrivingSchool={Boolean(telemetry.nearbyDrivingSchool)}
+            drivingSchoolDistPx={telemetry.drivingSchoolPos?.dist ?? null}
+            isSandbox={telemetry.gameMode === 'sandbox'}
+            truckNeedsRepair={!isTruckDamageAt100(telemetry.truckDamage)}
+            truckHealthPercent={telemetry.truckHealth}
+            onLocateDrivingSchool={() => {
+              setShowLicenseModal(false);
+              setMapFocusTruckId(null);
+              const pos = telemetry.drivingSchoolPos;
+              setMapFocusPoint(pos ? { x: pos.x, y: pos.y, zoom: 2.6 } : null);
+              setShowWorldMapModal(true);
+            }}
+          />
+        )}
 
-      {/* GARAGE & REGIONAL HUBS MODAL */}
-      <GaragesModal
-        open={showGarageModal}
-        onClose={() => setShowGarageModal(false)}
-        hubs={hubs}
-        activeWeather={activeWeather}
-        weatherDynamic={weatherDynamic}
-        onSetDynamicWeather={handleSetDynamicWeather}
-        onSetWeather={handleSetWeather}
-        onContractCompleted={handleReset}
-        onDominateAll={() => {
-          GarageSystem.getInstance().dominateAllHubs();
-          addToast('Todos os hubs dominados — sinais néon, biomas e meteorologia desbloqueados', 'success', 2800);
-        }}
-      />
+        {showGarageModal && (
+          <GaragesModal
+            open={showGarageModal}
+            onClose={() => setShowGarageModal(false)}
+            hubs={hubs}
+            activeWeather={activeWeather}
+            weatherDynamic={weatherDynamic}
+            onSetDynamicWeather={handleSetDynamicWeather}
+            onSetWeather={handleSetWeather}
+            onContractCompleted={handleReset}
+            onDominateAll={() => {
+              GarageSystem.getInstance().dominateAllHubs();
+              addToast('Todos os hubs dominados — sinais néon, biomas e meteorologia desbloqueados', 'success', 2800);
+            }}
+          />
+        )}
 
-      {/* JSON EXPORT & IMPORT MODAL */}
-      <JsonMapModal
-        open={showJsonModal}
-        onClose={() => setShowJsonModal(false)}
-        jsonContent={jsonContent}
-        onChangeJsonContent={setJsonContent}
-        jsonError={jsonError}
-        onDownload={handleDownloadJSON}
-        onCopy={handleCopyJSON}
-        onApply={handleApplyImport}
-      />
+        {showJsonModal && (
+          <JsonMapModal
+            open={showJsonModal}
+            onClose={() => setShowJsonModal(false)}
+            jsonContent={jsonContent}
+            onChangeJsonContent={setJsonContent}
+            jsonError={jsonError}
+            onDownload={handleDownloadJSON}
+            onCopy={handleCopyJSON}
+            onApply={handleApplyImport}
+          />
+        )}
 
-      {/* PHASE 3 PROGRESSION MODALS */}
-      <MissionsModal
-        open={showMissionsModal}
-        onClose={() => {
-          setShowMissionsModal(false);
-          setMissionsDispatchHubId(null);
-        }}
-        currentHubId={telemetry.currentHubId}
-        dispatchHubId={missionsDispatchHubId}
-        activeTruckType={telemetry.activeTruckType}
-        gameMode={telemetry.gameMode}
-        money={telemetry.money}
-        activeMission={telemetry.activeMission}
-        hubReputation={telemetry.hubReputation}
-        onAcceptMission={handleAcceptMission}
-        onCancelMission={handleCancelMission}
-        onOpenWorldMap={() => {
-          setMapFocusTruckId(null);
-          setMapFocusPoint(null);
-          setShowWorldMapModal(true);
-        }}
-      />
+        {showMissionsModal && (
+          <MissionsModal
+            open={showMissionsModal}
+            onClose={() => {
+              setShowMissionsModal(false);
+              setMissionsDispatchHubId(null);
+            }}
+            currentHubId={telemetry.currentHubId}
+            dispatchHubId={missionsDispatchHubId}
+            activeTruckType={telemetry.activeTruckType}
+            gameMode={telemetry.gameMode}
+            money={telemetry.money}
+            activeMission={telemetry.activeMission}
+            hubReputation={telemetry.hubReputation}
+            onAcceptMission={handleAcceptMission}
+            onCancelMission={handleCancelMission}
+            onOpenWorldMap={() => {
+              setMapFocusTruckId(null);
+              setMapFocusPoint(null);
+              setShowWorldMapModal(true);
+            }}
+            onOpenWorkshop={() => {
+              setWorkshopInitialTab('upgrades');
+              setShowWorkshopModal(true);
+            }}
+            onToggleSnowChains={() => getMainScene()?.toggleSnowChains()}
+            speedKmh={telemetry.speedKmh}
+          />
+        )}
 
-      <MissionEditorModal
-        open={showMissionEditorModal}
-        initialHubId={missionEditorHubId}
-        onClose={() => setShowMissionEditorModal(false)}
-        onWorldChanged={() => {
-          const scene = getMainScene();
-          if (scene?.world) {
-            scene.world.version++;
-          }
-        }}
-      />
+        {showMissionEditorModal && (
+          <MissionEditorModal
+            open={showMissionEditorModal}
+            initialHubId={missionEditorHubId}
+            onClose={() => setShowMissionEditorModal(false)}
+            onWorldChanged={() => {
+              const scene = getMainScene();
+              if (scene?.world) {
+                scene.world.version++;
+              }
+            }}
+          />
+        )}
 
-      <FleetGarageModal
-        open={showFleetModal}
-        onClose={() => setShowFleetModal(false)}
-        gameMode={telemetry.gameMode}
-        activeTruckId={telemetry.activeTruckId}
-        activeTruckPos={{
-          x: getMainScene()?.truck?.body?.position?.x ?? 5760,
-          y: getMainScene()?.truck?.body?.position?.y ?? 4700,
-        }}
-        speedKmh={telemetry.speedKmh}
-        hubReputation={telemetry.hubReputation}
-        onSwapTruck={handleSwapTruck}
-        onOpenWorkshop={() => {
-          setWorkshopInitialTab('upgrades');
-          setShowWorkshopModal(true);
-        }}
-        onOpenWorldMap={(focusId, initialPoi) => {
-          setMapFocusTruckId(focusId ?? null);
-          setMapFocusPoint(null);
-          setMapInitialPoiFilter(initialPoi ?? 'all');
-          setShowWorldMapModal(true);
-        }}
-      />
+        {showFleetModal && (
+          <FleetGarageModal
+            open={showFleetModal}
+            onClose={() => setShowFleetModal(false)}
+            gameMode={telemetry.gameMode}
+            activeTruckId={telemetry.activeTruckId}
+            activeTruckPos={{
+              x: getMainScene()?.truck?.body?.position?.x ?? 5760,
+              y: getMainScene()?.truck?.body?.position?.y ?? 4700,
+            }}
+            speedKmh={telemetry.speedKmh}
+            hubReputation={telemetry.hubReputation}
+            onSwapTruck={handleSwapTruck}
+            onOpenWorkshop={() => {
+              setWorkshopInitialTab('upgrades');
+              setShowWorkshopModal(true);
+            }}
+            onOpenWorldMap={(focusId, initialPoi) => {
+              setMapFocusTruckId(focusId ?? null);
+              setMapFocusPoint(null);
+              setMapInitialPoiFilter(initialPoi ?? 'all');
+              setShowWorldMapModal(true);
+            }}
+          />
+        )}
 
-      <DealershipModal
-        open={Boolean(activeDealershipId)}
-        dealershipId={activeDealershipId}
-        onClose={() => setActiveDealershipId(null)}
-        gameMode={telemetry.gameMode}
-        money={telemetry.money}
-        activeTruckId={telemetry.activeTruckId}
-        activeTruckPos={{
-          x: getMainScene()?.truck?.body?.position?.x ?? 5760,
-          y: getMainScene()?.truck?.body?.position?.y ?? 4700,
-        }}
-        speedKmh={telemetry.speedKmh}
-        hubReputation={telemetry.hubReputation}
-        onAcquireTruck={handleAcquireTruckFromDealership}
-        onSwapTruck={handleSwapTruck}
-        onOpenFleet={() => setShowFleetModal(true)}
-        onOpenWorldMapStands={() => {
-          setMapFocusTruckId(null);
-          setMapFocusPoint(null);
-          setMapInitialPoiFilter('dealership');
-          setShowWorldMapModal(true);
-        }}
-      />
+        {Boolean(activeDealershipId) && (
+          <DealershipModal
+            open={Boolean(activeDealershipId)}
+            dealershipId={activeDealershipId}
+            onClose={() => setActiveDealershipId(null)}
+            gameMode={telemetry.gameMode}
+            money={telemetry.money}
+            activeTruckId={telemetry.activeTruckId}
+            activeTruckPos={{
+              x: getMainScene()?.truck?.body?.position?.x ?? 5760,
+              y: getMainScene()?.truck?.body?.position?.y ?? 4700,
+            }}
+            speedKmh={telemetry.speedKmh}
+            hubReputation={telemetry.hubReputation}
+            onAcquireTruck={handleAcquireTruckFromDealership}
+            onSwapTruck={handleSwapTruck}
+            onOpenFleet={() => setShowFleetModal(true)}
+            onOpenWorldMapStands={() => {
+              setMapFocusTruckId(null);
+              setMapFocusPoint(null);
+              setMapInitialPoiFilter('dealership');
+              setShowWorldMapModal(true);
+            }}
+          />
+        )}
 
-      <WorkshopUpgradesModal
-        open={showWorkshopModal}
-        onClose={() => setShowWorkshopModal(false)}
-        initialTab={workshopInitialTab}
-        gameMode={telemetry.gameMode}
-        money={telemetry.money}
-        activeTruckId={telemetry.activeTruckId}
-        activeTruckType={telemetry.activeTruckType}
-        installedUpgrades={telemetry.activeTruckUpgrades}
-        truckDamage={telemetry.truckDamage}
-        truckWear={telemetry.truckWear}
-        brakeHeat={telemetry.brakeHeat}
-        truckHealth={telemetry.truckHealth}
-        hasCoupledTrailer={telemetry.hasCoupledTrailer}
-        trailerHealth={telemetry.trailerHealth}
-        pupTrailerHealth={telemetry.pupTrailerHealth}
-        inRepairBay={Boolean(telemetry.nearbyRepairBay)}
-        speedKmh={telemetry.speedKmh}
-        onInstallUpgrade={handleInstallUpgrade}
-        onRepairParts={(parts) => {
-          const scene = getMainScene();
-          if (scene) scene.repairSelectedParts(parts);
-        }}
-      />
+        {showWorkshopModal && (
+          <WorkshopUpgradesModal
+            open={showWorkshopModal}
+            onClose={() => setShowWorkshopModal(false)}
+            initialTab={workshopInitialTab}
+            gameMode={telemetry.gameMode}
+            money={telemetry.money}
+            activeTruckId={telemetry.activeTruckId}
+            activeTruckType={telemetry.activeTruckType}
+            installedUpgrades={telemetry.activeTruckUpgrades}
+            truckDamage={telemetry.truckDamage}
+            truckWear={telemetry.truckWear}
+            brakeHeat={telemetry.brakeHeat}
+            truckHealth={telemetry.truckHealth}
+            hasCoupledTrailer={telemetry.hasCoupledTrailer}
+            trailerHealth={telemetry.trailerHealth}
+            pupTrailerHealth={telemetry.pupTrailerHealth}
+            inRepairBay={Boolean(telemetry.nearbyRepairBay)}
+            speedKmh={telemetry.speedKmh}
+            onInstallUpgrade={handleInstallUpgrade}
+            onToggleSnowChainsKit={() => getMainScene()?.buyOrToggleSnowChainsKit()}
+            onToggleDesertCoolingKit={() => getMainScene()?.buyOrToggleDesertCoolingKit()}
+            onRepairParts={(parts) => {
+              const scene = getMainScene();
+              if (scene) scene.repairSelectedParts(parts);
+            }}
+          />
+        )}
 
-      <WorldMapModal
-        open={showWorldMapModal}
-        onClose={() => {
-          setShowWorldMapModal(false);
-          setMapFocusPoint(null);
-          setMapInitialPoiFilter('all');
-        }}
-        scene={getMainScene()}
-        gameMode={telemetry.gameMode}
-        activeTruckId={telemetry.activeTruckId}
-        activeTruckPos={{
-          x: getMainScene()?.truck?.body?.position?.x ?? 5760,
-          y: getMainScene()?.truck?.body?.position?.y ?? 4700,
-          angle: getMainScene()?.truck?.body?.angle ?? 0,
-        }}
-        speedKmh={telemetry.speedKmh}
-        hubReputation={telemetry.hubReputation}
-        activeMission={telemetry.activeMission}
-        missionNavTarget={telemetry.missionNavTarget}
-        activeExam={activeExam}
-        examNavTarget={telemetry.examNavTarget}
-        gps={telemetry.gps}
-        initialFocusTruckId={mapFocusTruckId}
-        initialFocusPoint={mapFocusPoint}
-        initialPoiFilter={mapInitialPoiFilter}
-        onSwapTruck={handleSwapTruck}
-        onSetGpsDestination={(dest) => getMainScene()?.setManualGpsDestination(dest)}
-        onCancelGps={() => getMainScene()?.cancelGpsDestination()}
-        onResumeAutoGps={() => getMainScene()?.resumeAutoGpsDestination()}
-      />
+        {showWorldMapModal && (
+          <WorldMapModal
+            open={showWorldMapModal}
+            onClose={() => {
+              setShowWorldMapModal(false);
+              setMapFocusPoint(null);
+              setMapInitialPoiFilter('all');
+            }}
+            scene={getMainScene()}
+            gameMode={telemetry.gameMode}
+            activeTruckId={telemetry.activeTruckId}
+            activeTruckPos={{
+              x: getMainScene()?.truck?.body?.position?.x ?? 5760,
+              y: getMainScene()?.truck?.body?.position?.y ?? 4700,
+              angle: getMainScene()?.truck?.body?.angle ?? 0,
+            }}
+            speedKmh={telemetry.speedKmh}
+            hubReputation={telemetry.hubReputation}
+            activeMission={telemetry.activeMission}
+            missionNavTarget={telemetry.missionNavTarget}
+            activeExam={activeExam}
+            examNavTarget={telemetry.examNavTarget}
+            gps={telemetry.gps}
+            initialFocusTruckId={mapFocusTruckId}
+            initialFocusPoint={mapFocusPoint}
+            initialPoiFilter={mapInitialPoiFilter}
+            onSwapTruck={handleSwapTruck}
+            onSetGpsDestination={(dest) => getMainScene()?.setManualGpsDestination(dest)}
+            onCancelGps={() => getMainScene()?.cancelGpsDestination()}
+            onResumeAutoGps={() => getMainScene()?.resumeAutoGpsDestination()}
+          />
+        )}
+      </Suspense>
 
 
 
@@ -3069,6 +3274,21 @@ export default function App() {
           const scene = getMainScene();
           if (scene) scene.tryRepair();
         }}
+        isOnIce={telemetry.isOnIce}
+        snowChainsOwned={telemetry.snowChainsOwned}
+        snowChainsMounted={telemetry.snowChainsMounted}
+        hasStuddedTires={telemetry.activeTruckUpgrades.tires === 'studded_chains'}
+        speedKmh={telemetry.speedKmh}
+        engineState={telemetry.engineState}
+        isOutOfFuel={telemetry.isOutOfFuel}
+        engineOffThrottlePulse={telemetry.engineOffThrottlePulse}
+        onToggleSnowChains={() => {
+          const scene = getMainScene();
+          if (scene) scene.toggleSnowChains();
+        }}
+        onToggleIgnition={handleToggleIgnition}
+        onHornStart={handleHornStart}
+        onHornStop={handleHornStop}
       />
       {/* STARTUP ASSET & WORLD LOADING OVERLAY (hides empty HUD until map renders) */}
       <LoadingOverlay state={bootState} />

@@ -133,9 +133,13 @@ export const UPGRADE_PRICES_EUR: {
     highway: 0,
     all_terrain: 2_900,
     winter: 3_400,
+    studded_chains: 4_900,
     offroad_mud: 4_600,
   },
 };
+
+export const SNOW_CHAINS_KIT_PRICE_EUR = 1_450;
+export const DESERT_COOLING_KIT_PRICE_EUR = 3_200;
 
 export function getUpgradePriceEur(
   slot: UpgradeSlot,

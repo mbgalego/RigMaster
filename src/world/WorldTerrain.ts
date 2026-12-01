@@ -40,19 +40,39 @@ export interface TerrainSlopeSample {
   slopePercent: number;
 }
 
+export type WorldBiome = 'temperate' | 'alpine' | 'snow' | 'desert';
+
 export type TerrainPaintMaterial =
-  | 'concrete'
-  | 'asphalt'
-  | 'cobble'
+  | 'water_shallow'
+  | 'water'
+  | 'water_deep'
+  | 'forest'
+  | 'forest_alpine'
+  | 'forest_floor'
+  | 'grass'
+  | 'meadow_lush'
+  | 'city_garden'
+  | 'farmland'
   | 'dirt'
   | 'sand'
-  | 'grass'
-  | 'city_garden'
-  | 'flower_garden'
-  | 'forest'
+  | 'wet_sand'
+  | 'coastal_cliff'
   | 'alpine_rock'
   | 'alpine_summit'
-  | 'water';
+  | 'tundra'
+  | 'snow'
+  | 'glacier_ice'
+  | 'savanna'
+  | 'desert_dunes'
+  | 'desert_mesa'
+  | 'concrete'
+  | 'concrete_port'
+  | 'asphalt'
+  | 'cobble';
+
+export function isWaterPaintMaterial(material: TerrainPaintMaterial): boolean {
+  return material === 'water' || material === 'water_shallow' || material === 'water_deep';
+}
 
 export type TerrainPaintSoftness = 'soft' | 'hard';
 
@@ -82,18 +102,37 @@ export interface TerrainPaintMaterialInfo {
 }
 
 export const TERRAIN_PAINT_CATALOG: readonly TerrainPaintMaterialInfo[] = [
-  { id: 'concrete', label: 'Betão / Parque', shortLabel: 'Betão', swatch: '#7c8591', minimapColor: '#4a5360', grip: 0.98, clearsTrees: true, defaultSoftness: 'hard' },
-  { id: 'asphalt', label: 'Alcatrão', shortLabel: 'Alcatrão', swatch: '#3d4550', minimapColor: '#363d47', grip: 1.0, clearsTrees: true, defaultSoftness: 'hard' },
-  { id: 'cobble', label: 'Calçada', shortLabel: 'Calçada', swatch: '#6d737d', minimapColor: '#5c616b', grip: 0.92, clearsTrees: true, defaultSoftness: 'hard' },
-  { id: 'dirt', label: 'Terra Batida', shortLabel: 'Terra', swatch: '#8f673f', minimapColor: '#825d38', grip: 0.68, clearsTrees: true, defaultSoftness: 'soft' },
-  { id: 'sand', label: 'Areia / Praia', shortLabel: 'Areia', swatch: '#c2a76f', minimapColor: '#a68e5c', grip: 0.58, clearsTrees: true, defaultSoftness: 'soft' },
+  // Água (gradientes de profundidade)
+  { id: 'water_shallow', label: 'Água Rasa / Costa', shortLabel: 'Água Rasa', swatch: '#39a4b8', minimapColor: '#2a869a', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'water', label: 'Água Média / Baía', shortLabel: 'Água Média', swatch: '#1c6384', minimapColor: '#134866', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'water_deep', label: 'Água Profunda / Mar', shortLabel: 'Água Funda', swatch: '#0b2e4a', minimapColor: '#08243b', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
+  // Floresta & vegetação
+  { id: 'forest', label: 'Floresta (Árvores)', shortLabel: 'Floresta', swatch: '#224529', minimapColor: '#1b3b23', grip: 0.58, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'forest_alpine', label: 'Pinhal Alpino', shortLabel: 'Pinhal', swatch: '#1a3b2c', minimapColor: '#143023', grip: 0.58, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'forest_floor', label: 'Chão de Bosque', shortLabel: 'Bosque Limpo', swatch: '#2d4f28', minimapColor: '#22401f', grip: 0.62, clearsTrees: true, defaultSoftness: 'soft' },
   { id: 'grass', label: 'Relva / Prado', shortLabel: 'Relva', swatch: '#3d662e', minimapColor: '#2a4722', grip: 0.60, clearsTrees: false, defaultSoftness: 'soft' },
-  { id: 'city_garden', label: 'Jardim de Cidade', shortLabel: 'Jardim', swatch: '#4a8f47', minimapColor: '#3f7d3d', grip: 0.72, clearsTrees: false, defaultSoftness: 'soft' },
-  { id: 'flower_garden', label: 'Jardim de Flores', shortLabel: 'Flores', swatch: '#c94c7a', minimapColor: '#5c8f4a', grip: 0.66, clearsTrees: true, defaultSoftness: 'soft' },
-  { id: 'forest', label: 'Floresta', shortLabel: 'Floresta', swatch: '#224529', minimapColor: '#1b3b23', grip: 0.58, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'meadow_lush', label: 'Prado Verdejante', shortLabel: 'Prado Vivo', swatch: '#56883c', minimapColor: '#44732d', grip: 0.64, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'city_garden', label: 'Relvado de Jardim', shortLabel: 'Relva Jardim', swatch: '#4a8f47', minimapColor: '#3f7d3d', grip: 0.72, clearsTrees: true, defaultSoftness: 'soft' },
+  // Solos, costa & serra
+  { id: 'farmland', label: 'Terra Agrícola', shortLabel: 'Agrícola', swatch: '#745836', minimapColor: '#634a2d', grip: 0.64, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'dirt', label: 'Terra Batida', shortLabel: 'Terra', swatch: '#8f673f', minimapColor: '#825d38', grip: 0.68, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'sand', label: 'Areia Seca / Praia', shortLabel: 'Areia Seca', swatch: '#c9af76', minimapColor: '#b29760', grip: 0.58, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'wet_sand', label: 'Areia Húmida / Maré', shortLabel: 'Areia Húm.', swatch: '#9c8152', minimapColor: '#866d43', grip: 0.54, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'coastal_cliff', label: 'Falésia / Rocha Costa', shortLabel: 'Falésia', swatch: '#525c66', minimapColor: '#434c55', grip: 0.64, clearsTrees: true, defaultSoftness: 'soft' },
   { id: 'alpine_rock', label: 'Rocha Alpina', shortLabel: 'Rocha', swatch: '#68737e', minimapColor: '#56626e', grip: 0.64, clearsTrees: true, defaultSoftness: 'soft' },
   { id: 'alpine_summit', label: 'Granito / Cume', shortLabel: 'Cume', swatch: '#9aa8b6', minimapColor: '#8897a6', grip: 0.62, clearsTrees: true, defaultSoftness: 'soft' },
-  { id: 'water', label: 'Água / Lago', shortLabel: 'Água', swatch: '#1c6384', minimapColor: '#134866', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
+  // Biomas Neve & Deserto
+  { id: 'tundra', label: 'Tundra / Transição Neve', shortLabel: 'Tundra', swatch: '#7c958d', minimapColor: '#6d877e', grip: 0.56, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'snow', label: 'Neve Compacta', shortLabel: 'Neve', swatch: '#dcebf5', minimapColor: '#cfe2ef', grip: 0.50, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'glacier_ice', label: 'Gelo Glacial (Escorregadio)', shortLabel: 'Gelo', swatch: '#99d6f2', minimapColor: '#7ec5e8', grip: 0.18, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'savanna', label: 'Estepe / Transição Deserto', shortLabel: 'Estepe', swatch: '#a99457', minimapColor: '#938047', grip: 0.62, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'desert_dunes', label: 'Dunas de Areia', shortLabel: 'Dunas', swatch: '#d8ae68', minimapColor: '#c99b52', grip: 0.48, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'desert_mesa', label: 'Cânion / Arenito Vermelho', shortLabel: 'Cânion', swatch: '#b55e3d', minimapColor: '#9e4f31', grip: 0.66, clearsTrees: true, defaultSoftness: 'soft' },
+  // Pavimentos & zonas portuárias
+  { id: 'concrete', label: 'Betão / Parque', shortLabel: 'Betão', swatch: '#7c8591', minimapColor: '#4a5360', grip: 0.98, clearsTrees: true, defaultSoftness: 'hard' },
+  { id: 'concrete_port', label: 'Cais / Betão Portuário', shortLabel: 'Cais Porto', swatch: '#56606d', minimapColor: '#444d59', grip: 0.98, clearsTrees: true, defaultSoftness: 'hard' },
+  { id: 'asphalt', label: 'Alcatrão', shortLabel: 'Alcatrão', swatch: '#3d4550', minimapColor: '#363d47', grip: 1.0, clearsTrees: true, defaultSoftness: 'hard' },
+  { id: 'cobble', label: 'Calçada', shortLabel: 'Calçada', swatch: '#6d737d', minimapColor: '#5c616b', grip: 0.92, clearsTrees: true, defaultSoftness: 'hard' },
 ] as const;
 
 export const TERRAIN_PAINT_MAP: Record<TerrainPaintMaterial, TerrainPaintMaterialInfo> =
@@ -219,7 +258,6 @@ export class WorldTerrain {
   private waterTilePattern: CanvasPattern | null = null;
   private grassTilePattern: CanvasPattern | null = null;
   private cityGardenTilePattern: CanvasPattern | null = null;
-  private flowerGardenTilePattern: CanvasPattern | null = null;
   private forestTilePattern: CanvasPattern | null = null;
   private sandTilePattern: CanvasPattern | null = null;
   private alpineRockTilePattern: CanvasPattern | null = null;
@@ -228,9 +266,16 @@ export class WorldTerrain {
   private cobbleTilePattern: CanvasPattern | null = null;
   private asphaltTilePattern: CanvasPattern | null = null;
   private dirtTilePattern: CanvasPattern | null = null;
+  private snowTilePattern: CanvasPattern | null = null;
+  private iceTilePattern: CanvasPattern | null = null;
+  private desertDunesTilePattern: CanvasPattern | null = null;
+  private desertMesaTilePattern: CanvasPattern | null = null;
   private detailSpritesReady = false;
   private deciduousTreeImgs: Array<HTMLImageElement | HTMLCanvasElement> = [];
   private alpinePineImgs: Array<HTMLImageElement | HTMLCanvasElement> = [];
+  private snowPineImgs: Array<HTMLImageElement | HTMLCanvasElement> = [];
+  private desertRockCactusImg: HTMLImageElement | HTMLCanvasElement | null = null;
+  private desertOasisPalmsImg: HTMLImageElement | HTMLCanvasElement | null = null;
   private rockOutcropImg: HTMLImageElement | HTMLCanvasElement | null = null;
   private lastViewBoundsKey = '';
 
@@ -859,13 +904,15 @@ export class WorldTerrain {
     if (Array.isArray(raw)) {
       for (const item of raw) {
         if (!item || typeof item !== 'object') continue;
-        const r = item as Record<string, any>;
-        if (typeof r.material !== 'string' || !VALID_PAINT_MATERIALS.has(r.material)) continue;
+        const r = item as Record<string, unknown>;
+        const rawMaterial = r.material === 'flower_garden' ? 'city_garden' : r.material;
+        if (typeof rawMaterial !== 'string' || !VALID_PAINT_MATERIALS.has(rawMaterial)) continue;
         if (!Array.isArray(r.points) || r.points.length === 0) continue;
         const pts: TerrainPaintPoint[] = [];
         for (const p of r.points) {
-          if (p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))) {
-            pts.push({ x: Math.round(Number(p.x)), y: Math.round(Number(p.y)) });
+          const pt = p as { x?: unknown; y?: unknown } | null;
+          if (pt && Number.isFinite(Number(pt.x)) && Number.isFinite(Number(pt.y))) {
+            pts.push({ x: Math.round(Number(pt.x)), y: Math.round(Number(pt.y)) });
           }
         }
         if (pts.length === 0) continue;
@@ -874,7 +921,7 @@ export class WorldTerrain {
         if (m) maxNum = Math.max(maxNum, Number(m[1]));
         const stroke: TerrainPaintStroke = {
           id,
-          material: r.material as TerrainPaintMaterial,
+          material: rawMaterial as TerrainPaintMaterial,
           radius: Phaser.Math.Clamp(Math.round(Number(r.radius) || 80), 16, 480),
           softness: r.softness === 'hard' ? 'hard' : 'soft',
           clipWater: r.clipWater !== false,
@@ -899,7 +946,7 @@ export class WorldTerrain {
       const s = list[i];
       const rSq = s.radius * s.radius;
       if (pointToPolylineDistSq(x, y, s.points) > rSq) continue;
-      if (s.clipWater && s.material !== 'water') {
+      if (s.clipWater && !isWaterPaintMaterial(s.material)) {
         if (cachedWater === null) cachedWater = this.isWater(x, y);
         if (cachedWater) continue;
       }
@@ -914,11 +961,14 @@ export class WorldTerrain {
     return mat ? TERRAIN_PAINT_MAP[mat].grip : 0;
   }
 
-  /** Negative NW origin for the expanded Serra dos Ventos massif & northern/western foothills (existing island stays at 0..13824, 0..10240). */
+  /** Original RigWorld island dimensions (kept intact so existing terrain/hubs stay 100% preserved). */
+  public static get ORIG_W() { return 13824; }
+  public static get ORIG_H() { return 10240; }
+  /** Expanded continent bounds: NW Serra + Original Island + NE Snow + SE Desert + South Downtown NY. */
   public static get WORLD_MIN_X() { return -6144; }
-  public static get WORLD_MIN_Y() { return -5120; }
-  public static get WORLD_W() { return 13824; }
-  public static get WORLD_H() { return 10240; }
+  public static get WORLD_MIN_Y() { return -6144; }
+  public static get WORLD_W() { return 31744; }
+  public static get WORLD_H() { return 19456; }
   public static get WORLD_SPAN_W() { return WorldTerrain.WORLD_W - WorldTerrain.WORLD_MIN_X; }
   public static get WORLD_SPAN_H() { return WorldTerrain.WORLD_H - WorldTerrain.WORLD_MIN_Y; }
 
@@ -988,9 +1038,9 @@ export class WorldTerrain {
     const wiggle = (this.fbm(x * 0.0016, y * 0.0016, 3) - 0.5) * 380;
     const fineWiggle = (this.fbm(x * 0.0042 + 19, y * 0.0042 + 7, 2) - 0.5) * 120;
 
-    // 1. Original main island [0..WORLD_W, 0..WORLD_H]
-    const dx1 = Math.min(x, WorldTerrain.WORLD_W - x);
-    const dy1 = Math.min(y, WorldTerrain.WORLD_H - y);
+    // 1. Original main island [0..ORIG_W, 0..ORIG_H]
+    const dx1 = Math.min(x, WorldTerrain.ORIG_W - x);
+    const dy1 = Math.min(y, WorldTerrain.ORIG_H - y);
     const d1 = Math.min(dx1, dy1);
     const corner1 = Math.hypot(Math.max(0, 900 - dx1), Math.max(0, 900 - dy1));
     const mainBase = d1 - corner1 * 0.35;
@@ -1018,28 +1068,90 @@ export class WorldTerrain {
       360,
     );
 
+    // 5. NE Terras Geladas / Pico Branco (Snow & Ice expansion, ~17,400 × 9,600 px)
+    const snowCore = this.ellipseMetric(x, y, 22400, -400, 8200, 4600);
+    const snowNorthCape = this.ellipseMetric(x, y, 24600, -2400, 5600, 2900);
+    const snowJoin = this.capsuleMetric(x, y, 12600, 1400, 17400, 1100, 2600);
+    const snowSouthLobe = this.ellipseMetric(x, y, 19800, 1850, 5400, 2250);
+    const snowMass = smoothMax(
+      smoothMax(smoothMax(snowCore, snowNorthCape, 520), snowJoin, 520),
+      snowSouthLobe,
+      480,
+    );
+
+    // 6. SE Deserto Dourado / Cânion Vermelho (Desert expansion, ~17,400 × 9,400 px)
+    const desertCore = this.ellipseMetric(x, y, 22400, 9900, 8200, 4500);
+    const desertSouthCape = this.ellipseMetric(x, y, 24400, 11800, 5600, 2700);
+    const desertJoin = this.capsuleMetric(x, y, 12600, 7900, 17400, 8200, 2500);
+    const desertNorthLobe = this.ellipseMetric(x, y, 20000, 7400, 5200, 2100);
+    const desertMass = smoothMax(
+      smoothMax(smoothMax(desertCore, desertSouthCape, 520), desertJoin, 520),
+      desertNorthLobe,
+      480,
+    );
+
+    // 7. Eastern Rocky Highland Pass connecting Snow (N) and Desert (S) inland of the eastern fjord
+    const eastPass = this.capsuleMetric(x, y, 15800, 2400, 15800, 7200, 2200);
+
+    // 8. Southern Downtown New York Metropolitan Peninsula (~50% of original main island area)
+    const dtCoreX = Math.min(x - 1950, 11850 - x);
+    const dtCoreY = Math.min(y - 9850, 16950 - y);
+    const dtRect = Math.min(dtCoreX, dtCoreY);
+    const dtCorner = Math.hypot(Math.max(0, 720 - dtCoreX), Math.max(0, 720 - dtCoreY));
+    const dtPeninsula = dtRect - dtCorner * 0.34;
+    const dtBatterySouth = this.ellipseMetric(x, y, 6850, 16650, 4100, 1080);
+    const dtNeck = this.capsuleMetric(x, y, 3200, 10200, 10200, 10200, 1320);
+    const downtownMass = smoothMax(smoothMax(dtPeninsula, dtBatterySouth, 420), dtNeck, 420);
+
     // Smooth organic union of all landmass lobes (no 90° rectangular cuts)
     let land = smoothMax(mainBase, nwCape, 480);
     land = smoothMax(land, northFoothills, 440);
     land = smoothMax(land, westFoothills, 440);
+    land = smoothMax(land, snowMass, 560);
+    land = smoothMax(land, desertMass, 560);
+    land = smoothMax(land, eastPass, 480);
+    land = smoothMax(land, downtownMass, 460);
+
+    // Eastern Fjord separating the outer NE Snow coast from the outer SE Desert coast
+    if (x > 18400 && y > 3400 && y < 6400) {
+      const fjordCarve = this.capsuleMetric(x, y, 19400, 4850, 31600, 4850, 860);
+      if (fjordCarve > 0) {
+        land -= fjordCarve * 1.45;
+      }
+    }
 
     // Organic outer-edge ocean margin guard so land never touches the rectangular canvas border
     const edgeX = Math.min(x - WorldTerrain.WORLD_MIN_X, WorldTerrain.WORLD_W - x);
     const edgeY = Math.min(y - WorldTerrain.WORLD_MIN_Y, WorldTerrain.WORLD_H - y);
-    const nwEdgeGuard = (x < 0 || y < 0)
-      ? smoothstep(460, 120, Math.min(edgeX, edgeY)) * 900
+    const outerEdgeGuard = (x < 0 || y < 0 || x > WorldTerrain.ORIG_W || y > WorldTerrain.ORIG_H)
+      ? smoothstep(520, 140, Math.min(edgeX, edgeY)) * 1100
       : 0;
 
-    // 5. Scenic offshore rocky islets in the outer NE & SW bays
+    // 9. Scenic offshore rocky islets in the outer bays (including Liberty Islet off South Downtown)
     const isletNE1 = this.ellipseMetric(x, y, 10550, -2550, 640, 340);
     const isletNE2 = this.ellipseMetric(x, y, 11420, -2050, 260, 190);
     const isletSW1 = this.ellipseMetric(x, y, -4250, 4850, 480, 340);
     const isletSW2 = this.ellipseMetric(x, y, -3650, 5650, 230, 180);
     const isletW1 = this.ellipseMetric(x, y, -4780, 1520, 310, 230);
-    const islets = Math.max(isletNE1, isletNE2, isletSW1, isletSW2, isletW1);
+    const isletArctic = this.ellipseMetric(x, y, 29400, -4550, 520, 310);
+    const isletFjord = this.ellipseMetric(x, y, 25400, 4850, 360, 210);
+    const isletDesert = this.ellipseMetric(x, y, 29400, 13800, 540, 300);
+    const isletLiberty = this.ellipseMetric(x, y, 4250, 17900, 360, 270);
+    const islets = Math.max(
+      isletNE1,
+      isletNE2,
+      isletSW1,
+      isletSW2,
+      isletW1,
+      isletArctic,
+      isletFjord,
+      isletDesert,
+      isletLiberty,
+    );
 
-    const combined = Math.max(land - nwEdgeGuard, islets);
-    return combined + wiggle + (x < 0 || y < 0 ? fineWiggle : 0);
+    const combined = Math.max(land - outerEdgeGuard, islets);
+    const applyFine = x < 0 || y < 0 || x > WorldTerrain.ORIG_W || y > WorldTerrain.ORIG_H;
+    return combined + wiggle + (applyFine ? fineWiggle : 0);
   }
 
   public isWater(x: number, y: number): boolean {
@@ -1052,22 +1164,65 @@ export class WorldTerrain {
   }
 
   // ======================================================================
-  // MOUNTAIN ELEVATION HEIGHTFIELD (Serra dos Ventos + Northern & Western Foothills)
+  // MOUNTAIN ELEVATION HEIGHTFIELD (Serra dos Ventos + Pico Branco + Mesas)
   // ======================================================================
 
   /**
    * Continuous elevation in metres:
-   * - Strictly 0m across all of original RigWorld (x >= 50 && y >= 50).
-   * - 640m flat summit plateau at Parque Eólico (-3350, -2950) with complete
-   *   northern (Crista Norte) and western (Contraforte Oeste) alpine back-slopes.
-   * - 210m flat mid-mountain terrace at Serraria / Madeireiros (-2350, -550).
-   * - Gradual foothill chains tapering naturally eastward (Cordilheira Norte toward
-   *   Estaleiro Logístico) and southward (Costa Atlântica toward Centro Histórico),
-   *   all sloping cleanly down to sea level at the coast.
+   * - Strictly 0m across all of original RigWorld (50..13400, 50..10190).
+   * - 640m flat summit plateau at Parque Eólico (-3350, -2950) + Serraria (210m).
+   * - Pico Branco (NE Snow, ~440m) with flat Base Ártica & Frozen Glacial Lake basin (0m).
+   * - Red Canyon Mesas (SE Desert, ~195m flat plateaus) with flat Oásis do Deserto (0m).
    */
   public elevationAt(x: number, y: number): number {
-    // Fast-path: original RigWorld island (x >= 50 && y >= 50) stays strictly flat at 0m
-    if (x >= 50 && y >= 50) return 0;
+    // Fast-path: original RigWorld island & Southern Downtown peninsula stay strictly flat at 0m
+    if (x >= 50 && x <= 13400 && y >= 50 && y <= 19400) return 0;
+
+    // Eastern Continent Elevation (Pico Branco snow peaks + Desert Red Canyon Mesas + Pass)
+    if (x > 13400) {
+      const eastMask = smoothstep(13400, 14650, x);
+      if (eastMask <= 0.0005) return 0;
+
+      // NE Snow Peaks (north of Base Ártica & glacial lake)
+      const picoDist = Math.hypot((x - 26200) / 2900, (y - (-2950)) / 1850);
+      const picoAlt = 440 * (1 - smoothstep(0.20, 1.12, picoDist));
+
+      const snowWestDist = Math.hypot((x - 19000) / 2400, (y - (-3400)) / 1450);
+      const snowWestAlt = 265 * (1 - smoothstep(0.18, 1.08, snowWestDist));
+
+      // SE Desert Sandstone Mesas (flat-topped canyon plateaus)
+      const mesaEDist = Math.hypot((x - 26800) / 2600, (y - 8000) / 1650);
+      const mesaEProfile = 1 - smoothstep(0.45, 1.02, mesaEDist);
+      const mesaEAlt = 205 * mesaEProfile;
+
+      const mesaSDist = Math.hypot((x - 18600) / 2300, (y - 12900) / 1450);
+      const mesaSProfile = 1 - smoothstep(0.42, 1.02, mesaSDist);
+      const mesaSAlt = 175 * mesaSProfile;
+
+      // Central Rocky Pass Ridge between Snow and Desert
+      const passDist = Math.hypot((x - 16000) / 1650, (y - 4850) / 1200);
+      const passAlt = 92 * (1 - smoothstep(0.15, 1.05, passDist));
+
+      let eh = smoothMax(picoAlt, snowWestAlt, 50);
+      eh = smoothMax(eh, mesaEAlt, 40);
+      eh = smoothMax(eh, mesaSAlt, 40);
+      eh = smoothMax(eh, passAlt, 30);
+
+      // Keep operational zones strictly flat: Base Ártica, Frozen Glacial Lake, Oásis do Deserto
+      const arcticFlat = 1 - smoothstep(900, 1850, Math.hypot(x - 22600, y - (-1400)));
+      const lakeFlat = 1 - smoothstep(0.82, 1.18, Math.hypot((x - 21400) / 2650, (y - 1250) / 1380));
+      const oasisFlat = 1 - smoothstep(950, 1950, Math.hypot(x - 22600, y - 10800));
+      const flatKeep = Math.max(arcticFlat, lakeFlat, oasisFlat);
+      eh *= (1 - flatKeep);
+
+      if (eh <= 0.2) return 0;
+      const noise = (this.fbm(x * 0.0013 + 31, y * 0.0013 + 17, 3) - 0.5) * 32;
+      const onMesaTop = Math.max(smoothstep(0.55, 0.35, mesaEDist), smoothstep(0.52, 0.32, mesaSDist));
+      eh = Math.max(0, eh + noise * (1 - onMesaTop) * Math.min(1, eh / 100));
+
+      const coastTaper = smoothstep(50, 560, this.coastMetric(x, y));
+      return Math.max(0, eh * coastTaper * eastMask);
+    }
 
     // Smooth boundary mask ensuring zero elevation bleed into original RigWorld (x >= 0, y >= 0)
     const westMask = smoothstep(50, -480, x);
@@ -1172,7 +1327,7 @@ export class WorldTerrain {
    */
   public slopeAt(x: number, y: number): TerrainSlopeSample {
     const alt = this.elevationAt(x, y);
-    if (alt <= 0.1 && x > -200 && y > -200) {
+    if (alt <= 0.1 && x > -200 && x < 13350 && y > -200 && y < 10190) {
       return { altitudeM: 0, dhdx: 0, dhdy: 0, slopePercent: 0 };
     }
     const eps = 24;
@@ -1195,12 +1350,67 @@ export class WorldTerrain {
   // BIOME REGIONS
   // ======================================================================
 
+  /** High-level climate/biome classification used by physics, weather, and HUD. */
+  public biomeAt(x: number, y: number): WorldBiome {
+    if (x > 13000) {
+      const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;
+      const ySplit = 4850 + (this.fbm(x * 0.0005 + 51, y * 0.0005 + 17, 3) - 0.5) * 880;
+      if (x + xShift >= 14500) {
+        return y < ySplit ? 'snow' : 'desert';
+      }
+    }
+    if (this.elevationAt(x, y) >= 55 || x < -100 || y < -100) return 'alpine';
+    return 'temperate';
+  }
+
   /**
    * Region id:
    * 0 grass, 1 forest, 2 farmland, 3 urban, 4 industrial, 5 historic, 6 port,
-   * 7 alpine pine / logging forest, 8 alpine rock / scree, 9 alpine summit plateau
+   * 7 alpine pine / logging forest, 8 alpine rock / scree, 9 alpine summit plateau,
+   * 10 frosted tundra (snow transition), 11 deep snowfields, 12 frozen glacial ice lake,
+   * 13 arid savanna/steppe (desert transition), 14 golden desert dunes,
+   * 15 red sandstone canyon mesa, 16 desert oasis
    */
   public regionAt(x: number, y: number): number {
+    // Eastern expansion biomes (smooth organic noise-perturbed landscape transitions)
+    if (x > 12500) {
+      const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;
+      const effX = x + xShift;
+      if (effX >= 13200) {
+        const ySplit = 4850 + (this.fbm(x * 0.0005 + 51, y * 0.0005 + 17, 3) - 0.5) * 880;
+        const alt = this.elevationAt(x, y);
+
+        if (y < ySplit) {
+          // North-East: Terras Geladas (Tundra transition -> Deep Snow -> Glacial Lake)
+          const passBand = y > ySplit - 680 && x < 18600;
+          if (effX < 15950 || passBand) {
+            return alt >= 75 ? 8 : 10; // Frosted tundra & rocky alpine pass transition
+          }
+          // Frozen Glacial Lake basin around (21400, 1250)
+          const lakeNoise = (this.fbm(x * 0.0014 + 5, y * 0.0014 + 41, 3) - 0.5) * 0.24;
+          const lakeDist = Math.hypot((x - 21400) / 2350, (y - 1250) / 1120) + lakeNoise;
+          if (lakeDist < 1.0) return 12;
+          // High glacial ice sheet cap on Pico Branco crest
+          if (alt >= 355) return 12;
+          return 11;
+        } else {
+          // South-East: Deserto Dourado (Savanna transition -> Golden Dunes -> Canyon Mesa -> Oasis)
+          const oasisNoise = (this.fbm(x * 0.0018 + 9, y * 0.0018 + 31, 2) - 0.5) * 280;
+          if (Math.hypot(x - 22600, y - 10800) + oasisNoise < 1080) {
+            return 16; // Lush green Oásis do Deserto
+          }
+          const passBand = y < ySplit + 680 && x < 18600;
+          if (effX < 15950 || passBand) {
+            return alt >= 75 ? 15 : 13; // Dry ochre savanna / canyon transition
+          }
+          if (alt >= 65) return 15; // Red sandstone canyon mesa plateaus
+          const canyonPatch = this.fbm(x * 0.00085 + 61, y * 0.00085 + 19, 3);
+          if (canyonPatch > 0.65 && x > 16800) return 15;
+          return 14; // Golden sand dunes
+        }
+      }
+    }
+
     // Mountain biomes driven by altitude in Serra dos Ventos & foothills
     const alt = this.elevationAt(x, y);
     if (alt >= 520) return 9; // Summit wind-farm granite & frost plateau
@@ -1211,8 +1421,10 @@ export class WorldTerrain {
     if (x >= -120 && x < 2800 && y >= -120 && y < 2100) return 6;
     // Shipyard (NE)
     if (x > 7400 && x < 10600 && y >= 0 && y < 1700) return 4;
-    // Industrial (SE)
-    if (x > 9200 && y > 6900) return 4;
+    // Industrial (SE of original island)
+    if (x > 9200 && x < 13400 && y > 6900 && y < 10300) return 4;
+    // Southern Downtown New York Metropolitan District (dense urban pavement, zero rural trees)
+    if (x >= 1300 && x <= 12800 && y >= 9950) return 3;
     // Historic (SW)
     if (x >= 0 && x < 2600 && y > 7200) return 5;
     // Urban centre band
@@ -1371,45 +1583,85 @@ export class WorldTerrain {
   /**
    * Flat island silhouette covering the whole expanded world (built once, drawn
    * under the detailed chunks) — reads correctly at any camera zoom.
+   * Uses a direct ImageData pixel buffer (single putImageData call) instead of
+   * hundreds of thousands of Canvas2D fillRect calls for near-instant boot (<35ms).
    */
   public ensureOverview() {
     if (this.scene.textures.exists('terrain_overview')) return;
-    const step = 40; // 40 world px per texel
+    const step = 80; // 80 world px per texel (fast overview underlay beneath crisp chunks)
     const ow = Math.ceil(WorldTerrain.WORLD_SPAN_W / step);
     const oh = Math.ceil(WorldTerrain.WORLD_SPAN_H / step);
     const tex = this.scene.textures.createCanvas('terrain_overview', ow, oh);
     if (!tex) return;
     const ctx = tex.getContext();
+    const imgData = ctx.createImageData(ow, oh);
+    const data = imgData.data;
+
+    // Pre-decoded RGB palette by region ID (matches legacy overview colors exactly)
+    const REGION_RGB: ReadonlyArray<readonly [number, number, number]> = [
+      [31, 54, 25],    // 0 grass (#1f3619)
+      [31, 54, 25],    // 1 forest
+      [51, 48, 26],    // 2 farmland (#33301a)
+      [38, 43, 51],    // 3 urban (#262b33)
+      [38, 43, 51],    // 4 industrial
+      [56, 59, 65],    // 5 historic (#383b41)
+      [38, 43, 51],    // 6 port
+      [25, 53, 34],    // 7 alpine forest (#193522)
+      [80, 90, 99],    // 8 alpine rock (#505a63)
+      [130, 144, 157], // 9 alpine summit (#82909d)
+      [103, 129, 122], // 10 frosted tundra (#67817a)
+      [215, 232, 244], // 11 deep snow (#d7e8f4)
+      [142, 208, 236], // 12 frozen glacial lake (#8ed0ec)
+      [140, 122, 72],  // 13 savanna (#8c7a48)
+      [207, 158, 88],  // 14 golden desert dunes (#cf9e58)
+      [165, 88, 58],   // 15 red sandstone mesa (#a5583a)
+      [58, 122, 56],   // 16 desert oasis (#3a7a38)
+    ];
+
     for (let y = 0; y < oh; y++) {
+      const wy = WorldTerrain.WORLD_MIN_Y + (y + 0.5) * step;
+      const rowOff = y * ow * 4;
       for (let x = 0; x < ow; x++) {
         const wx = WorldTerrain.WORLD_MIN_X + (x + 0.5) * step;
-        const wy = WorldTerrain.WORLD_MIN_Y + (y + 0.5) * step;
         const m = this.coastMetric(wx, wy);
-        let color: string;
-        if (m < -60) color = '#0a2338';
-        else if (m < 40) color = '#11354f';
-        else if (m < 130) color = (wx < -1200 || wy < -1200) ? '#535b63' : '#8a744d';
-        else {
+        let r: number;
+        let g: number;
+        let b: number;
+        if (m < -60) {
+          r = 10; g = 35; b = 56; // #0a2338
+        } else if (m < 40) {
+          r = 17; g = 53; b = 79; // #11354f
+        } else if (m < 130) {
+          if (wx > 15200 && wy < 4850) { r = 169; g = 196; b = 214; }
+          else if (wx > 15200 && wy >= 4850) { r = 204; g = 160; b = 93; }
+          else if (wx < -1200 || wy < -1200) { r = 83; g = 91; b = 99; }
+          else { r = 138; g = 116; b = 77; }
+        } else {
           const region = this.regionAt(wx, wy);
-          color = region === 9 ? '#82909d'
-            : region === 8 ? '#505a63'
-            : region === 7 ? '#193522'
-            : region === 3 || region === 4 || region === 6 ? '#262b33'
-            : region === 5 ? '#383b41'
-            : region === 2 ? '#33301a'
-            : '#1f3619';
-          if (region >= 7) {
+          const rgb = REGION_RGB[region] ?? REGION_RGB[0];
+          r = rgb[0];
+          g = rgb[1];
+          b = rgb[2];
+          if (region >= 7 && region !== 12 && region !== 16) {
             const s = this.slopeAt(wx, wy);
             if (s.slopePercent > 1.5) {
               const dot = (s.dhdx * 0.707 + s.dhdy * 0.707) * 16.2;
-              color = this.shadeHex(color, Phaser.Math.Clamp(dot * 3.8, -0.55, 0.55));
+              const shade = Math.max(-0.55, Math.min(0.55, dot * 3.8));
+              const f = 1 + shade;
+              r = Math.max(0, Math.min(255, Math.round(r * f)));
+              g = Math.max(0, Math.min(255, Math.round(g * f)));
+              b = Math.max(0, Math.min(255, Math.round(b * f)));
             }
           }
         }
-        ctx.fillStyle = color;
-        ctx.fillRect(x, y, 1, 1);
+        const o = rowOff + x * 4;
+        data[o] = r;
+        data[o + 1] = g;
+        data[o + 2] = b;
+        data[o + 3] = 255;
       }
     }
+    ctx.putImageData(imgData, 0, 0);
     tex.refresh();
     this.overviewImg = this.scene.add.image(WorldTerrain.WORLD_MIN_X, WorldTerrain.WORLD_MIN_Y, 'terrain_overview')
       .setOrigin(0, 0)
@@ -1482,7 +1734,6 @@ export class WorldTerrain {
       const waterImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_water');
       const grassImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_grass');
       const cityGardenImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_city_garden');
-      const flowerGardenImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_flower_garden');
       const forestImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_forest');
       const sandImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_sand');
       const alpineRockImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_alpine_rock');
@@ -1491,6 +1742,10 @@ export class WorldTerrain {
       const cobbleImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_cobble');
       const asphaltImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_asphalt');
       const dirtImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_dirt');
+      const snowImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_snow');
+      const iceImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_ice');
+      const desertDunesImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_desert_dunes');
+      const desertMesaImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_desert_mesa');
 
       // Every scale divides RES=512 cleanly (0.5 -> 256 texels = 512 world px, 0.25 -> 128 texels = 256 world px,
       // 0.125 -> 64 texels = 128 world px), guaranteeing 0 seams across chunk boundaries without offsets.
@@ -1510,7 +1765,6 @@ export class WorldTerrain {
       this.waterTilePattern = buildScaledPattern(waterImg, 0.5);
       this.grassTilePattern = buildScaledPattern(grassImg, 0.5);
       this.cityGardenTilePattern = buildScaledPattern(cityGardenImg, 0.25);
-      this.flowerGardenTilePattern = buildScaledPattern(flowerGardenImg, 0.25);
       this.forestTilePattern = buildScaledPattern(forestImg, 0.25);
       this.sandTilePattern = buildScaledPattern(sandImg, 0.5);
       this.alpineRockTilePattern = buildScaledPattern(alpineRockImg, 0.25);
@@ -1519,6 +1773,10 @@ export class WorldTerrain {
       this.cobbleTilePattern = buildScaledPattern(cobbleImg, 0.125);
       this.asphaltTilePattern = buildScaledPattern(asphaltImg, 0.25);
       this.dirtTilePattern = buildScaledPattern(dirtImg, 0.25);
+      this.snowTilePattern = buildScaledPattern(snowImg, 0.5);
+      this.iceTilePattern = buildScaledPattern(iceImg, 0.5);
+      this.desertDunesTilePattern = buildScaledPattern(desertDunesImg, 0.5);
+      this.desertMesaTilePattern = buildScaledPattern(desertMesaImg, 0.5);
     }
     return Boolean(
       this.tileMaskCanvas &&
@@ -1527,7 +1785,6 @@ export class WorldTerrain {
         this.waterTilePattern ||
         this.grassTilePattern ||
         this.cityGardenTilePattern ||
-        this.flowerGardenTilePattern ||
         this.forestTilePattern ||
         this.sandTilePattern ||
         this.alpineRockTilePattern ||
@@ -1535,7 +1792,11 @@ export class WorldTerrain {
         this.padConcreteTilePattern ||
         this.cobbleTilePattern ||
         this.asphaltTilePattern ||
-        this.dirtTilePattern
+        this.dirtTilePattern ||
+        this.snowTilePattern ||
+        this.iceTilePattern ||
+        this.desertDunesTilePattern ||
+        this.desertMesaTilePattern
       ),
     );
   }
@@ -1543,25 +1804,51 @@ export class WorldTerrain {
   private getPaintPattern(material: TerrainPaintMaterial): CanvasPattern | null {
     switch (material) {
       case 'asphalt': return this.asphaltTilePattern;
-      case 'concrete': return this.padConcreteTilePattern;
+      case 'concrete':
+      case 'concrete_port': return this.padConcreteTilePattern;
       case 'cobble': return this.cobbleTilePattern;
-      case 'dirt': return this.dirtTilePattern;
-      case 'sand': return this.sandTilePattern;
-      case 'grass': return this.grassTilePattern;
+      case 'dirt':
+      case 'farmland': return this.dirtTilePattern;
+      case 'sand':
+      case 'wet_sand': return this.sandTilePattern;
+      case 'grass':
+      case 'meadow_lush': return this.grassTilePattern;
       case 'city_garden': return this.cityGardenTilePattern || this.grassTilePattern;
-      case 'flower_garden': return this.flowerGardenTilePattern || this.cityGardenTilePattern || this.grassTilePattern;
-      case 'forest': return this.forestTilePattern || this.grassTilePattern;
+      case 'forest':
+      case 'forest_alpine':
+      case 'forest_floor': return this.forestTilePattern || this.grassTilePattern;
+      case 'coastal_cliff':
       case 'alpine_rock': return this.alpineRockTilePattern;
       case 'alpine_summit': return this.alpineSummitTilePattern;
-      case 'water': return this.waterTilePattern;
+      case 'tundra': return this.snowTilePattern || this.forestTilePattern;
+      case 'snow': return this.snowTilePattern;
+      case 'glacier_ice': return this.iceTilePattern;
+      case 'savanna': return this.desertDunesTilePattern || this.grassTilePattern;
+      case 'desert_dunes': return this.desertDunesTilePattern || this.sandTilePattern;
+      case 'desert_mesa': return this.desertMesaTilePattern || this.alpineRockTilePattern;
+      case 'water_shallow':
+      case 'water':
+      case 'water_deep': return this.waterTilePattern;
     }
   }
 
   private getPaintGlaze(material: TerrainPaintMaterial): string | null {
     switch (material) {
+      case 'water_shallow': return 'rgba(56, 189, 204, 0.34)';
+      case 'water': return 'rgba(10, 56, 86, 0.26)';
+      case 'water_deep': return 'rgba(4, 20, 42, 0.62)';
+      case 'forest_alpine': return 'rgba(10, 42, 34, 0.34)';
+      case 'forest_floor': return 'rgba(34, 46, 22, 0.22)';
+      case 'meadow_lush': return 'rgba(92, 168, 56, 0.24)';
+      case 'farmland': return 'rgba(66, 44, 22, 0.30)';
+      case 'wet_sand': return 'rgba(84, 62, 32, 0.36)';
+      case 'coastal_cliff': return 'rgba(28, 36, 46, 0.38)';
+      case 'tundra': return 'rgba(64, 102, 88, 0.42)';
+      case 'glacier_ice': return 'rgba(125, 211, 252, 0.22)';
+      case 'savanna': return 'rgba(116, 104, 52, 0.42)';
       case 'concrete': return 'rgba(22, 26, 34, 0.36)';
+      case 'concrete_port': return 'rgba(18, 28, 40, 0.54)';
       case 'cobble': return 'rgba(24, 28, 36, 0.22)';
-      case 'water': return 'rgba(10, 48, 72, 0.22)';
       default: return null;
     }
   }
@@ -1585,7 +1872,7 @@ export class WorldTerrain {
     const pxToWorld = CHUNK / RES;
 
     // Build reusable chunk-local land mask only if at least one stroke requests shoreline clipping
-    const needsLandMask = chunkStrokes.some((s) => s.clipWater && s.material !== 'water');
+    const needsLandMask = chunkStrokes.some((s) => s.clipWater && !isWaterPaintMaterial(s.material));
     if (needsLandMask) {
       if (!this.landMaskCanvas) {
         this.landMaskCanvas = document.createElement('canvas');
@@ -1655,7 +1942,7 @@ export class WorldTerrain {
       }
 
       // Clip strictly to land so painted dirt/concrete/asphalt/cobble never bleeds over ocean or lakes
-      if (stroke.clipWater && stroke.material !== 'water' && this.landMaskCanvas) {
+      if (stroke.clipWater && !isWaterPaintMaterial(stroke.material) && this.landMaskCanvas) {
         mctx.globalCompositeOperation = 'destination-in';
         mctx.globalAlpha = 1;
         mctx.drawImage(this.landMaskCanvas, 0, 0);
@@ -1696,6 +1983,12 @@ export class WorldTerrain {
     const pine2 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_alpine_2');
     this.alpinePineImgs = [pine1, pine2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
 
+    const snowPine1 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_snow_1');
+    const snowPine2 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_snow_2');
+    this.snowPineImgs = [snowPine1, snowPine2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+
+    this.desertRockCactusImg = SpriteRegistry.getSourceImage(this.scene, 'prop_desert_rock_cactus');
+    this.desertOasisPalmsImg = SpriteRegistry.getSourceImage(this.scene, 'prop_desert_oasis_palms');
     this.rockOutcropImg = SpriteRegistry.getSourceImage(this.scene, 'prop_rock_outcrop');
   }
 
@@ -1752,14 +2045,15 @@ export class WorldTerrain {
     const pxToWorld = CHUNK / RES;
     const chunkBaseX = cx * CHUNK;
     const chunkBaseY = cy * CHUNK;
-    // Fast check: does this chunk overlap the Serra dos Ventos mountain zone?
-    const isMountainChunk = chunkBaseX < 400 || chunkBaseY < 400;
+    // Fast check: does this chunk overlap any elevated mountain/mesa zone?
+    const isMountainChunk = chunkBaseX < 400 || chunkBaseY < 400 || chunkBaseX > 13400;
     const hasTileTextures = this.ensureTilePatterns();
 
     // Cell tag bitmask for skipping absent biomes during pattern compositing:
     // 1=deepOcean, 2=shallowWater, 3=beachSand, 4=coastalCliff, 5=meadow,
     // 6=lowlandForest, 7=alpineForest, 8=alpineRock, 9=alpineSummit,
-    // 10=concreteYard(urban/industrial/port), 11=historicCobble
+    // 10=concreteYard(urban/industrial/port), 11=historicCobble,
+    // 12=tundra, 13=snow, 14=glacierIce, 15=savanna, 16=desertDunes, 17=desertMesa, 18=desertOasis
     let presentMask = 0;
     const tags = this.tileCellTags;
 
@@ -1780,7 +2074,15 @@ export class WorldTerrain {
           color = '#123a56';
           tag = 2; // shallow coastal water
         } else if (m < 130) {
-          if (wx < -1200 || wy < -1200) {
+          if (wx > 15200 && wy < 4850) {
+            const g = this.valueNoise(wx * 0.06, wy * 0.06);
+            color = g > 0.5 ? '#bfd4e2' : '#a8c1d1';
+            tag = 13; // frosted arctic coastline
+          } else if (wx > 15200 && wy >= 4850) {
+            const g = this.valueNoise(wx * 0.08, wy * 0.08);
+            color = g > 0.5 ? '#d4a662' : '#c49654';
+            tag = 16; // warm golden desert coastline
+          } else if (wx < -1200 || wy < -1200) {
             const g = this.valueNoise(wx * 0.06, wy * 0.06);
             color = g > 0.5 ? '#596169' : '#4a5259';
             tag = 4; // alpine coastal cliff rock
@@ -1799,6 +2101,13 @@ export class WorldTerrain {
           else if (region === 9) tag = 9;
           else if (region === 3 || region === 4 || region === 6) tag = 10;
           else if (region === 5) tag = 11;
+          else if (region === 10) tag = 12;
+          else if (region === 11) tag = 13;
+          else if (region === 12) tag = 14;
+          else if (region === 13) tag = 15;
+          else if (region === 14) tag = 16;
+          else if (region === 15) tag = 17;
+          else if (region === 16) tag = 18;
         }
 
         tags[gy * gridN + gx] = tag;
@@ -1884,17 +2193,62 @@ export class WorldTerrain {
       if ((presentMask & (1 << 11)) !== 0 && this.cobbleTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.cobbleTilePattern, 0.46, 11);
       }
+
+      // 11. Frosted Tundra transition (blends alpine forest floor + snow frost for natural NE transition)
+      if ((presentMask & (1 << 12)) !== 0) {
+        if (this.forestTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.44, 12);
+        }
+        if (this.snowTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.snowTilePattern, 0.48, 12);
+        }
+      }
+
+      // 12. Deep Snow plains & Pico Branco slopes (`terrain_snow.png`) — preserves NW hillshading
+      if ((presentMask & (1 << 13)) !== 0 && this.snowTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.snowTilePattern, 0.78, 13);
+      }
+
+      // 13. Frozen Glacial Ice Lake & Frost Cap (`road_ice.png`)
+      if ((presentMask & (1 << 14)) !== 0 && this.iceTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.iceTilePattern, 0.84, 14);
+      }
+
+      // 14. Dry Savanna / Steppe transition (blends dry grass + golden desert sand)
+      if ((presentMask & (1 << 15)) !== 0) {
+        if (this.grassTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.38, 15);
+        }
+        if (this.desertDunesTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.52, 15);
+        }
+      }
+
+      // 15. Golden Desert Dunes (`terrain_desert_dunes.png`)
+      if ((presentMask & (1 << 16)) !== 0 && this.desertDunesTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.88, 16);
+      }
+
+      // 16. Red Sandstone Canyon Mesa (`terrain_desert_mesa.png`) — preserves mesa relief & contour lines
+      if ((presentMask & (1 << 17)) !== 0 && this.desertMesaTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertMesaTilePattern, 0.68, 17);
+      }
+
+      // 17. Desert Oasis (`terrain_grass.png`) — vibrant oasis greenery framed by dunes
+      if ((presentMask & (1 << 18)) !== 0 && this.grassTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.82, 18);
+      }
     }
 
     // User-painted freeform terrain surface strokes (baked once per chunk with optional shoreline clipping)
     this.compositePaintStrokes(ctx, tags, gridN, cell, cx, cy);
 
-    // Topographic contour isolines (every 60m) on mountain slopes for instant 2D relief readability
+    // Topographic contour isolines (every 60m) on mountain/mesa slopes for instant 2D relief readability
     if (isMountainChunk) {
       this.paintMountainContours(ctx, cx, cy);
     }
 
-    // Sparse detail: grass tufts / pine trees (ground shadows + trunk colliders + overhead canopies) / rocks / ripples
+    // Sparse detail: grass tufts / pine & snow trees / desert cacti & oasis palms / rocks / ripples
     return this.paintDetail(ctx, canopyCtx, cx, cy, trunksOut);
   }
 
@@ -1939,6 +2293,41 @@ export class WorldTerrain {
 
     let base: string;
     switch (region) {
+      case 16: { // Desert Oasis (lush green oasis grass)
+        const g = this.fbm(x * 0.01 + 11, y * 0.01 + 29, 2);
+        base = g > 0.55 ? '#3f843a' : '#316d30';
+        break;
+      }
+      case 15: { // Red Sandstone Canyon Mesa
+        const r = this.fbm(x * 0.008 + 19, y * 0.008 + 37, 3);
+        base = r > 0.62 ? '#bc6643' : r > 0.36 ? '#a25335' : '#8a442b';
+        break;
+      }
+      case 14: { // Golden Desert Dunes
+        const d = this.fbm(x * 0.007 + 7, y * 0.007 + 43, 3);
+        base = d > 0.64 ? '#dfb46e' : d > 0.38 ? '#cfa159' : '#be8e48';
+        break;
+      }
+      case 13: { // Arid Savanna / Steppe transition
+        const s = this.fbm(x * 0.009 + 23, y * 0.009 + 13, 2);
+        base = s > 0.58 ? '#a48f55' : s > 0.34 ? '#8a7b47' : '#70683c';
+        break;
+      }
+      case 12: { // Frozen Glacial Ice Lake
+        const i = this.fbm(x * 0.012 + 3, y * 0.012 + 53, 2);
+        base = i > 0.60 ? '#a8ddf5' : i > 0.35 ? '#88cbe9' : '#6db7dc';
+        break;
+      }
+      case 11: { // Deep Snowfields & Pico Branco
+        const sn = this.fbm(x * 0.008 + 17, y * 0.008 + 31, 3);
+        base = sn > 0.64 ? '#e8f3fa' : sn > 0.36 ? '#d5e6f2' : '#c0d6e6';
+        break;
+      }
+      case 10: { // Frosted Tundra (snow transition)
+        const tn = this.fbm(x * 0.009 + 47, y * 0.009 + 11, 2);
+        base = tn > 0.60 ? '#8fa8a4' : tn > 0.36 ? '#6b857d' : '#4f6960';
+        break;
+      }
       case 9: { // High alpine summit plateau (wind-swept granite + light frost)
         const f = this.fbm(x * 0.009 + 5, y * 0.009 + 19, 3);
         base = f > 0.66 ? '#95a3b0' : f > 0.42 ? '#7c8894' : '#68737f';
@@ -1987,8 +2376,8 @@ export class WorldTerrain {
       }
     }
 
-    // Apply directional NW hillshading on mountain slopes for unmistakable 2D depth
-    if (allowMountainShade && region >= 7) {
+    // Apply directional NW hillshading on mountain/mesa slopes for unmistakable 2D depth
+    if (allowMountainShade && region >= 7 && region !== 12 && region !== 16) {
       const s = this.slopeAt(x, y);
       if (s.slopePercent > 1.2) {
         // Light from NW (-0.707, -0.707): slopes facing NW (dhdx > 0 or dhdy > 0) brighten, SE slopes darken
@@ -2055,7 +2444,29 @@ export class WorldTerrain {
         if (this.isWater(wx, wy)) continue;
         if (painted === null && this.isBeach(wx, wy)) continue;
         const region = this.regionAt(wx, wy);
-        if (painted === null && (region === 3 || region === 4 || region === 6 || region === 5 || region === 9)) continue;
+        if (painted === null && (region === 3 || region === 4 || region === 6 || region === 5 || region === 9 || region === 12)) continue;
+
+        // Desert dunes / red sandstone canyon / savanna -> sparse desert sandstone rock & cacti outcrops
+        if (painted === null && (region === 14 || region === 15 || (region === 13 && rand(ix, iy, 41) < 0.65))) {
+          const rockChance = region === 15 ? 0.14 : region === 14 ? 0.065 : 0.085;
+          if (rand(ix, iy, 11) > rockChance) continue;
+          // Keep Oásis hub yard & main approach clear
+          if (wx > 21800 && wx < 23400 && wy > 10100 && wy < 11650) continue;
+          const r = 6 + rand(ix, iy, 13) * 5.5;
+          const worldPad = r * 1.45 * pxToWorld;
+          if (this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
+          if (this.desertRockCactusImg) {
+            const rot = rand(ix, iy, 17) * Math.PI * 2;
+            const size = r * 2.55;
+            stampProp(ctx, this.desertRockCactusImg, lx, ly, size, size, rot, 0.36);
+          } else {
+            ctx.fillStyle = '#9b593c';
+            ctx.beginPath();
+            ctx.arc(lx, ly, r * 0.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          continue;
+        }
 
         if (painted === null && region === 8) {
           // Sparse alpine boulders & scree rocks on rocky slopes (ground layer)
@@ -2083,19 +2494,53 @@ export class WorldTerrain {
           continue;
         }
 
+        const isSnowTree =
+          painted === 'snow' ||
+          (painted === 'tundra' && rand(ix, iy, 47) > 0.35) ||
+          (painted === null && (region === 11 || (region === 10 && rand(ix, iy, 47) > 0.38)));
+        const isOasisPalm = painted === null && region === 16;
+        const isAlpineForest =
+          !isSnowTree &&
+          !isOasisPalm &&
+          (painted === 'forest_alpine' || painted === 'tundra' || (painted === null && (region === 7 || region === 10)));
+
         const chance = painted === 'forest'
           ? 0.44
-          : painted === 'city_garden'
-            ? 0.06
-            : painted === 'grass'
-              ? 0.03
-              : (region === 7 ? 0.38 : region === 1 ? 0.5 : 0.03);
+          : painted === 'forest_alpine'
+            ? 0.42
+            : painted === 'tundra'
+              ? 0.28
+              : painted === 'snow'
+                ? 0.20
+                : painted === 'savanna'
+                  ? 0.04
+                  : painted === 'meadow_lush'
+                    ? 0.02
+                    : painted === 'grass'
+                      ? 0.03
+                      : region === 16
+                        ? 0.30
+                        : region === 11
+                          ? 0.22
+                          : region === 10
+                            ? 0.30
+                            : region === 13
+                              ? 0.04
+                              : (region === 7 ? 0.38 : region === 1 ? 0.5 : 0.03);
         if (rand(ix, iy, 11) > chance) continue;
 
-        // Avoid cluttering the Timber Yard operational apron (-2650..-2000, -860..-260)
+        // Avoid cluttering operational aprons (Timber Yard, Base Ártica, Oásis do Deserto)
         if (painted === null && region === 7 && wx > -2720 && wx < -1960 && wy > -920 && wy < -200) continue;
+        if (painted === null && (region === 11 || region === 10) && wx > 21800 && wx < 23400 && wy > -2150 && wy < -850) continue;
+        if (painted === null && region === 16 && wx > 21950 && wx < 23250 && wy > 10250 && wy < 11550) continue;
 
-        const r = region === 7 ? 7 + rand(ix, iy, 13) * 5.5 : 9 + rand(ix, iy, 13) * 7;
+        const r = isSnowTree
+          ? 7.5 + rand(ix, iy, 13) * 5.5
+          : isOasisPalm
+            ? 8.5 + rand(ix, iy, 13) * 5
+            : isAlpineForest
+              ? 7 + rand(ix, iy, 13) * 5.5
+              : 9 + rand(ix, iy, 13) * 7;
         const worldCanopyRadius = r * 1.28 * pxToWorld;
 
         // Because canopies render ABOVE ground vehicles (depth 13.8), enforce road/building/yard clearance!
@@ -2109,7 +2554,7 @@ export class WorldTerrain {
         const trunkTexR = Math.max(2.2, r * 0.22);
         const trunkWorldR = Math.max(4.5, trunkTexR * pxToWorld);
         trunksOut.push({ x: wx, y: wy, r: trunkWorldR });
-        ctx.fillStyle = 'rgba(4, 12, 8, 0.34)';
+        ctx.fillStyle = isSnowTree ? 'rgba(30, 58, 86, 0.26)' : 'rgba(4, 12, 8, 0.34)';
         ctx.beginPath();
         ctx.arc(lx + 2.8, ly + 3.4, r * 0.96, 0, Math.PI * 2);
         ctx.fill();
@@ -2119,20 +2564,27 @@ export class WorldTerrain {
         ctx.fill();
 
         // 2. Foliage canopy renders on overhead chunk (depth 13.8 — above truck roofs & trailers!)
-        if (region === 7 && this.alpinePineImgs.length > 0) {
+        if (isSnowTree && this.snowPineImgs.length > 0) {
+          const img = this.snowPineImgs[Math.floor(rand(ix, iy, 29) * this.snowPineImgs.length) % this.snowPineImgs.length];
+          const size = r * 2.65;
+          stampProp(targetCanopyCtx, img, lx, ly, size, size, rot, 0.18);
+        } else if (isOasisPalm && this.desertOasisPalmsImg) {
+          const size = r * 2.75;
+          stampProp(targetCanopyCtx, this.desertOasisPalmsImg, lx, ly, size, size, rot, 0.22);
+        } else if (isAlpineForest && this.alpinePineImgs.length > 0) {
           const img = this.alpinePineImgs[Math.floor(rand(ix, iy, 29) * this.alpinePineImgs.length) % this.alpinePineImgs.length];
           const size = r * 2.65;
           stampProp(targetCanopyCtx, img, lx, ly, size, size, rot, 0.22);
-        } else if (region !== 7 && this.deciduousTreeImgs.length > 0) {
+        } else if (!isAlpineForest && !isSnowTree && this.deciduousTreeImgs.length > 0) {
           const img = this.deciduousTreeImgs[Math.floor(rand(ix, iy, 29) * this.deciduousTreeImgs.length) % this.deciduousTreeImgs.length];
           const size = r * 2.5;
           stampProp(targetCanopyCtx, img, lx, ly, size, size, rot, 0.20);
         } else {
-          targetCanopyCtx.fillStyle = region === 7 ? '#1d4229' : region === 1 ? '#2e5424' : '#2b4e22';
+          targetCanopyCtx.fillStyle = isSnowTree ? '#d8ebf5' : isOasisPalm ? '#3f8a36' : isAlpineForest ? '#1d4229' : region === 1 ? '#2e5424' : '#2b4e22';
           targetCanopyCtx.beginPath();
           targetCanopyCtx.arc(lx, ly, r, 0, Math.PI * 2);
           targetCanopyCtx.fill();
-          targetCanopyCtx.fillStyle = region === 7 ? '#2c5c3b' : '#3c6a2c';
+          targetCanopyCtx.fillStyle = isSnowTree ? '#f1f8fd' : isAlpineForest ? '#2c5c3b' : '#3c6a2c';
           targetCanopyCtx.beginPath();
           targetCanopyCtx.arc(lx - r * 0.22, ly - r * 0.28, r * 0.52, 0, Math.PI * 2);
           targetCanopyCtx.fill();
@@ -2210,7 +2662,6 @@ export class WorldTerrain {
     this.waterTilePattern = null;
     this.grassTilePattern = null;
     this.cityGardenTilePattern = null;
-    this.flowerGardenTilePattern = null;
     this.forestTilePattern = null;
     this.sandTilePattern = null;
     this.alpineRockTilePattern = null;
@@ -2219,9 +2670,16 @@ export class WorldTerrain {
     this.cobbleTilePattern = null;
     this.asphaltTilePattern = null;
     this.dirtTilePattern = null;
+    this.snowTilePattern = null;
+    this.iceTilePattern = null;
+    this.desertDunesTilePattern = null;
+    this.desertMesaTilePattern = null;
     this.detailSpritesReady = false;
     this.deciduousTreeImgs = [];
     this.alpinePineImgs = [];
+    this.snowPineImgs = [];
+    this.desertRockCactusImg = null;
+    this.desertOasisPalmsImg = null;
     this.rockOutcropImg = null;
     if (this.scene.textures.exists('terrain_overview')) this.scene.textures.remove('terrain_overview');
   }

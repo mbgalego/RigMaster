@@ -1,7 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { Snowflake, Power, Volume2 } from 'lucide-react';
 import { getMainScene } from '../main';
 import type { MainScene } from '../scenes/MainScene';
 import type { HeadlightMode } from '../entities/Truck';
+import type { EngineIgnitionState } from '../systems/AudioCatalog';
 
 interface TouchControlsProps {
   visible: boolean;
@@ -14,11 +16,23 @@ interface TouchControlsProps {
   nearbyRepairBay?: { x: number; y: number } | null;
   headlightMode?: HeadlightMode;
   autoHeadlights?: boolean;
+  isOnIce?: boolean;
+  snowChainsOwned?: boolean;
+  snowChainsMounted?: boolean;
+  hasStuddedTires?: boolean;
+  speedKmh?: number;
+  engineState?: EngineIgnitionState;
+  isOutOfFuel?: boolean;
+  engineOffThrottlePulse?: boolean;
   onToggleAutoLights?: () => void;
   onToggleLowBeam?: () => void;
   onToggleHighBeam?: () => void;
   onDecouple?: () => void;
   onRepair?: () => void;
+  onToggleSnowChains?: () => void;
+  onToggleIgnition?: () => void;
+  onHornStart?: () => void;
+  onHornStop?: () => void;
 }
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
@@ -32,11 +46,23 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   nearbyRepairBay = null,
   headlightMode = 'off',
   autoHeadlights = true,
+  isOnIce = false,
+  snowChainsOwned = false,
+  snowChainsMounted = false,
+  hasStuddedTires = false,
+  speedKmh = 0,
+  engineState = 'on',
+  isOutOfFuel = false,
+  engineOffThrottlePulse = false,
   onToggleAutoLights,
   onToggleLowBeam,
   onToggleHighBeam,
   onDecouple,
   onRepair,
+  onToggleSnowChains,
+  onToggleIgnition,
+  onHornStart,
+  onHornStop,
 }) => {
   const wheelRef = useRef<HTMLDivElement>(null);
   const brakeRef = useRef<HTMLButtonElement>(null);
@@ -45,12 +71,17 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const [isDraggingWheel, setIsDraggingWheel] = useState<boolean>(false);
   const [throttlePressed, setThrottlePressed] = useState<boolean>(false);
   const [brakePressed, setBrakePressed] = useState<boolean>(false);
+  const [hornPressed, setHornPressed] = useState<boolean>(false);
   const [currentGear, setCurrentGear] = useState<'D' | 'R'>('D');
   const [handbrakeActive, setHandbrakeActive] = useState<boolean>(false);
 
-  // Wheel tracking references
+  // Wheel & pedal synchronous pointer-ID refs (prevents missed first move frames & multi-touch clashes)
   const currentAngleRef = useRef<number>(0);
   const wheelCenterRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const wheelPointerIdRef = useRef<number | null>(null);
+  const wheelHasValidAngleRef = useRef<boolean>(false);
+  const throttlePointerIdRef = useRef<number | null>(null);
+  const brakePointerIdRef = useRef<number | null>(null);
 
   // Update Truck Steering
   const updateSteer = useCallback((normSteer: number) => {
@@ -127,14 +158,21 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   // so opening a modal or toggling Editor mode never leaves throttle/brake stuck on.
   useEffect(() => {
     const releaseInputs = () => {
+      wheelPointerIdRef.current = null;
+      wheelHasValidAngleRef.current = false;
+      throttlePointerIdRef.current = null;
+      brakePointerIdRef.current = null;
       currentAngleRef.current = 0;
       setWheelAngleDeg(0);
       setIsDraggingWheel(false);
       setThrottlePressed(false);
       setBrakePressed(false);
+      setHornPressed(false);
       updateSteer(0);
       updateThrottle(0);
       updateBrake(0);
+      if (onHornStop) onHornStop();
+      else getMainScene()?.stopHorn();
     };
     if (!visible) {
       releaseInputs();
@@ -142,7 +180,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     return () => {
       releaseInputs();
     };
-  }, [visible, updateSteer, updateThrottle, updateBrake]);
+  }, [visible, updateSteer, updateThrottle, updateBrake, onHornStop]);
 
   // Suppress native mobile browser long-press context menus & text callouts on
   // continuous-hold controls (pedals & steering wheel) without blocking PointerEvents.
@@ -167,10 +205,16 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   }, [visible]);
 
   // Pointer Handlers for Steering Wheel (Max +/- 270 degrees = 540 deg lock-to-lock)
+  // Uses synchronous pointer-ID tracking + center deadzone so rapid drags never drop frames
+  // and crossing near the center hub never flips steering by 180 degrees.
+  const WHEEL_CENTER_DEADZONE_PX = 12;
+
   const handleWheelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (!wheelRef.current) return;
+    if (wheelPointerIdRef.current !== null && wheelPointerIdRef.current !== e.pointerId) return;
 
+    wheelPointerIdRef.current = e.pointerId;
     try {
       wheelRef.current.setPointerCapture(e.pointerId);
     } catch {
@@ -184,22 +228,33 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
     const dx = e.clientX - cx;
     const dy = e.clientY - cy;
-    lastPointerAngle.current = Math.atan2(dy, dx);
+    if (Math.hypot(dx, dy) >= WHEEL_CENTER_DEADZONE_PX) {
+      lastPointerAngle.current = Math.atan2(dy, dx);
+      wheelHasValidAngleRef.current = true;
+    } else {
+      wheelHasValidAngleRef.current = false;
+    }
     setIsDraggingWheel(true);
   };
 
   const handleWheelPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingWheel) return;
+    if (wheelPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
 
     const cx = wheelCenterRef.current.x;
     const cy = wheelCenterRef.current.y;
     const dx = e.clientX - cx;
     const dy = e.clientY - cy;
+    if (Math.hypot(dx, dy) < WHEEL_CENTER_DEADZONE_PX) return;
 
     const angle = Math.atan2(dy, dx);
-    let diff = angle - lastPointerAngle.current;
+    if (!wheelHasValidAngleRef.current) {
+      lastPointerAngle.current = angle;
+      wheelHasValidAngleRef.current = true;
+      return;
+    }
 
+    let diff = angle - lastPointerAngle.current;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
 
@@ -214,10 +269,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   };
 
   const handleWheelPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (wheelPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
+    wheelPointerIdRef.current = null;
+    wheelHasValidAngleRef.current = false;
     if (wheelRef.current) {
       try {
-        wheelRef.current.releasePointerCapture(e.pointerId);
+        if (wheelRef.current.hasPointerCapture(e.pointerId)) {
+          wheelRef.current.releasePointerCapture(e.pointerId);
+        }
       } catch {
         // Ignore
       }
@@ -226,10 +286,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   };
 
   // Pedal Press Handlers
-  // Pointer capture keeps onPointerUp firing even if the finger/mouse slides off the pedal,
-  // preventing a stuck throttle/brake when the release happens outside the button bounds.
+  // Pointer capture + pointerId tracking keeps onPointerUp firing even if the finger slides off
+  // the pedal and prevents a second finger from accidentally cancelling throttle/brake.
   const handleThrottleDown = (e: React.PointerEvent) => {
     e.preventDefault();
+    if (throttlePointerIdRef.current !== null && throttlePointerIdRef.current !== e.pointerId) return;
+    throttlePointerIdRef.current = e.pointerId;
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
@@ -240,9 +302,14 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   };
 
   const handleThrottleUp = (e: React.PointerEvent) => {
+    if (throttlePointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
+    throttlePointerIdRef.current = null;
     try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      const el = e.currentTarget as HTMLElement;
+      if (el.hasPointerCapture(e.pointerId)) {
+        el.releasePointerCapture(e.pointerId);
+      }
     } catch {
       // Ignore
     }
@@ -252,6 +319,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const handleBrakeDown = (e: React.PointerEvent) => {
     e.preventDefault();
+    if (brakePointerIdRef.current !== null && brakePointerIdRef.current !== e.pointerId) return;
+    brakePointerIdRef.current = e.pointerId;
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
@@ -262,9 +331,14 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   };
 
   const handleBrakeUp = (e: React.PointerEvent) => {
+    if (brakePointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
+    brakePointerIdRef.current = null;
     try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      const el = e.currentTarget as HTMLElement;
+      if (el.hasPointerCapture(e.pointerId)) {
+        el.releasePointerCapture(e.pointerId);
+      }
     } catch {
       // Ignore
     }
@@ -287,54 +361,204 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     >
 
       {/* ======================================================== */}
-      {/* ESQUERDA: VOLANTE INTERATIVO (20% MAIOR, SEMI-TRANSPARENTE) */}
+      {/* ESQUERDA: IGNIÇÃO + BUZINA ACIMA DO VOLANTE INTERATIVO   */}
       {/* ======================================================== */}
-      <div className="flex flex-col items-center pointer-events-auto">
+      <div className="flex flex-col items-start gap-5 pointer-events-auto">
+        {(() => {
+          const effEngineState: EngineIgnitionState = isOutOfFuel ? 'off' : engineState;
+          const ignitionBtnStyles =
+            effEngineState === 'on'
+              ? 'bg-emerald-950/85 border-emerald-400/75 text-emerald-200 shadow-emerald-500/25'
+              : effEngineState === 'starting'
+                ? 'bg-amber-950/90 border-amber-400/85 text-amber-200 animate-pulse shadow-amber-500/30'
+                : engineOffThrottlePulse
+                  ? 'bg-red-950/95 border-amber-400 text-amber-100 animate-pulse ring-2 ring-amber-400/75 shadow-red-500/35'
+                  : 'bg-red-950/85 border-red-500/75 text-red-200 shadow-red-500/25';
+          const ignitionLabel =
+            effEngineState === 'on' ? 'ON' : effEngineState === 'starting' ? 'A ligar…' : 'OFF';
+          const ignitionTitle =
+            effEngineState === 'on'
+              ? 'Motor ligado — tocar para desligar'
+              : effEngineState === 'starting'
+                ? 'A ligar motor…'
+                : isOutOfFuel
+                  ? 'Sem combustível'
+                  : 'Motor desligado — tocar para ligar';
+
+          return (
+            <div className="flex items-center gap-2 z-10">
+              <button
+                type="button"
+                data-testid="hud-ignition-btn"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (onToggleIgnition) onToggleIgnition();
+                  else getMainScene()?.toggleIgnition();
+                }}
+                style={{ touchAction: 'none' }}
+                title={ignitionTitle}
+                aria-label={ignitionTitle}
+                aria-pressed={effEngineState !== 'off'}
+                className={`h-9 px-3 rounded-full border text-xs font-black tracking-wide flex items-center gap-1.5 shadow-lg transition active:scale-95 select-none touch-none ${ignitionBtnStyles}`}
+              >
+                <Power className="w-4 h-4 shrink-0" />
+                <span className="font-mono">{ignitionLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hud-horn-btn"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                  setHornPressed(true);
+                  if (onHornStart) onHornStart();
+                  else getMainScene()?.startHorn();
+                }}
+                onPointerUp={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setHornPressed(false);
+                  if (onHornStop) onHornStop();
+                  else getMainScene()?.stopHorn();
+                }}
+                onPointerCancel={(e) => {
+                  e.preventDefault();
+                  setHornPressed(false);
+                  if (onHornStop) onHornStop();
+                  else getMainScene()?.stopHorn();
+                }}
+                onLostPointerCapture={() => {
+                  setHornPressed(false);
+                  if (onHornStop) onHornStop();
+                  else getMainScene()?.stopHorn();
+                }}
+                style={{ touchAction: 'none' }}
+                title="Buzina de Camião — manter premido"
+                aria-label="Buzina de Camião"
+                className={`h-9 px-3 rounded-full border text-xs font-black flex items-center gap-1.5 shadow-lg transition select-none touch-none ${
+                  hornPressed
+                    ? 'bg-amber-400 text-slate-950 border-amber-200 scale-95 shadow-amber-400/60'
+                    : 'bg-slate-950/80 text-amber-200 border-amber-500/55 hover:border-amber-400'
+                }`}
+              >
+                <Volume2 className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          );
+        })()}
+
         <div
           ref={wheelRef}
+          data-testid="touch-steering-wheel"
           onPointerDown={handleWheelPointerDown}
           onPointerMove={handleWheelPointerMove}
           onPointerUp={handleWheelPointerUp}
           onPointerCancel={handleWheelPointerUp}
-          className="relative w-44 h-44 sm:w-56 sm:h-56 rounded-full cursor-grab active:cursor-grabbing touch-none flex items-center justify-center shadow-xl transition-transform"
+          onLostPointerCapture={handleWheelPointerUp}
+          className="relative p-4 -m-4 rounded-full cursor-grab active:cursor-grabbing touch-none flex items-center justify-center select-none"
           style={{ touchAction: 'none' }}
         >
-          {/* Outer Translucent Halo */}
-          <div className="absolute inset-0 rounded-full border-2 border-cyan-400/30 bg-slate-950/50 shadow-[0_0_20px_rgba(0,240,255,0.18)]" />
+          <div className="relative w-52 h-52 sm:w-64 sm:h-64 rounded-full flex items-center justify-center shadow-xl pointer-events-none">
+            {/* Outer Translucent Halo */}
+            <div
+              className={`absolute inset-0 rounded-full border-2 bg-slate-950/50 transition-colors ${
+                isDraggingWheel
+                  ? 'border-cyan-300/75 shadow-[0_0_26px_rgba(0,240,255,0.34)]'
+                  : 'border-cyan-400/30 shadow-[0_0_20px_rgba(0,240,255,0.18)]'
+              }`}
+            />
 
-          {/* Rotating Wheel Ring and Spokes */}
-          <div
-            className="absolute inset-1.5 rounded-full transition-transform duration-75"
-            style={{
-              transform: `rotate(${wheelAngleDeg}deg)`,
-            }}
-          >
-            {/* Steering Wheel Rim */}
-            <div className="absolute inset-0 rounded-full border-[10px] sm:border-[13px] border-slate-700/60 flex items-center justify-center">
-              {/* Top Center Alignment Strip (Neon Marker) */}
-              <div className="absolute top-0 w-3 h-3 bg-cyan-400 rounded-sm shadow-[0_0_8px_#00f0ff]" />
+            {/* Rotating Wheel Ring and Spokes */}
+            <div
+              className={`absolute inset-1.5 rounded-full ${isDraggingWheel ? '' : 'transition-transform duration-75'}`}
+              style={{
+                transform: `rotate(${wheelAngleDeg}deg)`,
+              }}
+            >
+              {/* Steering Wheel Rim */}
+              <div className="absolute inset-0 rounded-full border-[12px] sm:border-[15px] border-slate-700/65 flex items-center justify-center">
+                {/* Top Center Alignment Strip (Neon Marker) */}
+                <div className="absolute top-0 w-3.5 h-3.5 bg-cyan-400 rounded-sm shadow-[0_0_8px_#00f0ff]" />
 
-              {/* 3 Wheel Spokes */}
-              {/* Left spoke */}
-              <div className="absolute left-2 w-14 h-3 bg-gradient-to-r from-slate-600/70 to-slate-900/60 rounded" />
-              {/* Right spoke */}
-              <div className="absolute right-2 w-14 h-3 bg-gradient-to-l from-slate-600/70 to-slate-900/60 rounded" />
-              {/* Bottom spoke */}
-              <div className="absolute bottom-2 w-3 h-14 bg-gradient-to-t from-slate-600/70 to-slate-900/60 rounded" />
-            </div>
+                {/* 3 Wheel Spokes */}
+                {/* Left spoke */}
+                <div className="absolute left-2 w-16 sm:w-20 h-3.5 bg-gradient-to-r from-slate-600/75 to-slate-900/60 rounded" />
+                {/* Right spoke */}
+                <div className="absolute right-2 w-16 sm:w-20 h-3.5 bg-gradient-to-l from-slate-600/75 to-slate-900/60 rounded" />
+                {/* Bottom spoke */}
+                <div className="absolute bottom-2 w-3.5 h-16 sm:h-20 bg-gradient-to-t from-slate-600/75 to-slate-900/60 rounded" />
+              </div>
 
-            {/* Center Boss & Hub */}
-            <div className="absolute inset-0 m-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-950/70 border border-cyan-400/60 shadow-md flex flex-col items-center justify-center">
-              <span className="text-[10px] font-black tracking-widest text-cyan-300">RIG</span>
+              {/* Center Boss & Hub */}
+              <div className="absolute inset-0 m-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-slate-950/75 border border-cyan-400/60 shadow-md flex flex-col items-center justify-center">
+                <span className="text-[11px] font-black tracking-widest text-cyan-300">RIG</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
       {/* ======================================================== */}
-      {/* DIREITA: SWITCH DE MARCHA + PEDAL PEQUENO SEMI-TRANSPARENTE */}
+      {/* DIREITA: CORRENTES (SÓ EM GELO) + MARCHA + PEDAIS LARGOS */}
       {/* ======================================================== */}
       <div className="flex flex-col items-end gap-2.5 pointer-events-auto">
+        {/* Botão contextual de Correntes de Gelo — visível APENAS quando o camião está a conduzir em gelo */}
+        {isOnIce && (!hasStuddedTires || snowChainsMounted) && (() => {
+          const tooFast = Math.abs(speedKmh) > 10;
+          return (
+            <button
+              type="button"
+              data-testid="btn-touch-snow-chains"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onToggleSnowChains) onToggleSnowChains();
+                else getMainScene()?.toggleSnowChains();
+              }}
+              style={{ touchAction: 'none' }}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-black tracking-tight flex items-center gap-1.5 shadow-lg transition select-none touch-none ${
+                snowChainsMounted
+                  ? 'bg-sky-500/90 text-slate-950 border-sky-200 shadow-sky-400/50'
+                  : snowChainsOwned
+                    ? 'bg-sky-950/95 text-sky-100 border-sky-300 shadow-sky-500/40 animate-pulse'
+                    : 'bg-amber-950/90 text-amber-200 border-amber-400/80 shadow-amber-500/30'
+              }`}
+              title={
+                snowChainsOwned
+                  ? tooFast
+                    ? 'Abrande abaixo de 10 km/h para ativar ou remover correntes de gelo'
+                    : snowChainsMounted
+                      ? 'Remover Correntes de Gelo'
+                      : 'Ativar Correntes de Gelo'
+                  : 'Compre o Kit Correntes de Neve na Oficina (1.450 €) ou equipe Pneus de Gelo'
+              }
+              aria-label="Correntes de Gelo"
+              aria-pressed={snowChainsMounted}
+            >
+              <Snowflake className={`w-4 h-4 shrink-0 ${snowChainsMounted ? 'text-slate-950' : snowChainsOwned ? 'text-sky-300' : 'text-amber-300'}`} />
+              <span>
+                {snowChainsMounted
+                  ? 'Correntes ON'
+                  : snowChainsOwned
+                    ? 'Correntes'
+                    : 'Sem Correntes'}
+              </span>
+              {snowChainsOwned && tooFast && (
+                <span className="px-1 py-0.5 rounded bg-slate-950/75 text-[9px] font-mono text-sky-200 border border-sky-400/40">
+                  &le;10
+                </span>
+              )}
+            </button>
+          );
+        })()}
+
         {/* Compact Switch de Direção de Marcha (D / R), Combustível, Luzes & Travão de Mão */}
         <div className="flex items-end gap-2">
           {/* Esquerda do mostrador de combustível & D/R: Luzes (Médios/Máximos) por cima de Desengate + (P) */}
@@ -581,7 +805,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           </div>
         </div>
 
-        {/* Smaller Side-by-Side Pedals */}
+        {/* Wider Side-by-Side Pedals (same height) */}
         <div className="flex items-end gap-2.5 sm:gap-3" onContextMenu={suppressContextMenu}>
           {/* ================== TRAVÃO (BRAKE) ================== */}
           <button
@@ -591,9 +815,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             onPointerDown={handleBrakeDown}
             onPointerUp={handleBrakeUp}
             onPointerCancel={handleBrakeUp}
+            onLostPointerCapture={handleBrakeUp}
             onContextMenu={suppressContextMenu}
             onDragStart={suppressContextMenu}
-            className={`relative w-14 sm:w-16 h-20 sm:h-24 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
+            className={`relative w-20 sm:w-24 h-20 sm:h-24 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
               brakePressed
                 ? 'bg-red-600/85 border-red-200 scale-95 shadow-[0_0_20px_rgba(239,68,68,0.8)] translate-y-1'
                 : 'bg-red-950/60 border-red-500/45 shadow-lg hover:border-red-400'
@@ -607,7 +832,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             </div>
 
             <div className="text-center pointer-events-none select-none">
-              <span className="block text-[11px] font-black tracking-wider text-red-200 select-none">TRAVÃO</span>
+              <span className="block text-xs font-black tracking-wider text-red-200 select-none">TRAVÃO</span>
             </div>
 
             <div className="w-full h-1 bg-red-500/40 rounded-full pointer-events-none" />
@@ -621,9 +846,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             onPointerDown={handleThrottleDown}
             onPointerUp={handleThrottleUp}
             onPointerCancel={handleThrottleUp}
+            onLostPointerCapture={handleThrottleUp}
             onContextMenu={suppressContextMenu}
             onDragStart={suppressContextMenu}
-            className={`relative w-14 sm:w-16 h-24 sm:h-28 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
+            className={`relative w-20 sm:w-24 h-24 sm:h-28 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
               throttlePressed
                 ? 'bg-emerald-500/85 border-emerald-200 scale-95 shadow-[0_0_25px_rgba(16,185,129,0.8)] translate-y-1.5'
                 : 'bg-emerald-950/60 border-emerald-500/45 shadow-lg hover:border-emerald-400'
@@ -638,7 +864,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             </div>
 
             <div className="text-center pointer-events-none select-none">
-              <span className="block text-[11px] font-black tracking-wider text-emerald-200 select-none">ACEL.</span>
+              <span className="block text-xs font-black tracking-wider text-emerald-200 select-none">ACEL.</span>
             </div>
 
             <div className="w-full h-1 bg-emerald-400/50 rounded-full pointer-events-none" />

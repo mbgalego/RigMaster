@@ -82,9 +82,9 @@ export function createGameConfig(options: GameConfigOptions): Phaser.Types.Core.
       activePointers: 3,
     },
     loader: {
-      // Match HTTP/1.1 per-origin concurrency (6) so reverse proxies / dev servers
-      // never drop or replace parallel PNG fetches with HTML warmup fallback pages.
-      maxParallelDownloads: 6,
+      // Modern HTTP/2 multiplexing handles 10 parallel WebP sprite fetches cleanly
+      // while ResilientImageFile retries any transient proxy errors automatically.
+      maxParallelDownloads: 10,
       timeout: 20000,
     },
     fps: {

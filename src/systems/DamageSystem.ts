@@ -481,3 +481,60 @@ export function applyTrailerAndCargoImpact(
     cargoLoss: cargoHealth - nextCargo,
   };
 }
+
+export type CargoWearSurface = 'asphalt' | 'cobble' | 'dirt' | 'snow' | 'ice' | 'desert_sand' | 'offroad';
+
+export interface SurfaceCargoTireRatings {
+  dirtGrip?: number;
+  offroadGrip?: number;
+  sandGrip?: number;
+}
+
+/**
+ * Computes continuous cargo integrity loss rate (%/s) from road surface roughness & speed.
+ *
+ * - Paved (`asphalt`, `cobble`) and winter (`snow`, `ice`) roads do NOT inflict vibration cargo damage
+ *   (winter roads challenge traction/braking instead of bouncing the cargo).
+ * - Designated `desert_sand` roads are safe at all normal highway speeds (up to ~67 km/h on stock tires,
+ *   ~78 km/h on All-Terrain, ~88 km/h on Off-Road Mud/Sand), applying mild progressive vibration wear
+ *   only if speeding excessively on loose sand.
+ * - `dirt` logging trails are safe up to ~51 km/h (~69 km/h with All-Terrain/Off-Road tires).
+ * - True `offroad` driving off the road applies full off-road cargo wear above maneuvering speeds.
+ */
+export function computeSurfaceCargoWearRate(
+  surface: CargoWearSurface,
+  speedPxS: number,
+  offroadPenaltyRate: number,
+  tires?: SurfaceCargoTireRatings,
+): number {
+  const spd = Math.abs(speedPxS);
+  if (offroadPenaltyRate <= 0 || spd <= 75) return 0;
+
+  if (surface === 'asphalt' || surface === 'cobble' || surface === 'snow' || surface === 'ice') {
+    return 0;
+  }
+
+  if (surface === 'desert_sand') {
+    const sandGrip = tires?.sandGrip ?? 0.52;
+    const safeSpeedPxS = sandGrip >= 0.92 ? 215 : sandGrip >= 0.78 ? 190 : 165;
+    if (spd <= safeSpeedPxS) return 0;
+    const excessRatio = Math.min(1, (spd - safeSpeedPxS) / 45);
+    return offroadPenaltyRate * 0.35 * excessRatio;
+  }
+
+  if (surface === 'dirt') {
+    const dirtGrip = tires?.dirtGrip ?? 0.50;
+    const safeSpeedPxS = dirtGrip >= 0.78 ? 168 : 125;
+    if (spd <= safeSpeedPxS) return 0;
+    const excessRatio = Math.min(1, (spd - safeSpeedPxS) / 55);
+    return offroadPenaltyRate * 0.55 * excessRatio;
+  }
+
+  // True off-road terrain (grass, forest floor, open desert dunes, rocks)
+  const offroadGrip = tires?.offroadGrip ?? 0.48;
+  const safeOffroadPxS = offroadGrip >= 0.80 ? 95 : 75;
+  if (spd <= safeOffroadPxS) return 0;
+  const tireMitigation = offroadGrip >= 0.80 ? 0.6 : 1.0;
+  return offroadPenaltyRate * tireMitigation;
+}
+

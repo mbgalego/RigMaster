@@ -126,7 +126,7 @@ export type CertificateId =
 export type EngineUpgradeId = 'stock' | 'stage1' | 'stage2';
 export type BrakesUpgradeId = 'stock' | 'ceramic' | 'water_cooled';
 export type SuspensionUpgradeId = 'stock' | 'heavy_duty' | 'air_ride';
-export type TiresUpgradeId = 'highway' | 'all_terrain' | 'winter' | 'offroad_mud';
+export type TiresUpgradeId = 'highway' | 'all_terrain' | 'winter' | 'studded_chains' | 'offroad_mud';
 
 export type UpgradeSlot = 'engine' | 'brakes' | 'suspension' | 'tires';
 
@@ -135,6 +135,10 @@ export interface TruckUpgrades {
   brakes: BrakesUpgradeId;
   suspension: SuspensionUpgradeId;
   tires: TiresUpgradeId;
+  /** Portable Snow Chains kit installed/mounted for icy roads (toggleable in HUD with key N). */
+  snowChainsMounted?: boolean;
+  /** Tropical / Desert Radiator Cooling Kit installed (reduces desert engine heat buildup). */
+  desertCooling?: boolean;
 }
 
 export const DEFAULT_TRUCK_UPGRADES: TruckUpgrades = {
@@ -142,6 +146,8 @@ export const DEFAULT_TRUCK_UPGRADES: TruckUpgrades = {
   brakes: 'stock',
   suspension: 'stock',
   tires: 'highway',
+  snowChainsMounted: false,
+  desertCooling: false,
 };
 
 export interface TruckUnlockRequirement {
@@ -256,8 +262,14 @@ export interface TiresUpgradeSpec {
   name: string;
   asphaltGrip: number;
   dirtGrip: number;
-  /** Grip multiplier under rain / future snow-ice conditions. */
+  /** Grip multiplier under rain / wet conditions. */
   wetWinterGrip: number;
+  /** Grip multiplier on compacted snow roads. */
+  snowGrip: number;
+  /** Grip multiplier on glacial ice roads (low without winter/studded tires or chains). */
+  iceGrip: number;
+  /** Grip multiplier on loose desert sand tracks & dunes. */
+  sandGrip: number;
   offroadGrip: number;
   tireWearMult: number;
   pros: string;
@@ -379,10 +391,13 @@ export const TIRES_UPGRADES: Record<TiresUpgradeId, TiresUpgradeSpec> = {
     asphaltGrip: 1.0,
     dirtGrip: 0.5,
     wetWinterGrip: 0.85,
+    snowGrip: 0.48,
+    iceGrip: 0.16,
+    sandGrip: 0.52,
     offroadGrip: 0.48,
     tireWearMult: 1.0,
     pros: 'Aderência máxima em asfalto (1.0) e menor desgaste',
-    cons: 'Fraca tração em terra (0.50) e fora de estrada',
+    cons: 'Perigosos em gelo (0.16), fracos em neve, areia e terra',
   },
   all_terrain: {
     id: 'all_terrain',
@@ -390,10 +405,13 @@ export const TIRES_UPGRADES: Record<TiresUpgradeId, TiresUpgradeSpec> = {
     asphaltGrip: 0.85,
     dirtGrip: 0.85,
     wetWinterGrip: 0.92,
+    snowGrip: 0.68,
+    iceGrip: 0.24,
+    sandGrip: 0.86,
     offroadGrip: 0.78,
     tireWearMult: 1.15,
-    pros: 'Equilíbrio versátil asfalto/terra (0.85 / 0.85)',
-    cons: '-15% aderência em asfalto seco, +15% desgaste',
+    pros: 'Equilíbrio versátil asfalto/terra/areia (0.85 / 0.86)',
+    cons: 'Escorregam em gelo (0.24) sem correntes, +15% desgaste',
   },
   winter: {
     id: 'winter',
@@ -401,21 +419,41 @@ export const TIRES_UPGRADES: Record<TiresUpgradeId, TiresUpgradeSpec> = {
     asphaltGrip: 0.9,
     dirtGrip: 0.72,
     wetWinterGrip: 1.15,
+    snowGrip: 0.9,
+    iceGrip: 0.58,
+    sandGrip: 0.68,
     offroadGrip: 0.68,
     tireWearMult: 1.3,
-    pros: 'Tração superior à chuva e piso molhado/gelo (1.15×)',
-    cons: '+30% desgaste em asfalto seco',
+    pros: 'Excelente em neve (0.90) e chuva (1.15×); controlo moderado em gelo (0.58)',
+    cons: '+30% desgaste em asfalto seco e calor',
+  },
+  studded_chains: {
+    id: 'studded_chains',
+    name: 'Pneus Pitonados + Correntes de Gelo',
+    asphaltGrip: 0.72,
+    dirtGrip: 0.82,
+    wetWinterGrip: 1.12,
+    snowGrip: 0.98,
+    iceGrip: 0.92,
+    sandGrip: 0.72,
+    offroadGrip: 0.84,
+    tireWearMult: 1.65,
+    pros: 'Domínio total em estradas de gelo (0.92) e neve profunda (0.98)',
+    cons: 'Aderência reduzida em asfalto (0.72) e +65% desgaste fora do gelo',
   },
   offroad_mud: {
     id: 'offroad_mud',
-    name: 'Pneus Lama / Serra (Off-Road)',
+    name: 'Pneus Lama / Dunas (Off-Road)',
     asphaltGrip: 0.65,
     dirtGrip: 1.0,
     wetWinterGrip: 0.95,
+    snowGrip: 0.74,
+    iceGrip: 0.22,
+    sandGrip: 0.98,
     offroadGrip: 0.95,
     tireWearMult: 1.4,
-    pros: 'Tração total em terra/lama/serra (1.0)',
-    cons: 'Aderência reduzida em asfalto (0.65) e +40% desgaste',
+    pros: 'Tração total em dunas/areia (0.98) e terra/serra (1.0)',
+    cons: 'Sem aderência em gelo (0.22), fraco em asfalto (0.65)',
   },
 };
 
@@ -1281,7 +1319,13 @@ export interface EffectiveTruckStats {
   asphaltGrip: number;
   dirtGrip: number;
   wetWinterGrip: number;
+  snowGrip: number;
+  iceGrip: number;
+  sandGrip: number;
   offroadGrip: number;
+  /** Biome accessory capabilities. */
+  snowChainsMounted: boolean;
+  desertCooling: boolean;
   /** Wear rate multipliers. */
   engineWearMult: number;
   brakeWearMult: number;
@@ -1307,7 +1351,15 @@ export function computeEffectiveTruckStats(
   const sus = SUSPENSION_UPGRADES[upgrades.suspension] ?? SUSPENSION_UPGRADES.stock;
   const tir = TIRES_UPGRADES[upgrades.tires] ?? TIRES_UPGRADES.highway;
 
+  const snowChainsMounted = Boolean(upgrades.snowChainsMounted);
+  const desertCooling = Boolean(upgrades.desertCooling);
   const loadScale = Math.max(0.5, spec.heavyLoadDragScale / sus.loadCapacityMult);
+
+  // Mounted portable snow chains dramatically boost ice & snow grip on any tire,
+  // at the cost of reduced asphalt grip and higher dry wear (managed in Truck physics).
+  const effSnowGrip = snowChainsMounted ? Math.max(tir.snowGrip, 0.94) : tir.snowGrip;
+  const effIceGrip = snowChainsMounted ? Math.max(tir.iceGrip, 0.88) : tir.iceGrip;
+  const effAsphaltGrip = snowChainsMounted ? Math.min(tir.asphaltGrip, 0.72) : tir.asphaltGrip;
 
   return {
     truckType: type,
@@ -1321,13 +1373,18 @@ export function computeEffectiveTruckStats(
     fuelCapacityL: spec.fuelCapacityL,
     fuelConsumptionScale: +(spec.fuelConsumptionScale * eng.fuelConsumptionMult).toFixed(3),
     heavyLoadDragScale: +loadScale.toFixed(3),
-    asphaltGrip: tir.asphaltGrip,
+    asphaltGrip: effAsphaltGrip,
     dirtGrip: +(Math.min(1.15, tir.dirtGrip * spec.dirtTractionBonus)).toFixed(3),
     wetWinterGrip: tir.wetWinterGrip,
+    snowGrip: +(Math.min(1.05, effSnowGrip * (0.94 + spec.dirtTractionBonus * 0.06))).toFixed(3),
+    iceGrip: effIceGrip,
+    sandGrip: +(Math.min(1.08, tir.sandGrip * spec.dirtTractionBonus)).toFixed(3),
     offroadGrip: +(Math.min(1.1, tir.offroadGrip * spec.dirtTractionBonus)).toFixed(3),
+    snowChainsMounted,
+    desertCooling,
     engineWearMult: eng.engineWearMult,
     brakeWearMult: brk.brakeWearMult,
-    tireWearMult: +(tir.tireWearMult * brk.tireWearMult).toFixed(3),
+    tireWearMult: +(tir.tireWearMult * brk.tireWearMult * (snowChainsMounted ? 1.35 : 1.0)).toFixed(3),
     chassisWearMult: sus.chassisWearMult,
     emptyStabilityMult: sus.emptyStabilityMult,
     emptyGripMult: sus.emptyGripMult,

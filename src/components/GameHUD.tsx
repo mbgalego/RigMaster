@@ -22,6 +22,12 @@ import {
   Store,
   Truck,
   Cog,
+  Snowflake,
+  Thermometer,
+  AlertTriangle,
+  Wind,
+  Power,
+  Volume2,
 } from 'lucide-react';
 import type { TimePeriod } from '../systems/TimeOfDaySystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
@@ -110,6 +116,25 @@ export const TopDrivingBar: React.FC<TopDrivingBarProps> = React.memo(({ telemet
           </span>
         </>
       )}
+      {(telemetry.currentBiome === 'desert' || telemetry.engineHeat >= 0.45) && (
+        <>
+          <div className="w-px h-3 bg-white/20" />
+          <span
+            data-testid="hud-engine-temp"
+            className={`flex items-center gap-0.5 whitespace-nowrap font-mono tabular-nums text-xs font-bold ${
+              telemetry.engineHeat >= 0.78
+                ? 'text-red-400 animate-pulse'
+                : telemetry.engineHeat >= 0.55
+                  ? 'text-amber-300'
+                  : 'text-orange-200'
+            }`}
+            title={`Temperatura do motor: ${telemetry.engineTempC}°C${telemetry.desertCoolingActive ? ' (Kit Refrigeração Deserto ativo)' : ''}`}
+          >
+            <Thermometer className="w-3 h-3" />
+            <span>{telemetry.engineTempC}°C</span>
+          </span>
+        </>
+      )}
       <div className="w-px h-3 bg-white/20" />
       <span className="flex items-center gap-1 whitespace-nowrap" title="Hora do mundo (24h)">
         <PeriodIcon className="w-3 h-3 text-amber-300" />
@@ -119,21 +144,33 @@ export const TopDrivingBar: React.FC<TopDrivingBarProps> = React.memo(({ telemet
         <span
           data-testid="hud-weather-indicator"
           className={`flex items-center ${
-            telemetry.stormIntensity >= 0.15
-              ? 'text-indigo-300'
-              : telemetry.rainIntensity >= 0.15
-                ? 'text-sky-300'
-                : 'text-slate-300'
+            telemetry.currentBiome === 'desert'
+              ? 'text-amber-300'
+              : telemetry.currentBiome === 'snow'
+                ? 'text-sky-200'
+                : telemetry.stormIntensity >= 0.15
+                  ? 'text-indigo-300'
+                  : telemetry.rainIntensity >= 0.15
+                    ? 'text-sky-300'
+                    : 'text-slate-300'
           }`}
           title={
-            telemetry.stormIntensity >= 0.15
-              ? `Trovoada ${telemetry.stormIntensity >= 0.65 ? 'intensa' : 'local'} · Piso muito escorregadio (${Math.round(telemetry.roadWetness * 100)}%)`
-              : telemetry.rainIntensity >= 0.15
-                ? `Chuva ${telemetry.rainIntensity >= 0.65 ? 'forte' : 'local'} · Piso molhado (${Math.round(telemetry.roadWetness * 100)}%)`
-                : `Nevoeiro local (${Math.round(telemetry.fogDensity * 100)}%)`
+            telemetry.currentBiome === 'desert'
+              ? `Tempestade de areia · Vento lateral forte e visibilidade reduzida`
+              : telemetry.currentBiome === 'snow'
+                ? `Nevão / Queda de neve · Piso escorregadio`
+                : telemetry.stormIntensity >= 0.15
+                  ? `Trovoada ${telemetry.stormIntensity >= 0.65 ? 'intensa' : 'local'} · Piso muito escorregadio (${Math.round(telemetry.roadWetness * 100)}%)`
+                  : telemetry.rainIntensity >= 0.15
+                    ? `Chuva ${telemetry.rainIntensity >= 0.65 ? 'forte' : 'local'} · Piso molhado (${Math.round(telemetry.roadWetness * 100)}%)`
+                    : `Nevoeiro local (${Math.round(telemetry.fogDensity * 100)}%)`
           }
         >
-          {telemetry.stormIntensity >= 0.15 ? (
+          {telemetry.currentBiome === 'desert' ? (
+            <Wind className="w-3.5 h-3.5 text-amber-300" />
+          ) : telemetry.currentBiome === 'snow' ? (
+            <Snowflake className="w-3.5 h-3.5 text-sky-200" />
+          ) : telemetry.stormIntensity >= 0.15 ? (
             <CloudLightning className="w-3.5 h-3.5 text-amber-300" />
           ) : telemetry.rainIntensity >= 0.15 ? (
             <CloudRain className="w-3.5 h-3.5" />
@@ -200,6 +237,10 @@ export interface DrivingOverlaysProps {
   onOpenHubDispatch: (hubId: string) => void;
   onOpenDealership: (dealershipId: DealershipId) => void;
   onToggleRigidPto: () => void;
+  onToggleSnowChains: () => void;
+  onToggleIgnition: () => void;
+  onHornStart: () => void;
+  onHornStop: () => void;
 }
 
 /**
@@ -225,6 +266,10 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
     onOpenHubDispatch,
     onOpenDealership,
     onToggleRigidPto,
+    onToggleSnowChains,
+    onToggleIgnition,
+    onHornStart,
+    onHornStop,
   }) => {
     const am = telemetry.activeMission;
     const nav = telemetry.missionNavTarget;
@@ -344,9 +389,241 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
           );
         })()}
 
-        {/* TOP-CENTER STACK BELOW TOP HUD: Turn-by-Turn GPS + Active Exam / Mission (kept clear of Minimap) */}
-        {!isEditorMode && (hasMissionOrExam || gpsActive) && (
+        {/* PORTABLE SNOW CHAINS QUICK TOGGLE (N) — desktop/keyboard only; touch uses the ice-only control in TouchControls */}
+        {!isEditorMode &&
+          !modalOpen &&
+          !showTouchControls &&
+          (telemetry.currentBiome === 'snow' ||
+            telemetry.currentRoadSurface === 'snow' ||
+            telemetry.currentRoadSurface === 'ice' ||
+            telemetry.snowChainsMounted) && (() => {
+            const topClass = telemetry.isRigidTruck
+              ? 'top-[218px] sm:top-[252px]'
+              : 'top-[180px] sm:top-[214px]';
+            const mounted = telemetry.snowChainsMounted;
+            const owned = telemetry.snowChainsOwned;
+            const tooFast = Math.abs(telemetry.speedKmh) > 10;
+            return (
+              <button
+                type="button"
+                data-testid="btn-snow-chains"
+                onClick={onToggleSnowChains}
+                title={
+                  owned
+                    ? `Correntes de Neve (Tecla N — ${tooFast ? 'abrande abaixo de 10 km/h' : mounted ? 'remover' : 'montar'})`
+                    : 'Compre o Kit Correntes de Neve na Oficina (1.450 €) ou equipe Pneus de Gelo'
+                }
+                className={`fixed right-[10px] ${topClass} w-[116px] sm:w-[150px] z-20 px-2 py-1.5 rounded-lg border text-[10px] sm:text-[11px] font-bold flex items-center justify-between gap-1.5 shadow-lg transition backdrop-blur-sm ${
+                  mounted
+                    ? 'bg-sky-500/25 border-sky-400/85 text-sky-100 shadow-sky-500/20'
+                    : telemetry.iceSlipWarning
+                      ? 'bg-red-950/90 border-red-400/85 text-red-200 animate-pulse'
+                      : owned && !tooFast
+                        ? 'bg-slate-950/88 border-slate-700/80 text-slate-200 hover:border-sky-400/60 hover:text-sky-200'
+                        : 'bg-slate-950/80 border-slate-800 text-slate-400'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <Snowflake className={`w-3.5 h-3.5 shrink-0 ${mounted ? 'text-sky-300' : telemetry.iceSlipWarning ? 'text-red-300' : 'text-slate-400'}`} />
+                  <span className="truncate">
+                    {mounted ? 'Correntes ON' : owned ? 'Correntes' : 'Sem Correntes'}
+                  </span>
+                </span>
+                <kbd className="hidden sm:inline-flex px-1 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-[9px] font-mono text-slate-300 leading-none shrink-0">
+                  N
+                </kbd>
+              </button>
+            );
+          })()}
+
+        {/* BOTTOM-LEFT DESKTOP COCKPIT CONTROLS: Start/Stop Ignition (I) & Air Horn (H) */}
+        {!isEditorMode && !modalOpen && !showTouchControls && (() => {
+          const engineState = telemetry.isOutOfFuel ? 'off' : telemetry.engineState;
+          const ignitionStyles =
+            engineState === 'on'
+              ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200 hover:bg-emerald-900/85 shadow-emerald-500/20'
+              : engineState === 'starting'
+                ? 'bg-amber-950/90 border-amber-400/80 text-amber-200 animate-pulse shadow-amber-500/25'
+                : telemetry.engineOffThrottlePulse
+                  ? 'bg-red-950/95 border-amber-400 text-amber-100 animate-pulse ring-2 ring-amber-400/75 shadow-red-500/30'
+                  : 'bg-red-950/90 border-red-500/70 text-red-200 hover:bg-red-900/85 shadow-red-500/20';
+          const ignitionTitle =
+            engineState === 'on'
+              ? 'Motor ligado — clicar para desligar (Tecla I)'
+              : engineState === 'starting'
+                ? 'A ligar motor diesel… (clicar para cancelar)'
+                : telemetry.isOutOfFuel
+                  ? 'Sem combustível — abasteça antes de ligar o motor'
+                  : 'Motor desligado — clicar para ligar ignição (Tecla I)';
+
+          return (
+            <div className="fixed left-3 bottom-3 z-20 flex items-center gap-2 pointer-events-auto select-none">
+              <button
+                type="button"
+                data-testid="hud-ignition-btn"
+                onClick={(e) => {
+                  onToggleIgnition();
+                  e.currentTarget.blur();
+                }}
+                title={ignitionTitle}
+                aria-label={ignitionTitle}
+                aria-pressed={engineState !== 'off'}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold shadow-lg transition backdrop-blur-sm active:scale-95 ${ignitionStyles}`}
+              >
+                <Power className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {engineState === 'on' ? 'Motor ON' : engineState === 'starting' ? 'A ligar…' : 'Ligar'}
+                </span>
+                <kbd className="px-1 py-0.5 rounded bg-black/40 border border-white/15 text-[9px] font-mono leading-none">
+                  I
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hud-horn-btn"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                  onHornStart();
+                }}
+                onPointerUp={(e) => {
+                  onHornStop();
+                  e.currentTarget.blur();
+                }}
+                onPointerCancel={() => onHornStop()}
+                onLostPointerCapture={() => onHornStop()}
+                title="Buzina pneumática de camião — manter premido (Tecla H)"
+                aria-label="Buzina de Camião"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-slate-950/90 hover:border-amber-400 text-amber-200 hover:bg-amber-950/60 active:bg-amber-500/30 active:scale-95 text-[11px] font-bold shadow-lg transition backdrop-blur-sm touch-none"
+              >
+                <Volume2 className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                <span>Buzina</span>
+                <kbd className="px-1 py-0.5 rounded bg-black/40 border border-white/15 text-[9px] font-mono leading-none">
+                  H
+                </kbd>
+              </button>
+            </div>
+          );
+        })()}
+
+        {/* TOP-CENTER STACK BELOW TOP HUD: Biome Alerts + Turn-by-Turn GPS + Active Exam / Mission (kept clear of Minimap) */}
+        {!isEditorMode && (hasMissionOrExam || gpsActive || telemetry.iceSlipWarning || telemetry.engineHeat >= 0.68 || telemetry.windGustIntensity >= 0.32) && (
           <div className="absolute top-[58px] left-2 right-[134px] sm:right-[170px] lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-[540px] lg:max-w-[calc(100vw-360px)] z-30 flex flex-col gap-1.5 pointer-events-none">
+            {/* ICE ROAD TRACTION WARNING */}
+            {telemetry.iceSlipWarning && (
+              <div
+                data-testid="hud-ice-warning"
+                className="pointer-events-auto bg-sky-950/95 border border-sky-400/80 px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 text-sky-100"
+              >
+                <Snowflake className="w-4 h-4 text-sky-300 shrink-0 animate-pulse" />
+                <div className="min-w-0 flex-1 text-[11px] sm:text-xs leading-snug">
+                  <span className="font-bold text-white">PISO DE GELO — MUITO ESCORREGADIO!</span>{' '}
+                  <span className="text-sky-200">
+                    {telemetry.snowChainsOwned
+                      ? showTouchControls
+                        ? 'Abrande (<10 km/h) e toque em Correntes para montar Correntes de Gelo.'
+                        : 'Abrande (<10 km/h) e prima N para montar Correntes de Neve.'
+                      : 'Equipe Pneus de Gelo ou compre Correntes de Neve na Oficina.'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* DESERT ENGINE OVERHEAT WARNING */}
+            {telemetry.engineHeat >= 0.68 && (
+              <div
+                data-testid="hud-overheat-warning"
+                className={`pointer-events-auto px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border ${
+                  telemetry.engineHeat >= 0.85
+                    ? 'bg-red-950/95 border-red-400/85 text-red-100'
+                    : 'bg-amber-950/95 border-amber-400/80 text-amber-100'
+                }`}
+              >
+                <AlertTriangle className={`w-4 h-4 shrink-0 ${telemetry.engineHeat >= 0.85 ? 'text-red-400 animate-pulse' : 'text-amber-300'}`} />
+                <div className="min-w-0 flex-1 text-[11px] sm:text-xs leading-snug">
+                  <span className="font-bold text-white">
+                    {telemetry.engineHeat >= 0.85 ? 'SOBREAQUECIMENTO CRÍTICO' : 'MOTOR A AQUECER'} ({telemetry.engineTempC}°C)
+                  </span>{' '}
+                  <span className="opacity-90">
+                    {telemetry.desertCoolingActive
+                      ? 'Reduza a aceleração para arrefecer o motor.'
+                      : 'Alivie o acelerador ou instale o Kit Refrigeração Deserto na Oficina.'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* DIRECTIONAL WIND GUST / CROSSWIND INDICATOR */}
+            {telemetry.windGustIntensity >= 0.32 && (() => {
+              const isHighRisk = telemetry.hasCoupledTrailer;
+              const isDesertWind = telemetry.currentBiome === 'desert';
+              const gustBars = Math.max(1, Math.min(4, Math.ceil(telemetry.windGustIntensity * 4)));
+              const bannerColors = isHighRisk
+                ? isDesertWind
+                  ? 'bg-amber-950/92 border-amber-400/85 text-amber-100'
+                  : 'bg-orange-950/92 border-amber-400/80 text-amber-100'
+                : isDesertWind
+                  ? 'bg-amber-950/85 border-amber-500/60 text-amber-100'
+                  : 'bg-slate-950/88 border-sky-400/65 text-sky-100';
+              return (
+                <div
+                  data-testid="hud-wind-gust-warning"
+                  className={`pointer-events-auto px-2.5 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border backdrop-blur-sm ${bannerColors}`}
+                >
+                  <div
+                    className={`w-7 h-7 rounded-md border flex items-center justify-center shrink-0 ${
+                      isHighRisk
+                        ? 'bg-amber-500/20 border-amber-400/60 text-amber-300'
+                        : 'bg-sky-500/15 border-sky-400/45 text-sky-300'
+                    }`}
+                    title={`Direção do vento (${Math.round(telemetry.windDirDeg)}°)`}
+                  >
+                    <ArrowUp
+                      className="w-4 h-4 stroke-[2.6] transition-transform duration-150"
+                      style={{ transform: `rotate(${telemetry.windDirDeg}deg)` }}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 text-[11px] sm:text-xs leading-snug">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Wind className={`w-3.5 h-3.5 shrink-0 ${isHighRisk ? 'text-amber-300 animate-pulse' : 'text-sky-300'}`} />
+                      <span className="font-bold text-white">
+                        {isHighRisk ? 'RAJADAS DE VENTO LATERAL' : 'RAJADAS DE VENTO'}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-amber-200">
+                        {telemetry.windSpeedKmh} km/h
+                      </span>
+                    </div>
+                    <div className="text-[10px] sm:text-[11px] opacity-90 truncate">
+                      {telemetry.hasCoupledTrailer
+                        ? 'Atrelado sujeito a vento lateral — corrija a direção nas rajadas.'
+                        : telemetry.isRigidTruck
+                          ? 'Vento forte — ligeiro efeito lateral na carroçaria.'
+                          : 'Trator sem atrelado — estável face ao vento lateral.'}
+                    </div>
+                  </div>
+                  <div className="flex items-end gap-0.5 h-4 shrink-0 px-1" aria-hidden="true">
+                    {[1, 2, 3, 4].map((lvl) => (
+                      <span
+                        key={lvl}
+                        className={`w-1 rounded-sm transition-colors ${
+                          lvl <= gustBars
+                            ? isHighRisk
+                              ? 'bg-amber-400'
+                              : 'bg-sky-300'
+                            : 'bg-white/20'
+                        }`}
+                        style={{ height: `${5 + lvl * 3}px` }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             {/* TURN-BY-TURN GPS NAVIGATION BAR */}
             {gpsActive && gps && (
               <div

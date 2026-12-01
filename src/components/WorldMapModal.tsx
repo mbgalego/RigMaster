@@ -262,7 +262,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     if (!hasOpened) return null;
     const terrain = scene?.world?.terrain;
     if (!terrain || typeof document === 'undefined') return null;
-    const cw = 520;
+    const cw = 640;
     const ch = Math.round((WORLD_SPAN_H / WORLD_SPAN_W) * cw);
     const canvas = document.createElement('canvas');
     canvas.width = cw;
@@ -283,15 +283,26 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         if (m >= -90 && m < 40) {
           r = 16; g = 45; b = 68; // shallow coastal water
         } else if (m >= 40 && m < 130) {
-          if (wx < -1200 || wy < -1200) { r = 74; g = 84; b = 94; }
+          if (wx > 15200 && wy < 4850) { r = 152; g = 180; b = 200; }
+          else if (wx > 15200 && wy >= 4850) { r = 186; g = 144; b = 84; }
+          else if (wx < -1200 || wy < -1200) { r = 74; g = 84; b = 94; }
           else { r = 116; g = 102; b = 74; }
         } else if (m >= 130) {
+          const region = terrain.regionAt(wx, wy);
           const alt = terrain.elevationAt(wx, wy);
-          if (alt >= 500) { r = 84; g = 98; b = 112; }
+          if (region === 16) { r = 46; g = 112; b = 52; }          // Desert Oasis
+          else if (region === 15) { r = 148; g = 78; b = 52; }     // Red Canyon Mesa
+          else if (region === 14) { r = 182; g = 138; b = 78; }    // Golden Desert Dunes
+          else if (region === 13) { r = 120; g = 104; b = 62; }    // Savanna transition
+          else if (region === 12) { r = 118; g = 192; b = 228; }   // Frozen Glacial Lake
+          else if (region === 11) { r = 186; g = 212; b = 230; }   // Snowfields
+          else if (region === 10) { r = 82; g = 112; b = 108; }    // Tundra transition
+          else if (region === 3 && wy >= 9950) { r = 38; g = 49; b = 64; } // Downtown Metropolitano
+          else if (alt >= 500) { r = 84; g = 98; b = 112; }
           else if (alt >= 280) { r = 53; g = 67; b = 79; }
           else if (alt >= 55) { r = 24; g = 54; b = 42; }
           else { r = 20; g = 42; b = 52; }
-          // Subtle contour rings every 100m on mountain slopes
+          // Subtle contour rings every 100m on mountain/mesa slopes
           if (alt >= 60) {
             const band = Math.floor(alt / 100);
             const altR = terrain.elevationAt(wx + stepX, wy);
@@ -725,6 +736,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <text x={-2680} y={4450} textAnchor="end" fill="#cbd5e1" fontSize={200 * s} fontWeight="600" opacity={0.85}>
                   Costa Atlântica
                 </text>
+                <text x={6750} y={17520} textAnchor="middle" fill="#93c5fd" fontSize={260 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.94}>
+                  DOWNTOWN METROPOLITANO
+                </text>
               </g>
 
               {/* Roads */}
@@ -736,11 +750,17 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   stroke={
                     r.layer > 0
                       ? '#f59e0b'
-                      : r.surface === 'dirt'
-                        ? '#a16207'
-                        : r.surface === 'cobble'
-                          ? '#64748b'
-                          : '#334155'
+                      : r.surface === 'ice'
+                        ? '#38bdf8'
+                        : r.surface === 'snow'
+                          ? '#94a3b8'
+                          : r.surface === 'desert_sand'
+                            ? '#d97706'
+                            : r.surface === 'dirt'
+                              ? '#a16207'
+                              : r.surface === 'cobble'
+                                ? '#64748b'
+                                : '#334155'
                   }
                   strokeWidth={r.width * Math.max(0.7, Math.min(1, s * 1.1))}
                   strokeLinecap="round"

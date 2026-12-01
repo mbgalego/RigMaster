@@ -3,6 +3,7 @@ import { Truck, HeadlightMode, type RigidWorkMode } from '../entities/Truck';
 import { Trailer, TrailerType, isBitremLeadType } from '../entities/Trailer';
 import { Kingpin, ArticulationTelemetry } from '../physics/Kingpin';
 import { World } from '../world/World';
+import type { WorldBiome } from '../world/WorldTerrain';
 import { WorldObjects, RepairBay } from '../world/WorldObjects';
 import { StaticWorldChunks, type StaticChunkStats, type RoadSurfacePatterns } from '../world/StaticWorldChunks';
 import { WorldLightPools, type HubGlowSpot, type LightPoolStats } from '../world/WorldLightPools';
@@ -17,7 +18,12 @@ import { LightingController } from '../systems/LightingController';
 import { cloneTelemetrySnapshot, hasTelemetryChanged } from '../hooks/useGameTelemetry';
 import { GarageSystem, HubDockSpec, HubId, WeatherModifier } from '../systems/GarageSystem';
 import { TimeOfDaySystem, TimePeriod, TimeOfDaySnapshot } from '../systems/TimeOfDaySystem';
-import { WeatherSystem, type LocalWeatherSample, type WeatherCondition } from '../systems/WeatherSystem';
+import {
+  WeatherSystem,
+  computeCrosswindLateralImpulse,
+  type LocalWeatherSample,
+  type WeatherCondition,
+} from '../systems/WeatherSystem';
 import { TrailerManager, TRAILER_TYPE_TO_LICENSE, CouplingCandidate } from '../systems/TrailerManager';
 import { RoadNetwork, RoadData, RoadSample, RoadSurface, BridgeRoadCache } from '../systems/RoadNetwork';
 import { IntersectionSystem } from '../systems/IntersectionSystem';
@@ -50,6 +56,7 @@ import {
 } from '../systems/TruckCatalog';
 import { ParkedTruckManager } from '../systems/ParkedTruckManager';
 import { AudioEngine } from '../systems/AudioEngine';
+import type { EngineIgnitionState } from '../systems/AudioCatalog';
 import { WeatherRenderer } from '../systems/WeatherRenderer';
 import { ExamController, type ExamNavTarget } from '../systems/ExamController';
 import { TrafficSystem, type MinimapTrafficDot } from '../systems/TrafficSystem';
@@ -67,6 +74,7 @@ import {
   CARGO_PROFILES,
   ImpactEvent,
   accelPxS2ToG,
+  computeSurfaceCargoWearRate,
   createCleanTruckDamage,
 } from '../systems/DamageSystem';
 import {
@@ -236,6 +244,16 @@ export class MainScene extends Phaser.Scene {
       { x: -2500, y: -110, angle: 0 },
       { x: -2320, y: -110, angle: 0 },
     ],
+    arctic: [
+      { x: 22150, y: -1350, angle: Math.PI },
+      { x: 22310, y: -1350, angle: Math.PI },
+      { x: 22470, y: -1350, angle: Math.PI },
+    ],
+    desert: [
+      { x: 22150, y: 10850, angle: Math.PI },
+      { x: 22310, y: 10850, angle: Math.PI },
+      { x: 22470, y: 10850, angle: Math.PI },
+    ],
   };
   private pumpPulsePhase: number = 0;
   /** Nearest unlocked parked fleet truck within physical swap range. */
@@ -290,8 +308,11 @@ export class MainScene extends Phaser.Scene {
   private camLookAheadX: number = 0;
   private camLookAheadY: number = 0;
 
-  // Procedural Web Audio synthesis
+  // Procedural Web Audio synthesis & diesel ignition control
   private audio: AudioEngine = new AudioEngine();
+  private engineStartTimer: Phaser.Time.TimerEvent | null = null;
+  private lastEngineOffNoticeAt: number = -5000;
+  private prevTruckOutOfFuel: boolean = false;
 
   // Push-based HUD subscriptions (replaces React setInterval polling — P2-03)
   private telemetryListeners = new Set<(snap: MainScene['telemetry']) => void>();
@@ -334,6 +355,9 @@ export class MainScene extends Phaser.Scene {
     fogDensity: number;
     cloudCover: number;
     roadWetness: number;
+    windSpeedKmh: number;
+    windGustIntensity: number;
+    windDirDeg: number;
     headlightMode: HeadlightMode;
     autoHeadlights: boolean;
     timePeriod: TimePeriod;
@@ -348,6 +372,8 @@ export class MainScene extends Phaser.Scene {
     fuelBurnL100Km: number;
     fuelUnit: 'L' | 'kWh';
     isOutOfFuel: boolean;
+    engineState: EngineIgnitionState;
+    engineOffThrottlePulse: boolean;
     isRefuelling: boolean;
     isRepairing: boolean;
     fuelPrice: number;
@@ -383,6 +409,16 @@ export class MainScene extends Phaser.Scene {
     activeTruckUpgrades: TruckUpgrades;
     truckWear: TruckWearState;
     brakeHeat: number;
+    engineTempC: number;
+    engineHeat: number;
+    currentBiome: WorldBiome;
+    currentRoadSurface: RoadSurface | 'offroad';
+    isOnIce: boolean;
+    iceSlipWarning: boolean;
+    snowChainsOwned: boolean;
+    snowChainsMounted: boolean;
+    desertCoolingOwned: boolean;
+    desertCoolingActive: boolean;
     altitudeM: number;
     gradePercent: number;
     nearbySwapTruck: { id: string; type: TruckType; name: string; dist: number } | null;
@@ -430,6 +466,9 @@ export class MainScene extends Phaser.Scene {
     fogDensity: 0,
     cloudCover: 0.22,
     roadWetness: 0,
+    windSpeedKmh: 23,
+    windGustIntensity: 0,
+    windDirDeg: 112,
     headlightMode: 'off',
     autoHeadlights: true,
     timePeriod: 'day',
@@ -444,6 +483,8 @@ export class MainScene extends Phaser.Scene {
     fuelBurnL100Km: 0,
     fuelUnit: 'L',
     isOutOfFuel: false,
+    engineState: 'on',
+    engineOffThrottlePulse: false,
     isRefuelling: false,
     isRepairing: false,
     fuelPrice: 1.749,
@@ -464,11 +505,21 @@ export class MainScene extends Phaser.Scene {
     activeTruckUpgrades: { ...DEFAULT_TRUCK_UPGRADES },
     truckWear: createCleanTruckWear(),
     brakeHeat: 0,
+    engineTempC: 86,
+    engineHeat: 0,
+    currentBiome: 'temperate',
+    currentRoadSurface: 'asphalt',
+    isOnIce: false,
+    iceSlipWarning: false,
+    snowChainsOwned: false,
+    snowChainsMounted: false,
+    desertCoolingOwned: false,
+    desertCoolingActive: false,
     altitudeM: 0,
     gradePercent: 0,
     nearbySwapTruck: null,
     currentHubId: 'harbor',
-    hubReputation: { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0 },
+    hubReputation: { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0, arctic: 0, desert: 0 },
     activeMission: null,
     missionNavTarget: null,
     examNavTarget: null,
@@ -478,6 +529,7 @@ export class MainScene extends Phaser.Scene {
   };
 
   private bootFramesRendered: number = 0;
+  private deferredSpritesStarted: boolean = false;
 
   constructor() {
     super({ key: 'MainScene' });
@@ -485,6 +537,7 @@ export class MainScene extends Phaser.Scene {
 
   public preload() {
     this.bootFramesRendered = 0;
+    this.deferredSpritesStarted = false;
     let loadedFiles = 0;
     let totalFiles = 0;
     let lastCategoryMsg = 'A carregar recursos gráficos…';
@@ -516,10 +569,17 @@ export class MainScene extends Phaser.Scene {
     this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onFileError);
     this.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
 
-    SpriteRegistry.preload(this);
+    const activeTruckType = (() => {
+      try {
+        return ReputationSystem.getInstance().getActiveTruck().type;
+      } catch {
+        return undefined;
+      }
+    })();
+    SpriteRegistry.preloadCritical(this, activeTruckType);
     totalFiles = this.load.totalToLoad;
     if (totalFiles > 0) {
-      BootProgress.setAssetProgress(0, 0, totalFiles, 'A carregar texturas de terreno e estradas…');
+      BootProgress.setAssetProgress(0, 0, totalFiles, 'A carregar texturas essenciais…');
     } else {
       BootProgress.setWorldStage(80, 'A construir ilha, estradas e física…');
     }
@@ -693,6 +753,10 @@ export class MainScene extends Phaser.Scene {
       }
       this.unsubReputation?.();
       this.unsubReputation = null;
+      if (this.engineStartTimer) {
+        this.engineStartTimer.remove(false);
+        this.engineStartTimer = null;
+      }
       this.audio.dispose();
       this.weatherRenderer?.destroy();
       this.weatherRenderer = null;
@@ -1006,6 +1070,12 @@ export class MainScene extends Phaser.Scene {
         this.trySwapTruck();
       });
 
+      // Mount / unmount portable Snow Chains with N
+      this.input.keyboard.on('keydown-N', (event: KeyboardEvent) => {
+        if (this.isTypingInInput(event) || this.isEditorMode) return;
+        this.toggleSnowChains();
+      });
+
       // Cycle headlights manually (Off -> Low -> High -> Off) with L; Shift+L toggles Auto-Headlights sensor
       this.input.keyboard.on('keydown-L', (event: KeyboardEvent) => {
         if (this.isTypingInInput(event) || this.isEditorMode) return;
@@ -1022,6 +1092,21 @@ export class MainScene extends Phaser.Scene {
       this.input.keyboard.on('keydown-V', (event: KeyboardEvent) => {
         if (this.isTypingInInput(event) || this.isEditorMode) return;
         this.toggleRigidPto();
+      });
+
+      // Toggle truck engine ignition ON/OFF with I
+      this.input.keyboard.on('keydown-I', (event: KeyboardEvent) => {
+        if (this.isTypingInInput(event) || this.isEditorMode) return;
+        this.toggleIgnition();
+      });
+
+      // Truck air horn (hold H to sound, release to stop)
+      this.input.keyboard.on('keydown-H', (event: KeyboardEvent) => {
+        if (event.repeat || this.isTypingInInput(event) || this.isEditorMode) return;
+        this.startHorn();
+      });
+      this.input.keyboard.on('keyup-H', () => {
+        this.stopHorn();
       });
     }
 
@@ -2311,7 +2396,11 @@ export class MainScene extends Phaser.Scene {
       cancelMsg = ' · Missão ativa cancelada (incompatível com este veículo)';
     }
     this.setCouplingNotice(`Assumiste controlo do ${spec.name}${cancelMsg}`, cancelMsg ? 'info' : 'success', cancelMsg ? 5000 : 3500);
-    this.audio.playRepair();
+    if (this.truck.isOutOfFuel) {
+      this.truck.engineState = 'off';
+    } else {
+      this.startEngine();
+    }
     return true;
   }
 
@@ -2435,7 +2524,15 @@ export class MainScene extends Phaser.Scene {
       );
     }
 
-    this.audio.playRepair();
+    if (res.swapped) {
+      if (this.truck.isOutOfFuel) {
+        this.truck.engineState = 'off';
+      } else {
+        this.startEngine();
+      }
+    } else {
+      this.audio.playRefuelEnd();
+    }
     return true;
   }
 
@@ -2729,6 +2826,82 @@ export class MainScene extends Phaser.Scene {
       tatra_phoenix_8x8: 'Expedição 8×8: rampa traseira, guincho e balizas ativos',
     };
     this.setCouplingNotice(msgByType[this.truck.truckType] ?? 'Hidráulica / PTO ativa', 'success', 3200);
+  }
+
+  /**
+   * Mounts or unmounts portable snow chains on the active truck (hotkey N or HUD toggle).
+   * Requires speed <= 10 km/h and ownership of the Snow Chains Kit (or Sandbox mode).
+   */
+  public toggleSnowChains(): { ok: boolean; mounted: boolean; message: string } {
+    if (!this.truck) {
+      return { ok: false, mounted: false, message: 'Camião indisponível' };
+    }
+    const activeFleet = this.reputationSystem.getActiveTruck();
+    const isCurrentlyMounted = Boolean(this.truck.upgrades.snowChainsMounted);
+    if (Math.abs(this.truck.speedKmh) > 10) {
+      const msg = 'Abrande abaixo de 10 km/h para montar ou remover correntes';
+      this.setCouplingNotice(msg, 'blocked', 3000);
+      return { ok: false, mounted: isCurrentlyMounted, message: msg };
+    }
+    if (!this.reputationSystem.hasSnowChainsKit(activeFleet.id)) {
+      const msg = 'Sem correntes: compre o Kit Correntes de Neve na Oficina (1.450 €) ou equipe Pneus de Gelo';
+      this.setCouplingNotice(msg, 'blocked', 3800);
+      return { ok: false, mounted: false, message: msg };
+    }
+    const nextMounted = !isCurrentlyMounted;
+    const res = this.reputationSystem.setSnowChainsMounted(activeFleet.id, nextMounted);
+    if (!res.ok) {
+      this.setCouplingNotice(res.reason ?? 'Não foi possível alterar as correntes', 'blocked', 3000);
+      return { ok: false, mounted: isCurrentlyMounted, message: res.reason ?? 'Erro' };
+    }
+    const updatedTruck = this.reputationSystem.getActiveTruck();
+    this.truck.setUpgrades(updatedTruck.upgrades);
+    this.audio.playTrailerCouple();
+    const msg = nextMounted
+      ? 'Correntes de neve montadas — tração máxima em gelo e neve (limite ~50 km/h em asfalto)'
+      : 'Correntes de neve removidas — velocidade normal em asfalto restaurada';
+    this.setCouplingNotice(msg, nextMounted ? 'success' : 'info', 3400);
+    return { ok: true, mounted: nextMounted, message: msg };
+  }
+
+  /** Workshop action: purchases the portable Snow Chains kit (if not owned) or toggles mounted state. */
+  public buyOrToggleSnowChainsKit(): void {
+    if (!this.truck) return;
+    const activeFleet = this.reputationSystem.getActiveTruck();
+    const owned = this.reputationSystem.hasSnowChainsKit(activeFleet.id);
+    if (!owned) {
+      const res = this.reputationSystem.purchaseSnowChainsKit(activeFleet.id);
+      if (!res.ok) {
+        this.setCouplingNotice(res.reason ?? 'Saldo insuficiente para o Kit Correntes de Neve', 'blocked', 3400);
+        return;
+      }
+      this.truck.setUpgrades(this.reputationSystem.getActiveTruck().upgrades);
+      this.audio.playRepair();
+      this.setCouplingNotice('Kit Correntes de Neve adquirido! Prima N (ou use o HUD) para montar/remover.', 'success', 3800);
+      return;
+    }
+    this.toggleSnowChains();
+  }
+
+  /** Workshop action: purchases and installs/toggles the Desert Heavy-Duty Cooling Kit. */
+  public buyOrToggleDesertCoolingKit(): void {
+    if (!this.truck) return;
+    const activeFleet = this.reputationSystem.getActiveTruck();
+    const res = this.reputationSystem.purchaseOrToggleDesertCoolingKit(activeFleet.id);
+    if (!res.ok) {
+      this.setCouplingNotice(res.reason ?? 'Saldo insuficiente para o Kit Refrigeração Deserto', 'blocked', 3400);
+      return;
+    }
+    const updated = this.reputationSystem.getActiveTruck();
+    this.truck.setUpgrades(updated.upgrades);
+    this.audio.playRepair();
+    this.setCouplingNotice(
+      res.active
+        ? 'Kit Refrigeração Deserto instalado — motor protegido contra calor extremo!'
+        : 'Kit Refrigeração Deserto desativado',
+      res.active ? 'success' : 'info',
+      3400,
+    );
   }
 
   /** Cancels any active hub mission and despawns uncoupled trailers dynamically spawned for it. */
@@ -3133,6 +3306,7 @@ export class MainScene extends Phaser.Scene {
       (t.type as VehicleConfigType);
 
     this.setCouplingNotice(`Acoplado: ${t.cargoName}`, 'success');
+    this.audio.playTrailerCouple();
   }
 
   /** Attaches a pup to the rear fifth wheel of the coupled bitrem lead. */
@@ -3163,6 +3337,7 @@ export class MainScene extends Phaser.Scene {
     });
 
     this.setCouplingNotice(`Acoplado: ${t.cargoName}`, 'success');
+    this.audio.playTrailerCouple();
   }
 
   /**
@@ -3200,6 +3375,7 @@ export class MainScene extends Phaser.Scene {
     t.isReversing = false;
     t.update(16, false); // reset lamps to idle
     TrailerManager.getInstance(this).release(t);
+    this.audio.playTrailerDecouple();
 
     // Edge-case #18: if the player decouples the required trailer during an active mission,
     // lock the GPS/minimap pickup beacon directly onto this detached trailer and notify them clearly.
@@ -3515,6 +3691,7 @@ export class MainScene extends Phaser.Scene {
         this.truck.altitudeM,
         timeSnap.dayProgress * 24,
         activeWeatherMod,
+        this.truck.currentBiome,
       );
       if (Math.abs(this.localWeather.surfaceGrip - this.lastAppliedSurfaceGrip) > 0.004) {
         this.lastAppliedSurfaceGrip = this.localWeather.surfaceGrip;
@@ -3755,17 +3932,32 @@ export class MainScene extends Phaser.Scene {
         this.pupTrailer.setElevation(pElev.layer, pElev.z, rigElevatedVisual);
       }
 
-      // Surface grip from road network (layer-aware), ground paved floor prefabs & painted terrain surfaces
+      // Surface grip & biome from road network (layer-aware), ground paved floor prefabs & painted/natural terrain
+      const roadSurf = this.roadNetwork.surfaceAt(tx, ty, this.truck.layer);
       const roadGrip = this.roadNetwork.gripAt(tx, ty, this.truck.layer);
       const padGrip = this.truck.layer === 0 ? this.world.objects.pavedGripAt(tx, ty) : 0;
+      const paintedMat = this.truck.layer === 0 ? this.world.terrain.getPaintedMaterialAt(tx, ty) : null;
       const paintedGrip = this.truck.layer === 0 ? this.world.terrain.paintedGripAt(tx, ty) : 0;
+      const biome = this.world.terrain.biomeAt(tx, ty);
+      let effectiveTerrainMat: string | null = paintedMat;
+      if (!effectiveTerrainMat && this.truck.layer === 0) {
+        const reg = this.world.terrain.regionAt(tx, ty);
+        if (reg === 12) effectiveTerrainMat = 'glacier_ice';
+        else if (reg === 11) effectiveTerrainMat = 'snow';
+        else if (reg === 16) effectiveTerrainMat = 'oasis';
+      }
+      const effectiveRoadSurf: RoadSurface | 'offroad' =
+        roadSurf !== null ? roadSurf : padGrip > 0 ? 'asphalt' : 'offroad';
       const effectiveGrip =
-        roadGrip > 0.56 || padGrip > 0
-          ? Math.max(roadGrip, padGrip)
-          : paintedGrip > 0
-            ? paintedGrip
-            : roadGrip;
+        roadSurf === 'ice'
+          ? 0.18
+          : roadGrip > 0.56 || padGrip > 0
+            ? Math.max(roadGrip, padGrip)
+            : paintedGrip > 0
+              ? paintedGrip
+              : roadGrip;
       this.truck.setRoadGrip(effectiveGrip);
+      this.truck.setEnvironmentSurface(effectiveRoadSurf, biome, effectiveTerrainMat);
 
       // Mountain terrain elevation & longitudinal slope physics along truck heading
       const slope = this.world.terrain.slopeAt(tx, ty);
@@ -3773,6 +3965,26 @@ export class MainScene extends Phaser.Scene {
       const longGrade =
         (slope.dhdx * Math.sin(tAng) + slope.dhdy * -Math.cos(tAng)) * 0.42;
       this.truck.setTerrainSlope(slope.altitudeM, longGrade);
+
+      // Synchronized crosswind gusts: solo tractors are unaffected (low profile & heavy chassis),
+      // while coupled trailers (especially high-sided box/reefer/container/bitrem) feel counter-steerable lateral gusts.
+      if (!this.isEditorMode && this.localWeather.windGustIntensity > 0.24) {
+        const dvLat = computeCrosswindLateralImpulse({
+          hasTrailer: Boolean(this.trailer),
+          trailerType: this.trailer?.type ?? null,
+          hasPupTrailer: Boolean(this.pupTrailer),
+          isRigidTruck: this.truck.isRigid,
+          windVx: this.localWeather.windVx,
+          windVy: this.localWeather.windVy,
+          truckAngleRad: tAng,
+          vLongPxS: this.truck.vLong,
+          windGustIntensity: this.localWeather.windGustIntensity,
+          dtSec: dt,
+        });
+        if (dvLat !== 0) {
+          this.truck.applyExternalLateralWind(dvLat);
+        }
+      }
 
       // Fade overhead viaduct deck while driving underneath on ground layer
       const underBridge =
@@ -3901,6 +4113,7 @@ export class MainScene extends Phaser.Scene {
         hourOfDay: forceNight ? 23.0 : (((timeSnap.dayProgress * 24) % 24) + 24) % 24,
         adverseWeather: this.localWeather.rainIntensity > 0.15 || this.localWeather.fogDensity > 0.15,
         isEditorMode: false,
+        biomeAt: (x: number, y: number) => this.world.terrain.biomeAt(x, y),
       });
 
       const anyJackknife = artTelemetry.isJackknifed || (pupTelemetry?.isJackknifed ?? false);
@@ -3968,11 +4181,25 @@ export class MainScene extends Phaser.Scene {
             const pupExcess = (latAccel - pupProfile.lateralGThreshold) / 100;
             this.pupTrailer.applyContinuousWear(0, pupExcess * 2.2 * dt);
           }
-          // Include dirt (0.68) and off-road (0.42), exclude asphalt (1.0) & cobblestone (0.84)
-          if (this.truck.roadGrip <= 0.70 && absSpeed > 75) {
-            this.trailer.applyContinuousWear(0, profile.offroadPenaltyRate * dt);
-            if (this.pupTrailer && pupProfile) {
-              this.pupTrailer.applyContinuousWear(0, pupProfile.offroadPenaltyRate * dt);
+          // Surface- and tire-aware cargo vibration wear (desert_sand/snow/ice roads are safe at normal speeds)
+          const surfWearRate = computeSurfaceCargoWearRate(
+            this.truck.currentRoadSurface,
+            absSpeed,
+            profile.offroadPenaltyRate,
+            this.truck.effectiveStats,
+          );
+          if (surfWearRate > 0) {
+            this.trailer.applyContinuousWear(0, surfWearRate * dt);
+          }
+          if (this.pupTrailer && pupProfile) {
+            const pupSurfWearRate = computeSurfaceCargoWearRate(
+              this.truck.currentRoadSurface,
+              absSpeed,
+              pupProfile.offroadPenaltyRate,
+              this.truck.effectiveStats,
+            );
+            if (pupSurfWearRate > 0) {
+              this.pupTrailer.applyContinuousWear(0, pupSurfWearRate * dt);
             }
           }
         }
@@ -4421,6 +4648,9 @@ export class MainScene extends Phaser.Scene {
         fogDensity: Math.round(this.localWeather.fogDensity * 100) / 100,
         cloudCover: Math.round(this.localWeather.cloudCover * 100) / 100,
         roadWetness: Math.round(this.localWeather.roadWetness * 100) / 100,
+        windSpeedKmh: this.localWeather.windSpeedKmh,
+        windGustIntensity: Math.round(this.localWeather.windGustIntensity * 100) / 100,
+        windDirDeg: Math.round(((Math.atan2(this.localWeather.windVx, -this.localWeather.windVy) * 180) / Math.PI + 360) % 360),
         headlightMode: this.truck.headlightMode,
         autoHeadlights: this.truck.autoHeadlights,
         timePeriod: timeSnap.period,
@@ -4435,6 +4665,8 @@ export class MainScene extends Phaser.Scene {
         fuelBurnL100Km: Math.round(this.truck.instantFuelL100Km * 10) / 10,
         fuelUnit: getFuelUnitLabel(this.truck.truckType),
         isOutOfFuel: this.truck.isOutOfFuel,
+        engineState: this.truck.isOutOfFuel ? 'off' : this.truck.engineState,
+        engineOffThrottlePulse: this.truck.isThrottleRequestedWhileOff,
         isRefuelling: this.isRefuelling,
         isRepairing: this.isRepairing,
         fuelPrice: getFuelUnitPrice(this.truck.truckType),
@@ -4480,6 +4712,18 @@ export class MainScene extends Phaser.Scene {
           tires: Math.round(this.truck.wear.tires),
         },
         brakeHeat: Math.round(this.truck.brakeHeat * 100) / 100,
+        engineTempC: this.truck.engineTempC,
+        engineHeat: Math.round(this.truck.engineHeat * 100) / 100,
+        currentBiome: this.truck.currentBiome,
+        currentRoadSurface: this.truck.currentRoadSurface,
+        isOnIce:
+          this.truck.currentRoadSurface === 'ice' ||
+          this.truck.currentTerrainMaterial === 'glacier_ice',
+        iceSlipWarning: this.truck.iceSlipWarning,
+        snowChainsOwned: this.reputationSystem.hasSnowChainsKit(activeFleetRec.id),
+        snowChainsMounted: Boolean(this.truck.upgrades.snowChainsMounted),
+        desertCoolingOwned: this.reputationSystem.hasDesertCoolingKit(activeFleetRec.id),
+        desertCoolingActive: Boolean(this.truck.upgrades.desertCooling),
         altitudeM: Math.round(this.truck.altitudeM),
         gradePercent: Math.round(this.truck.terrainGrade * 1000) / 10,
         nearbySwapTruck: this.nearbySwapTruck,
@@ -4493,6 +4737,20 @@ export class MainScene extends Phaser.Scene {
         coupling: this.computeCouplingState(time),
       };
 
+      // Automatic engine shutdown when running dry + helpful notice if pressing throttle while OFF
+      if (!this.prevTruckOutOfFuel && this.truck.isOutOfFuel && this.truck.engineState !== 'off') {
+        this.stopEngine();
+      }
+      this.prevTruckOutOfFuel = this.truck.isOutOfFuel;
+      if (this.truck.isThrottleRequestedWhileOff && time - this.lastEngineOffNoticeAt > 3500) {
+        this.lastEngineOffNoticeAt = time;
+        this.setCouplingNotice(
+          'Motor desligado — prime o botão Ignição (ou tecla I) para ligar',
+          'info',
+          2800,
+        );
+      }
+
       // Sound Updates
       this.audio.updateEngine({
         timeMs: time,
@@ -4501,6 +4759,9 @@ export class MainScene extends Phaser.Scene {
         isReversing: this.truck.isReversing,
         isOutOfFuel: this.truck.isOutOfFuel,
         engineHealth: this.truck.damage.engine,
+        engineState: this.truck.engineState,
+        isBraking: this.truck.isBraking,
+        rainIntensity: this.localWeather.rainIntensity,
       });
     } else if (this.impactGraphicsDirty) {
       this.impactGraphics?.clear();
@@ -4526,6 +4787,9 @@ export class MainScene extends Phaser.Scene {
       looseTrailers: TrailerManager.getInstance(this).loose,
       onLightingActiveChanged: (enabled) => this.applyLightingEnabledToSceneTargets(enabled),
     });
+    const renderBiome: WorldBiome = this.truck
+      ? this.truck.currentBiome
+      : this.world?.terrain.biomeAt(cam.midPoint.x, cam.midPoint.y) ?? 'temperate';
     this.weatherRenderer?.render(
       time,
       delta,
@@ -4540,12 +4804,19 @@ export class MainScene extends Phaser.Scene {
             headlightMode: this.truck.headlightMode,
           }
         : null,
+      renderBiome,
     );
 
     if (this.bootFramesRendered < 2 && this.truck && this.world) {
       this.bootFramesRendered++;
       if (this.bootFramesRendered >= 2) {
         BootProgress.markReady();
+        if (!this.deferredSpritesStarted) {
+          this.deferredSpritesStarted = true;
+          SpriteRegistry.preloadDeferred(this, () => {
+            this.staticWorldChunks?.refreshLoadedTextures();
+          });
+        }
       }
     }
 
@@ -5143,9 +5414,12 @@ export class MainScene extends Phaser.Scene {
 
   /** Surface fill / edge / centreline colours per road type */
   private static readonly ROAD_STYLE: Record<string, { fill: number; fillAlt: number; edge: number; dash: number | null }> = {
-    asphalt: { fill: 0x1e2634, fillAlt: 0x1e2634, edge: 0x3a4457, dash: 0xfacc15 },
-    cobble:  { fill: 0x3d4350, fillAlt: 0x383e4a, edge: 0x262b34, dash: null },
-    dirt:    { fill: 0x6b4f2e, fillAlt: 0x5d4527, edge: 0x4a361e, dash: null },
+    asphalt:     { fill: 0x1e2634, fillAlt: 0x1e2634, edge: 0x3a4457, dash: 0xfacc15 },
+    cobble:      { fill: 0x3d4350, fillAlt: 0x383e4a, edge: 0x262b34, dash: null },
+    dirt:        { fill: 0x6b4f2e, fillAlt: 0x5d4527, edge: 0x4a361e, dash: null },
+    snow:        { fill: 0xdbeafe, fillAlt: 0xe2e8f0, edge: 0x94a3b8, dash: 0x64748b },
+    ice:         { fill: 0x93c5fd, fillAlt: 0xbae6fd, edge: 0x38bdf8, dash: 0xe0f2fe },
+    desert_sand: { fill: 0xd4a36a, fillAlt: 0xc89254, edge: 0x9a6b38, dash: null },
   };
 
   private static readonly ROAD_DASH_LEN = 26;
@@ -5311,10 +5585,10 @@ export class MainScene extends Phaser.Scene {
         }
       }
 
-      // 2. Edge lines (skip on dirt — degraded roads have no markings)
-      if (road.surface !== 'dirt') {
+      // 2. Edge lines (skip on dirt & loose desert sand — unpaved roads have no painted markings)
+      if (road.surface !== 'dirt' && road.surface !== 'desert_sand') {
         for (const side of [-1, 1]) {
-          g.lineStyle(3, style.edge, 0.85);
+          g.lineStyle(road.surface === 'ice' ? 4 : 3, style.edge, road.surface === 'ice' ? 0.92 : 0.85);
           let started = false;
           for (let i = 0; i < samples.length; i++) {
             const s = samples[i];
@@ -5334,6 +5608,32 @@ export class MainScene extends Phaser.Scene {
             }
           }
           if (started) g.strokePath();
+        }
+      }
+
+      // 2b. Arctic high-visibility orange snow poles along snow & glacial ice roads
+      if (road.surface === 'snow' || road.surface === 'ice') {
+        const POLE_STEP = 180;
+        let poleAcc = 90;
+        for (let i = 0; i < samples.length - 1; i++) {
+          const a = samples[i], bS = samples[i + 1];
+          const segLen = Math.hypot(bS.x - a.x, bS.y - a.y);
+          if (segLen < 0.001) continue;
+          poleAcc += segLen;
+          if (poleAcc < POLE_STEP) continue;
+          poleAcc = 0;
+          if (!inView(a)) continue;
+          for (const side of [-1, 1]) {
+            const off = a.w / 2 + 8;
+            const px = a.x - a.ty * off * side;
+            const py = a.y + a.tx * off * side;
+            g.fillStyle(0x0f172a, 0.55);
+            g.fillCircle(px + 2, py + 2, 4.2);
+            g.fillStyle(road.surface === 'ice' ? 0x38bdf8 : 0xf97316, 0.96);
+            g.fillCircle(px, py, 3.8);
+            g.fillStyle(0xf8fafc, 0.95);
+            g.fillCircle(px, py, 1.5);
+          }
         }
       }
 
@@ -5550,14 +5850,31 @@ export class MainScene extends Phaser.Scene {
         ? 'rgba(18, 21, 28, 0.24)'
         : surface === 'dirt'
         ? 'rgba(38, 24, 12, 0.14)'
+        : surface === 'snow'
+        ? 'rgba(226, 238, 250, 0.14)'
+        : surface === 'ice'
+        ? 'rgba(125, 211, 252, 0.24)'
+        : surface === 'desert_sand'
+        ? 'rgba(161, 98, 28, 0.16)'
         : 'rgba(13, 18, 26, 0.34)';
     const edgeColor =
       surface === 'cobble'
         ? 'rgba(24, 28, 36, 0.65)'
         : surface === 'dirt'
         ? 'rgba(42, 28, 16, 0.45)'
+        : surface === 'snow'
+        ? 'rgba(148, 163, 184, 0.55)'
+        : surface === 'ice'
+        ? 'rgba(56, 189, 248, 0.78)'
+        : surface === 'desert_sand'
+        ? 'rgba(146, 86, 36, 0.46)'
         : 'rgba(10, 14, 22, 0.55)';
-    const edgeWidth = surface === 'dirt' ? 3 : surface === 'cobble' ? 2.5 : 2;
+    const edgeWidth =
+      surface === 'dirt' || surface === 'desert_sand'
+        ? 3
+        : surface === 'cobble' || surface === 'ice'
+        ? 2.8
+        : 2;
 
     const flushRun = (startIdx: number, endIdx: number) => {
       if (endIdx <= startIdx) return;
@@ -6268,13 +6585,74 @@ export class MainScene extends Phaser.Scene {
   }
 
   // ==========================================
-  // PROCEDURAL WEB AUDIO DELEGATES
+  // ENGINE IGNITION & AUDIO DELEGATES
   // ==========================================
+  public startEngine(): boolean {
+    if (!this.truck || this.isEditorMode) return false;
+    this.audio.init();
+    if (this.truck.isOutOfFuel || this.truck.fuelLevel <= 0) {
+      this.truck.engineState = 'off';
+      this.setCouplingNotice('Sem combustível — abasteça antes de ligar o motor', 'blocked', 3200);
+      return false;
+    }
+    if (this.truck.engineState === 'starting') return true;
+    if (this.engineStartTimer) {
+      this.engineStartTimer.remove(false);
+      this.engineStartTimer = null;
+    }
+    this.truck.engineState = 'starting';
+    this.telemetry.engineState = 'starting';
+    this.audio.playEngineStart();
+    this.engineStartTimer = this.time.delayedCall(1600, () => {
+      this.engineStartTimer = null;
+      if (!this.truck || this.truck.isOutOfFuel || this.truck.engineState !== 'starting') return;
+      this.truck.engineState = 'on';
+      this.telemetry.engineState = 'on';
+    });
+    return true;
+  }
+
+  public stopEngine(): void {
+    if (!this.truck) return;
+    if (this.engineStartTimer) {
+      this.engineStartTimer.remove(false);
+      this.engineStartTimer = null;
+    }
+    const wasActive = this.truck.engineState !== 'off';
+    this.truck.engineState = 'off';
+    this.telemetry.engineState = 'off';
+    if (wasActive) {
+      this.audio.init();
+      this.audio.playEngineStop();
+    }
+  }
+
+  public toggleIgnition(): void {
+    if (!this.truck || this.isEditorMode) return;
+    if (this.truck.engineState === 'off') {
+      this.startEngine();
+    } else {
+      this.stopEngine();
+    }
+  }
+
+  public startHorn(): void {
+    if (!this.truck || this.isEditorMode) return;
+    this.audio.startPlayerHorn();
+  }
+
+  public stopHorn(): void {
+    this.audio.stopPlayerHorn();
+  }
+
   public playAirBrakeHiss() {
     this.audio.playAirBrakeHiss();
   }
 
   public setSoundEnabled(enabled: boolean) {
-    this.audio.setEnabled(enabled, Boolean(this.truck?.isOutOfFuel));
+    this.audio.setEnabled(
+      enabled,
+      Boolean(this.truck?.isOutOfFuel || this.truck?.engineState !== 'on'),
+    );
   }
 }

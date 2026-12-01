@@ -65,27 +65,27 @@ export const SCHOOL_TRUCK_CATALOG: Record<SchoolTruckType, SchoolTruckDisplaySpe
   school_rigid_4x2: buildSchoolDisplaySpec(
     'school_rigid_4x2',
     'training',
-    '/assets/sprites/vehicles/trucks/school_rigid_4x2.png',
+    '/assets/sprites/vehicles/trucks/school_rigid_4x2.webp',
   ),
   tipper_6x4: buildSchoolDisplaySpec(
     'tipper_6x4',
     'construction',
-    '/assets/sprites/vehicles/trucks/tipper_6x4.png',
+    '/assets/sprites/vehicles/trucks/tipper_6x4.webp',
   ),
   flatbed_crane_6x2: buildSchoolDisplaySpec(
     'flatbed_crane_6x2',
     'crane',
-    '/assets/sprites/vehicles/trucks/flatbed_crane_6x2.png',
+    '/assets/sprites/vehicles/trucks/flatbed_crane_6x2.webp',
   ),
   concrete_mixer_8x4: buildSchoolDisplaySpec(
     'concrete_mixer_8x4',
     'heavy_mixer',
-    '/assets/sprites/vehicles/trucks/concrete_mixer_8x4.png',
+    '/assets/sprites/vehicles/trucks/concrete_mixer_8x4.webp',
   ),
   american_longnose_6x4: buildSchoolDisplaySpec(
     'american_longnose_6x4',
     'long_haul',
-    '/assets/sprites/vehicles/trucks/american_longnose_6x4.png',
+    '/assets/sprites/vehicles/trucks/american_longnose_6x4.webp',
   ),
 };
 

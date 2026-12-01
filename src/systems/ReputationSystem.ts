@@ -15,6 +15,8 @@ import {
   type UpgradeSlot,
 } from './TruckCatalog';
 import {
+  DESERT_COOLING_KIT_PRICE_EUR,
+  SNOW_CHAINS_KIT_PRICE_EUR,
   STARTING_CAREER_MONEY_EUR,
   formatEur,
   getUpgradePriceEur,
@@ -39,6 +41,8 @@ export interface OwnedUpgradesState {
   brakes: BrakesUpgradeId[];
   suspension: SuspensionUpgradeId[];
   tires: TiresUpgradeId[];
+  snowChainsOwned?: boolean;
+  desertCoolingOwned?: boolean;
 }
 
 export function createDefaultOwnedUpgrades(): OwnedUpgradesState {
@@ -47,6 +51,8 @@ export function createDefaultOwnedUpgrades(): OwnedUpgradesState {
     brakes: ['stock'],
     suspension: ['stock'],
     tires: ['highway'],
+    snowChainsOwned: false,
+    desertCoolingOwned: false,
   };
 }
 
@@ -218,12 +224,16 @@ function cloneOwnedUpgrades(owned?: OwnedUpgradesState, equipped?: TruckUpgrades
     for (const v of owned.brakes ?? []) if (!base.brakes.includes(v)) base.brakes.push(v);
     for (const v of owned.suspension ?? []) if (!base.suspension.includes(v)) base.suspension.push(v);
     for (const v of owned.tires ?? []) if (!base.tires.includes(v)) base.tires.push(v);
+    if (owned.snowChainsOwned) base.snowChainsOwned = true;
+    if (owned.desertCoolingOwned) base.desertCoolingOwned = true;
   }
   if (equipped) {
     if (!base.engine.includes(equipped.engine)) base.engine.push(equipped.engine);
     if (!base.brakes.includes(equipped.brakes)) base.brakes.push(equipped.brakes);
     if (!base.suspension.includes(equipped.suspension)) base.suspension.push(equipped.suspension);
     if (!base.tires.includes(equipped.tires)) base.tires.push(equipped.tires);
+    if (equipped.snowChainsMounted) base.snowChainsOwned = true;
+    if (equipped.desertCooling) base.desertCoolingOwned = true;
   }
   return base;
 }
@@ -239,7 +249,7 @@ function cloneFleetTruck(t: FleetTruckState): FleetTruckState {
 }
 
 function createInitialReputation(): Record<HubId, number> {
-  return { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0 };
+  return { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0, arctic: 0, desert: 0 };
 }
 
 function createInitialCertificates(): Record<CertificateId, CertificateState> {
@@ -328,6 +338,8 @@ export class ReputationSystem {
     industrial: 10000,
     historic: 10000,
     serra: 10000,
+    arctic: 10000,
+    desert: 10000,
   };
   private sandboxFleet: FleetTruckState[] = createInitialFleet(true);
   private sandboxActiveTruckId: string = 'truck_iveco_daily_4x2';
@@ -974,6 +986,104 @@ export class ReputationSystem {
     return this.purchaseAndInstallUpgrade(truckId, slot, value).ok;
   }
 
+  /** Whether the truck owns the portable Snow Chains kit (always true in Sandbox). */
+  public hasSnowChainsKit(truckId: string): boolean {
+    if (this.gameMode === 'sandbox') return true;
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck) return false;
+    return Boolean(truck.ownedUpgrades?.snowChainsOwned || truck.upgrades.snowChainsMounted);
+  }
+
+  /** Purchases the portable Snow Chains kit for `truckId` and mounts it immediately. */
+  public purchaseSnowChainsKit(truckId: string): InstallUpgradeResult {
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck || !truck.unlocked) {
+      return { ok: false, reason: 'Camião não disponível na frota.', spentEur: 0, wasAlreadyOwned: false };
+    }
+    const owned = cloneOwnedUpgrades(truck.ownedUpgrades, truck.upgrades);
+    const alreadyOwned = this.gameMode === 'sandbox' || Boolean(owned.snowChainsOwned);
+    const price = alreadyOwned ? 0 : SNOW_CHAINS_KIT_PRICE_EUR;
+    if (price > 0 && this.gameMode !== 'sandbox') {
+      if (this.careerMoneyEur < price) {
+        return {
+          ok: false,
+          reason: `Saldo insuficiente: precisa de ${formatEur(price)} (saldo atual: ${formatEur(this.careerMoneyEur)}).`,
+          spentEur: 0,
+          wasAlreadyOwned: false,
+        };
+      }
+      this.careerMoneyEur -= price;
+      this.careerTotalSpentEur += price;
+    }
+    owned.snowChainsOwned = true;
+    truck.ownedUpgrades = owned;
+    truck.upgrades.snowChainsMounted = true;
+    if (this.gameMode === 'career') this.saveToStorage();
+    this.notify();
+    return { ok: true, spentEur: price, wasAlreadyOwned: alreadyOwned };
+  }
+
+  /** Mounts or unmounts portable Snow Chains on a truck that owns the kit (or in Sandbox). */
+  public setSnowChainsMounted(truckId: string, mounted: boolean): { ok: boolean; reason?: string } {
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck) return { ok: false, reason: 'Camião não disponível na frota.' };
+    if (mounted && !this.hasSnowChainsKit(truckId)) {
+      return { ok: false, reason: 'Kit Correntes de Neve ainda não adquirido para este camião.' };
+    }
+    truck.upgrades.snowChainsMounted = mounted;
+    if (this.gameMode === 'career') this.saveToStorage();
+    this.notify();
+    return { ok: true };
+  }
+
+  /** Whether the truck has the Tropical / Desert Radiator Cooling Kit installed (always owned in Sandbox). */
+  public hasDesertCoolingKit(truckId: string): boolean {
+    if (this.gameMode === 'sandbox') return true;
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck) return false;
+    return Boolean(truck.ownedUpgrades?.desertCoolingOwned || truck.upgrades.desertCooling);
+  }
+
+  /** Purchases and installs/toggles the Desert Cooling Radiator Kit for `truckId`. */
+  public purchaseOrToggleDesertCoolingKit(
+    truckId: string,
+    enable?: boolean,
+  ): InstallUpgradeResult & { active: boolean } {
+    const truck = this.getMutableFleet().find((t) => t.id === truckId);
+    if (!truck || !truck.unlocked) {
+      return {
+        ok: false,
+        reason: 'Camião não disponível na frota.',
+        spentEur: 0,
+        wasAlreadyOwned: false,
+        active: false,
+      };
+    }
+    const nextEnable = enable !== undefined ? enable : !Boolean(truck.upgrades.desertCooling);
+    const owned = cloneOwnedUpgrades(truck.ownedUpgrades, truck.upgrades);
+    const alreadyOwned = this.gameMode === 'sandbox' || Boolean(owned.desertCoolingOwned);
+    const price = !nextEnable || alreadyOwned ? 0 : DESERT_COOLING_KIT_PRICE_EUR;
+    if (price > 0 && this.gameMode !== 'sandbox') {
+      if (this.careerMoneyEur < price) {
+        return {
+          ok: false,
+          reason: `Saldo insuficiente: precisa de ${formatEur(price)} (saldo atual: ${formatEur(this.careerMoneyEur)}).`,
+          spentEur: 0,
+          wasAlreadyOwned: false,
+          active: Boolean(truck.upgrades.desertCooling),
+        };
+      }
+      this.careerMoneyEur -= price;
+      this.careerTotalSpentEur += price;
+    }
+    if (nextEnable) owned.desertCoolingOwned = true;
+    truck.ownedUpgrades = owned;
+    truck.upgrades.desertCooling = nextEnable;
+    if (this.gameMode === 'career') this.saveToStorage();
+    this.notify();
+    return { ok: true, spentEur: price, wasAlreadyOwned: alreadyOwned, active: nextEnable };
+  }
+
   /** Resets truck wear and structural damage to 100% while preserving upgrades and live pose/fuel. */
   public repairTruckWearAndDamage(truckId: string, liveSnapshot?: ActiveTruckSnapshot): boolean {
     const truck = this.getMutableFleet().find((t) => t.id === truckId);
@@ -1189,6 +1299,8 @@ export class ReputationSystem {
                 brakes: saved.upgrades.brakes ?? 'stock',
                 suspension: saved.upgrades.suspension ?? 'stock',
                 tires: saved.upgrades.tires ?? 'highway',
+                snowChainsMounted: Boolean(saved.upgrades.snowChainsMounted),
+                desertCooling: Boolean(saved.upgrades.desertCooling),
               };
             }
             base.ownedUpgrades = cloneOwnedUpgrades(saved.ownedUpgrades, base.upgrades);

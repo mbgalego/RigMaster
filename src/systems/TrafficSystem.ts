@@ -23,7 +23,7 @@
 
 import Phaser from 'phaser';
 import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
-import { RoadNetwork } from './RoadNetwork';
+import { RoadNetwork, type RoadSurface } from './RoadNetwork';
 import type { WorldObjects } from '../world/WorldObjects';
 import { AudioEngine, type EmergencySirenKind } from './AudioEngine';
 import {
@@ -38,8 +38,11 @@ import {
   evaluateEmergencyOvertake,
   evaluateIntersectionRightOfWay,
   evaluateTrafficControls,
+  evaluateTrafficDensityForBiome,
   evaluateTrafficDensityForHour,
   evaluateWideTurnYield,
+  isSparseTrafficBiome,
+  isSparseTrafficSurface,
   normalizeAngle,
   sampleLaneAtS,
   tangentToVehicleAngle,
@@ -51,6 +54,7 @@ import {
   type JunctionOtherVehicle,
   type LaneConnection,
   type PlayerRigTelemetry,
+  type TrafficBiomeKind,
   type TrafficLane,
   type TrafficLaneGraph,
   type TrafficResourceSpot,
@@ -145,6 +149,8 @@ export interface TrafficUpdateContext {
   hourOfDay: number;
   adverseWeather: boolean;
   isEditorMode: boolean;
+  /** Optional world-coordinate biome classifier so remote Snow/Desert biomes stay ultra-sparse with zero emergency units. */
+  biomeAt?: (x: number, y: number) => TrafficBiomeKind;
 }
 
 const SPAWN_MIN_DIST = 740;
@@ -184,6 +190,7 @@ export class TrafficSystem {
   private spawnTimer: number = 0;
   private excessTrimTimer: number = 0;
   private currentDensityProfile: TrafficTimeDensityProfile = evaluateTrafficDensityForHour(12);
+  private currentBiomeAt: ((x: number, y: number) => TrafficBiomeKind) | null = null;
   private editorHidden: boolean = false;
   private initialSeedDone: boolean = false;
 
@@ -353,8 +360,10 @@ export class TrafficSystem {
     const px = ctx.playerRig.x;
     const py = ctx.playerRig.y;
 
-    // 0. Evaluate smooth 24h traffic density profile (rush hours vs midday vs quiet late night)
-    const densityProfile = evaluateTrafficDensityForHour(ctx.hourOfDay);
+    // 0. Evaluate smooth 24h + biome-aware traffic density profile (minimal traffic & no emergency units in Snow/Desert)
+    this.currentBiomeAt = ctx.biomeAt ?? null;
+    const playerBiome: TrafficBiomeKind = ctx.biomeAt ? ctx.biomeAt(px, py) : 'temperate';
+    const densityProfile = evaluateTrafficDensityForBiome(ctx.hourOfDay, playerBiome);
     this.currentDensityProfile = densityProfile;
 
     // 1. Seed initial active traffic & resource users on first live frame
@@ -363,7 +372,7 @@ export class TrafficSystem {
       this.seedInitialTraffic(px, py, ctx.viewRect, densityProfile);
     }
 
-    // 2. Despawn far vehicles, gently trim off-screen surplus after rush hours, & top up bubble
+    // 2. Despawn far vehicles, gently trim off-screen surplus (and stray emergency units in sparse biomes), & top up bubble
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
       const dist = Math.hypot(v.x - px, v.y - py);
@@ -372,12 +381,21 @@ export class TrafficSystem {
       }
     }
 
-    if (this.vehicles.length > densityProfile.targetMaxVehicles) {
+    const hasDisallowedEmergency =
+      !densityProfile.allowEmergency && this.vehicles.some((v) => v.spec.emergencyCapable);
+
+    if (this.vehicles.length > densityProfile.targetMaxVehicles || hasDisallowedEmergency) {
       this.excessTrimTimer -= dt;
       if (this.excessTrimTimer <= 0) {
         const surplus = this.vehicles.length - densityProfile.targetMaxVehicles;
-        this.excessTrimTimer = surplus >= 5 ? 0.75 : 1.35;
-        this.trimFarthestOffscreenVehicle(px, py, ctx.viewRect);
+        this.excessTrimTimer = surplus >= 5 || hasDisallowedEmergency ? 0.55 : 1.35;
+        if (hasDisallowedEmergency) {
+          if (!this.trimFarthestOffscreenVehicle(px, py, ctx.viewRect, true) && surplus > 0) {
+            this.trimFarthestOffscreenVehicle(px, py, ctx.viewRect, false);
+          }
+        } else {
+          this.trimFarthestOffscreenVehicle(px, py, ctx.viewRect, false);
+        }
       }
     } else {
       this.excessTrimTimer = 0.6;
@@ -385,7 +403,8 @@ export class TrafficSystem {
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.vehicles.length < densityProfile.targetMaxVehicles) {
-      const fastCatchUp = this.vehicles.length < densityProfile.targetMaxVehicles * 0.65;
+      const fastCatchUp =
+        densityProfile.allowEmergency && this.vehicles.length < densityProfile.targetMaxVehicles * 0.65;
       this.spawnTimer = fastCatchUp
         ? Math.min(0.28, densityProfile.spawnIntervalSec * 0.45)
         : densityProfile.spawnIntervalSec;
@@ -436,18 +455,26 @@ export class TrafficSystem {
     return this.currentDensityProfile;
   }
 
+  private isPointInSparseBiome(x: number, y: number, surface?: RoadSurface): boolean {
+    if (surface && isSparseTrafficSurface(surface)) return true;
+    if (this.currentBiomeAt && isSparseTrafficBiome(this.currentBiomeAt(x, y))) return true;
+    return false;
+  }
+
   private trimFarthestOffscreenVehicle(
     px: number,
     py: number,
     viewRect: Phaser.Geom.Rectangle,
+    onlyDisallowedEmergency: boolean = false,
   ): boolean {
-    const padView = 260;
+    const padView = onlyDisallowedEmergency ? 200 : 260;
     let bestIdx = -1;
     let bestScore = -1;
 
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
-      // Never pop visible vehicles or urgent sirens near the player
+      if (onlyDisallowedEmergency && !v.spec.emergencyCapable) continue;
+      // Never pop visible vehicles inside the player's camera viewport
       if (
         v.x >= viewRect.left - padView &&
         v.x <= viewRect.right + padView &&
@@ -457,10 +484,18 @@ export class TrafficSystem {
         continue;
       }
       const dist = Math.hypot(v.x - px, v.y - py);
-      if (dist < EXCESS_TRIM_MIN_DIST) continue;
+      if (!onlyDisallowedEmergency && dist < EXCESS_TRIM_MIN_DIST) continue;
 
-      // Prefer despawning farthest non-emergency vehicles first
-      const score = dist - (v.emergencyActive ? 900 : 0);
+      const lane = this.graph.laneById.get(v.laneId);
+      const emergencyDisallowedHere =
+        v.spec.emergencyCapable &&
+        (!this.currentDensityProfile.allowEmergency ||
+          this.isPointInSparseBiome(v.x, v.y, lane?.surface));
+
+      // Prefer despawning disallowed emergency units first, otherwise farthest non-emergency vehicles
+      const score = emergencyDisallowedHere
+        ? dist + 5000
+        : dist - (v.emergencyActive ? 900 : 0);
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
@@ -480,22 +515,28 @@ export class TrafficSystem {
     viewRect: Phaser.Geom.Rectangle,
     profile: TrafficTimeDensityProfile,
   ): void {
-    // Spawn initial road vehicles proportional to current hour-of-day demand
+    // Spawn initial road vehicles proportional to current hour-of-day & biome demand
     const maxAttempts = Math.max(36, profile.initialSeedVehicles * 3);
     for (let attempt = 0; attempt < maxAttempts && this.vehicles.length < profile.initialSeedVehicles; attempt++) {
       this.trySpawnVehicle(px, py, viewRect, profile);
     }
 
     // Place 1..3 vehicles actively refuelling/parked at nearby gas stations or supermarkets
+    // (in sparse Snow/Desert biomes, cap strictly so we never exceed minimal traffic or spawn emergency bays)
     const isLateNight = profile.hourOfDay < 6.5 || profile.hourOfDay >= 22.0;
     const nearbyResources = this.graph.resources.filter((r) => {
       const d = Math.hypot(r.stopX - px, r.stopY - py);
       if (d <= 420 || d >= 2400 || this.reservedSpotIds.has(r.id)) return false;
+      const lane = this.graph.laneById.get(r.rejoinLaneId);
+      const spotSparse = this.isPointInSparseBiome(r.stopX, r.stopY, lane?.surface);
+      if ((!profile.allowEmergency || spotSparse) && r.preferredKind) return false;
       // Late at night prefer 24/7 gas stations & emergency bays over closed supermarket lots
       if (isLateNight && r.kind !== 'gas_station' && !r.preferredKind) return false;
       return true;
     });
-    const maxResourceSeeds = Math.max(1, Math.min(3, Math.round(0.8 + profile.densityFactor * 2.2)));
+    const maxResourceSeeds = profile.allowEmergency
+      ? Math.max(1, Math.min(3, Math.round(0.8 + profile.densityFactor * 2.2)))
+      : Math.min(1, Math.max(0, profile.targetMaxVehicles - this.vehicles.length));
     for (
       let k = 0;
       k < Math.min(maxResourceSeeds, nearbyResources.length) &&
@@ -528,7 +569,22 @@ export class TrafficSystem {
 
   private chooseNextVehicleKind(
     profile: TrafficTimeDensityProfile,
+    allowEmergency: boolean = profile.allowEmergency,
   ): { kind: TrafficVehicleKind; emergencyActive: boolean } {
+    if (!allowEmergency) {
+      // Frontier Snow / Desert biomes: zero police/ambulances — only sparse civilian & commercial vehicles
+      const totalW = Math.max(0.01, profile.commuterWeight + profile.commercialWeight);
+      const commuterShare = profile.commuterWeight / totalW;
+      const commercialShare = profile.commercialWeight / totalW;
+      const roll = Math.random();
+      if (roll < commuterShare * 0.42) return { kind: 'car_compact', emergencyActive: false };
+      if (roll < commuterShare) return { kind: 'car_sedan', emergencyActive: false };
+      if (roll < commuterShare + commercialShare * 0.55) {
+        return { kind: 'van_delivery', emergencyActive: false };
+      }
+      return { kind: 'truck_rigid', emergencyActive: false };
+    }
+
     let policeCount = 0;
     let ambulanceCount = 0;
     let urgentCount = 0;
@@ -588,9 +644,20 @@ export class TrafficSystem {
     viewRect: Phaser.Geom.Rectangle,
     profile: TrafficTimeDensityProfile,
   ): boolean {
-    const candidates: Array<{ lane: TrafficLane; s: number; x: number; y: number }> = [];
+    const candidates: Array<{ lane: TrafficLane; s: number; x: number; y: number; isSparse: boolean }> = [];
     const padView = 150;
     const minClearSq = profile.minSpawnClearancePx * profile.minSpawnClearancePx;
+    const sparseMinClearSq = Math.max(minClearSq, 680 * 680);
+
+    // Enforce sparse frontier cap per-point too so driving near the east border never floods Snow/Desert roads
+    const sparseProfile = evaluateTrafficDensityForBiome(profile.hourOfDay, 'snow');
+    let activeSparseCount = 0;
+    for (const v of this.vehicles) {
+      const vLane = this.graph.laneById.get(v.laneId);
+      if (this.isPointInSparseBiome(v.x, v.y, vLane?.surface)) {
+        activeSparseCount++;
+      }
+    }
 
     for (let i = 0; i < this.graph.lanes.length; i++) {
       const lane = this.graph.lanes[i];
@@ -611,6 +678,11 @@ export class TrafficSystem {
         const dist = Math.hypot(pt.x - px, pt.y - py);
         if (dist < SPAWN_MIN_DIST || dist > SPAWN_MAX_DIST) continue;
 
+        const isSparse = this.isPointInSparseBiome(pt.x, pt.y, lane.surface);
+        if (isSparse && activeSparseCount >= sparseProfile.targetMaxVehicles) {
+          continue;
+        }
+
         // Avoid spawning visibly inside the current camera viewport
         if (
           pt.x >= viewRect.left - padView &&
@@ -621,25 +693,29 @@ export class TrafficSystem {
           continue;
         }
 
-        // Keep time-of-day clearance from existing AI vehicles (tighter at rush hour, wider at night)
+        // Keep time-of-day & biome clearance from existing AI vehicles (tighter at rush hour, very wide in Snow/Desert)
+        const reqClearSq = isSparse ? sparseMinClearSq : minClearSq;
         let clear = true;
         for (const other of this.vehicles) {
           if (other.layer !== lane.layer) continue;
           const d2 = (other.x - pt.x) ** 2 + (other.y - pt.y) ** 2;
-          if (d2 < minClearSq) {
+          if (d2 < reqClearSq) {
             clear = false;
             break;
           }
         }
         if (clear) {
-          candidates.push({ lane, s, x: pt.x, y: pt.y });
+          candidates.push({ lane, s, x: pt.x, y: pt.y, isSparse });
         }
       }
     }
 
     if (candidates.length === 0) return false;
     const chosen = pickRandom(candidates);
-    const { kind, emergencyActive } = this.chooseNextVehicleKind(profile);
+    const { kind, emergencyActive } = this.chooseNextVehicleKind(
+      profile,
+      profile.allowEmergency && !chosen.isSparse,
+    );
     this.createVehicle(kind, chosen.lane, chosen.s, emergencyActive);
     return true;
   }
@@ -787,15 +863,22 @@ export class TrafficSystem {
     v.errandCooldown = Math.max(0, v.errandCooldown - dt);
 
     // Occasional dispatch toggle for police & ambulances when cruising on the road
-    if (v.spec.emergencyCapable && v.state === 'cruising') {
-      v.emergencyToggleTimer -= dt;
-      if (v.emergencyToggleTimer <= 0) {
-        v.emergencyToggleTimer = 26 + Math.random() * 34;
-        const activeUrgents = this.vehicles.filter((o) => o.emergencyActive).length;
-        if (v.emergencyActive) {
-          v.emergencyActive = false;
-        } else if (activeUrgents < 2 && Math.random() < 0.45) {
-          v.emergencyActive = true;
+    // (never activate sirens or patrol urgently inside Snow/Desert frontier biomes)
+    if (v.spec.emergencyCapable) {
+      const curLane = this.graph.laneById.get(v.laneId);
+      const inSparse = this.isPointInSparseBiome(v.x, v.y, curLane?.surface);
+      if (inSparse || !this.currentDensityProfile.allowEmergency) {
+        v.emergencyActive = false;
+      } else if (v.state === 'cruising') {
+        v.emergencyToggleTimer -= dt;
+        if (v.emergencyToggleTimer <= 0) {
+          v.emergencyToggleTimer = 26 + Math.random() * 34;
+          const activeUrgents = this.vehicles.filter((o) => o.emergencyActive).length;
+          if (v.emergencyActive) {
+            v.emergencyActive = false;
+          } else if (activeUrgents < 2 && Math.random() < 0.45) {
+            v.emergencyActive = true;
+          }
         }
       }
     }
@@ -1086,15 +1169,21 @@ export class TrafficSystem {
     // Reached end of lane without a planned connection — pick from end junction or wrap smoothly
     if (v.s >= lane.totalLength - 4) {
       const endJunction = lane.junctions.find((j) => j.isEndOfLane);
-      const endConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
-      if (endConns.length > 0) {
+      const rawEndConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
+      const filteredEndConns = v.spec.emergencyCapable
+        ? this.filterConnectionsForEmergency(rawEndConns)
+        : rawEndConns;
+      if (filteredEndConns.length > 0) {
         const picked = endJunction
           ? chooseJunctionManeuver({
-              junction: endJunction,
+              junction:
+                filteredEndConns.length === endJunction.connections.length
+                  ? endJunction
+                  : { ...endJunction, connections: filteredEndConns },
               isHeavy: v.spec.heavy,
               emergencyActive: v.emergencyActive,
-            }).connection ?? pickRandom(endConns)
-          : pickRandom(endConns);
+            }).connection ?? pickRandom(filteredEndConns)
+          : pickRandom(filteredEndConns);
         v.activeArc = picked;
         v.plannedConn = null;
         v.plannedJunction = null;
@@ -1383,6 +1472,20 @@ export class TrafficSystem {
   // Sensors, Connections & Horns
   // --------------------------------------------------------------------------
 
+  private isConnectionEnteringSparseBiome(conn: LaneConnection): boolean {
+    const destLane = this.graph.laneById.get(conn.toLaneId);
+    if (!destLane) return false;
+    if (isSparseTrafficSurface(destLane.surface)) return true;
+    const probeS = Math.min(destLane.totalLength, conn.toS + 140);
+    const pt = sampleLaneAtS(destLane, probeS);
+    return this.isPointInSparseBiome(pt.x, pt.y, destLane.surface);
+  }
+
+  private filterConnectionsForEmergency(conns: LaneConnection[]): LaneConnection[] {
+    const nonSparse = conns.filter((c) => !this.isConnectionEnteringSparseBiome(c));
+    return nonSparse.length > 0 ? nonSparse : conns;
+  }
+
   /**
    * Decides ONCE per upcoming intersection whether this vehicle goes straight,
    * turns left, or turns right — eliminating per-frame re-rolling & right-turn bias.
@@ -1404,8 +1507,24 @@ export class TrafficSystem {
       if (distAhead < -12) continue;
       if (distAhead > 340) break;
 
+      // Prevent police & ambulances from turning onto Snow/Ice/Desert frontier highways when city routes exist
+      let evalJunction = j;
+      if (v.spec.emergencyCapable && j.connections.length > 0) {
+        const nonSparseConns = j.connections.filter((c) => !this.isConnectionEnteringSparseBiome(c));
+        const straightAheadPose = sampleLaneAtS(lane, Math.min(lane.totalLength, j.entryS + 180));
+        const straightSafe =
+          j.canContinueStraight && !this.isPointInSparseBiome(straightAheadPose.x, straightAheadPose.y, lane.surface);
+        if (nonSparseConns.length > 0 || straightSafe) {
+          evalJunction = {
+            ...j,
+            canContinueStraight: straightSafe,
+            connections: nonSparseConns,
+          };
+        }
+      }
+
       const decision = chooseJunctionManeuver({
-        junction: j,
+        junction: evalJunction,
         isHeavy: v.spec.heavy,
         emergencyActive: v.emergencyActive,
       });

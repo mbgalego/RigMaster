@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { COLLISION_CAT, COLLISION_MASK, type MatterCollisionEvent } from '../physics/CollisionLayers';
+import type { EngineIgnitionState } from '../systems/AudioCatalog';
 import {
   RearLightsDamageState,
   TruckDamageState,
@@ -34,6 +35,8 @@ import {
   type TruckWearState,
 } from '../systems/ReputationSystem';
 import type { HubId } from '../systems/GarageSystem';
+import type { RoadSurface } from '../systems/RoadNetwork';
+import type { WorldBiome } from '../world/WorldTerrain';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 
 export type HeadlightMode = 'off' | 'low' | 'high';
@@ -125,6 +128,18 @@ export class Truck {
   public wear: TruckWearState = createCleanTruckWear();
   /** Thermal brake load 0..1 (above 0.55 triggers progressive brake fade). */
   public brakeHeat: number = 0;
+  /** Engine coolant temperature in °C (~86°C normal, >108°C warning, 122°C critical in desert heat). */
+  public engineTempC: number = 86;
+  /** Normalized thermal stress 0..1 (0 = normal operating temp, 1 = critical overheat). */
+  public engineHeat: number = 0;
+  /** Current road surface under tractor ('offroad' when off-road). */
+  public currentRoadSurface: RoadSurface | 'offroad' = 'asphalt';
+  /** Current world biome under tractor. */
+  public currentBiome: WorldBiome = 'temperate';
+  /** Painted terrain material under tractor (e.g. 'glacier_ice', 'snow', 'oasis'). */
+  public currentTerrainMaterial: string | null = null;
+  /** True when driving on glacial ice without snow chains or studded ice tires. */
+  public iceSlipWarning: boolean = false;
   public hasCoupledTrailer: boolean = false;
   public isWeatherWet: boolean = false;
 
@@ -316,6 +331,9 @@ export class Truck {
       this.fuelLevel = Math.min(this.fuelLevel, this.fuelCapacity);
     }
     this.isOutOfFuel = this.fuelLevel <= 0;
+    this.iceSlipWarning =
+      (this.currentRoadSurface === 'ice' || this.currentTerrainMaterial === 'glacier_ice') &&
+      this.effectiveStats.iceGrip < 0.72;
   }
 
   /** Restores exact state from a persisted FleetTruckState (boot or physical swap). */
@@ -328,6 +346,8 @@ export class Truck {
     };
     this.wear = { ...fleet.wear };
     this.brakeHeat = 0;
+    this.engineHeat = 0;
+    this.engineTempC = 86;
     this.fuelLevel = Phaser.Math.Clamp(fleet.fuel, 0, this.fuelCapacity);
     this.isOutOfFuel = this.fuelLevel <= 0;
     this.setPosition(fleet.x, fleet.y, fleet.angle);
@@ -373,8 +393,31 @@ export class Truck {
    */
   public getEffectiveTotalGrip(): number {
     const stats = this.effectiveStats;
+    const tireWearFactor = Phaser.Math.Linear(0.78, 1.0, Phaser.Math.Clamp(this.wear.tires / 100, 0, 1));
+    const emptyFactor = this.hasCoupledTrailer ? 1.0 : stats.emptyGripMult;
+
+    // Glacial Ice road or frozen glacier terrain: strictly demands studded tires or mounted snow chains
+    if (this.currentRoadSurface === 'ice' || this.currentTerrainMaterial === 'glacier_ice') {
+      const iceWeatherMult = this.isWeatherWet ? 0.92 : 1.0;
+      const iceGrip = stats.iceGrip * iceWeatherMult * emptyFactor * tireWearFactor;
+      return Phaser.Math.Clamp(iceGrip, 0.14, 0.96);
+    }
+
     let surfaceFactor: number;
-    if (this.roadGrip >= 0.92) {
+    if (this.currentRoadSurface === 'snow' || this.currentTerrainMaterial === 'snow') {
+      // Compacted snow road or snowfield: rewards winter tires, snow chains, or studded tires
+      surfaceFactor = Phaser.Math.Clamp(0.40 + 0.56 * stats.snowGrip, 0.36, 0.98);
+    } else if (this.currentRoadSurface === 'desert_sand') {
+      // Loose desert sand track: rewards All-Terrain and Off-Road Mud/Sand tires
+      surfaceFactor = Phaser.Math.Clamp(0.46 + 0.50 * stats.sandGrip, 0.42, 0.98);
+    } else if (
+      this.currentRoadSurface === 'offroad' &&
+      this.currentBiome === 'desert' &&
+      this.currentTerrainMaterial !== 'oasis'
+    ) {
+      // Deep off-road desert dunes: heavy drag unless equipped with off-road tires
+      surfaceFactor = Phaser.Math.Clamp(0.32 + 0.56 * stats.sandGrip, 0.30, 0.92);
+    } else if (this.roadGrip >= 0.92) {
       surfaceFactor = this.roadGrip * stats.asphaltGrip;
     } else if (this.roadGrip >= 0.62) {
       // Dirt road (base ~0.68): scaled by tire dirtGrip (highway 0.5 -> ~0.62, all_terrain 0.85 -> ~0.85, mud 1.0 -> ~0.95+)
@@ -387,9 +430,6 @@ export class Truck {
     const weatherFactor = this.isWeatherWet
       ? Phaser.Math.Clamp(this.surfaceGrip * stats.wetWinterGrip, 0.25, 0.98)
       : this.surfaceGrip;
-
-    const emptyFactor = this.hasCoupledTrailer ? 1.0 : stats.emptyGripMult;
-    const tireWearFactor = Phaser.Math.Linear(0.78, 1.0, Phaser.Math.Clamp(this.wear.tires / 100, 0, 1));
 
     return Phaser.Math.Clamp(surfaceFactor * weatherFactor * emptyFactor * tireWearFactor, 0.24, 1.05);
   }
@@ -407,6 +447,8 @@ export class Truck {
     this.damage = createCleanTruckDamage();
     this.wear = createCleanTruckWear();
     this.brakeHeat = 0;
+    this.engineHeat = 0;
+    this.engineTempC = 86;
     this.lastImpactEvent = null;
     this.lastLightsKey = '';
     if (this.lastChassisVisualTier !== 3) {
@@ -431,8 +473,11 @@ export class Truck {
       } else if (part === 'engine') {
         this.damage.engine = 100;
         this.wear.engine = 100;
+        this.engineHeat = Math.min(this.engineHeat, 0.25);
       } else if (part === 'radiator') {
         this.damage.radiator = 100;
+        this.engineHeat = 0;
+        this.engineTempC = 86;
       } else if (part === 'steering') {
         this.damage.steering = 100;
         this.damage.steerPull = 0;
@@ -478,6 +523,8 @@ export class Truck {
   public fuelLevel: number = 500;         // current fuel in tank
   public fuelWarningThreshold: number = 100; // liters below which the HUD warns (20%)
   public isOutOfFuel: boolean = false;
+  public engineState: EngineIgnitionState = 'on';
+  public isThrottleRequestedWhileOff: boolean = false;
   public isRefuelling: boolean = false;
   /** Smoothed instantaneous consumption readout in L/100km (or kWh/100km). */
   public instantFuelL100Km: number = 0;
@@ -504,7 +551,7 @@ export class Truck {
    * throttle load, engine upgrades, and engine/radiator damage.
    */
   private consumeFuel(distancePx: number, dtSec: number) {
-    if (this.fuelLevel <= 0) {
+    if (this.fuelLevel <= 0 || this.engineState !== 'on') {
       this.instantFuelL100Km = 0;
       return;
     }
@@ -762,7 +809,28 @@ export class Truck {
   public roadGrip: number = 1.0;
 
   public setRoadGrip(grip: number) {
-    this.roadGrip = Phaser.Math.Clamp(grip, 0.25, 1.0);
+    this.roadGrip = Phaser.Math.Clamp(grip, 0.16, 1.0);
+  }
+
+  /** Updates live road surface, world biome, and painted terrain material under the tractor. */
+  public setEnvironmentSurface(
+    surface: RoadSurface | 'offroad',
+    biome: WorldBiome,
+    paintedMaterial: string | null = null,
+  ) {
+    this.currentRoadSurface = surface;
+    this.currentBiome = biome;
+    this.currentTerrainMaterial = paintedMaterial;
+    this.iceSlipWarning =
+      (surface === 'ice' || paintedMaterial === 'glacier_ice') &&
+      this.effectiveStats.iceGrip < 0.72;
+  }
+
+  /** Applies an external crosswind lateral velocity impulse (e.g. Desert sandstorm gusts). */
+  public applyExternalLateralWind(dvLatPxS: number) {
+    if (Math.abs(this.vLong) < 18) return;
+    const cap = this.maxForwardSpeed * 0.35;
+    this.vLat = Phaser.Math.Clamp(this.vLat + dvLatPxS, -cap, cap);
   }
 
   /** Sets live terrain altitude (m) and signed longitudinal grade (+ uphill, - downhill). */
@@ -963,8 +1031,11 @@ export class Truck {
     }
 
     // 2. Throttle & Brake: Continuous Weighted Diesel Acceleration
-    // When out of fuel, the engine is off: throttle produces no torque (natural coasting instead).
-    const isThrottleActive = !this.isOutOfFuel && (keyUp || this.touchInput.throttle > 0.05);
+    // When engine is off/starting or out of fuel, throttle produces no torque (natural coasting instead).
+    const isEngineRunning = this.engineState === 'on' && !this.isOutOfFuel;
+    const rawThrottleInput = keyUp || this.touchInput.throttle > 0.05;
+    this.isThrottleRequestedWhileOff = !isEngineRunning && !this.isOutOfFuel && rawThrottleInput;
+    const isThrottleActive = isEngineRunning && rawThrottleInput;
     const isBrakeActive = keyDown || this.touchInput.brake > 0.05;
     const isHandbrake = keyHandbrake || this.touchInput.handbrake;
 
@@ -974,6 +1045,12 @@ export class Truck {
     const radiatorThermalScale =
       radiatorHp >= 55 ? 1.0 : Phaser.Math.Linear(0.76, 1.0, Phaser.Math.Clamp(radiatorHp / 55, 0, 1));
     const engineWearScale = Phaser.Math.Linear(0.76, 1.0, Phaser.Math.Clamp(this.wear.engine / 100, 0, 1));
+    // Desert extreme-heat engine thermal derate (mitigated by Desert Cooling Kit)
+    const overheatPowerScale =
+      this.engineHeat >= 0.80
+        ? Phaser.Math.Linear(1.0, 0.55, Phaser.Math.Clamp((this.engineHeat - 0.80) / 0.20, 0, 1))
+        : 1.0;
+
     const enginePowerScale =
       (engineHp <= 15
         ? 0.34
@@ -981,7 +1058,8 @@ export class Truck {
           ? 1.0
           : Phaser.Math.Linear(0.48, 1.0, (engineHp - 15) / 70)) *
       engineWearScale *
-      radiatorThermalScale;
+      radiatorThermalScale *
+      overheatPowerScale;
     const engineMaxSpeedScale =
       (engineHp <= 15
         ? 0.35
@@ -989,25 +1067,41 @@ export class Truck {
           ? 1.0
           : Phaser.Math.Linear(0.55, 1.0, (engineHp - 15) / 70)) *
       Phaser.Math.Linear(0.86, 1.0, Phaser.Math.Clamp(this.wear.engine / 100, 0, 1)) *
-      Phaser.Math.Linear(0.84, 1.0, Phaser.Math.Clamp(radiatorHp / 55, 0, 1));
+      Phaser.Math.Linear(0.84, 1.0, Phaser.Math.Clamp(radiatorHp / 55, 0, 1)) *
+      Phaser.Math.Linear(1.0, 0.78, Phaser.Math.Clamp((this.engineHeat - 0.78) / 0.22, 0, 1));
 
     const effectiveGrip = this.getEffectiveTotalGrip();
     const surfaceLoss = Math.max(0, 1 - Math.min(1, effectiveGrip));
     const activeLoadDrag = Math.max(this.trailerRollingDragFactor, this.rigidPayloadDragFactor);
     const rawTrailerDragLoss = Math.max(0, activeLoadDrag - 1);
     const trailerDragLoss = rawTrailerDragLoss * this.effectiveStats.heavyLoadDragScale;
-    const rollingMult = (1 + surfaceLoss * 2.2) * (1 + trailerDragLoss);
+    const isOffroadDesertSand =
+      this.currentRoadSurface === 'offroad' &&
+      this.currentBiome === 'desert' &&
+      this.currentTerrainMaterial !== 'oasis';
+    const sandDragMult = isOffroadDesertSand ? 1.42 - 0.30 * this.effectiveStats.sandGrip : 1.0;
+    const rollingMult = (1 + surfaceLoss * 2.2) * (1 + trailerDragLoss) * sandDragMult;
+    const chainsOnDryAsphalt =
+      Boolean(this.upgrades.snowChainsMounted) &&
+      (this.currentRoadSurface === 'asphalt' || this.currentRoadSurface === 'cobble');
+    const chainsSpeedCapMult = chainsOnDryAsphalt ? 0.64 : 1.0;
     const effectiveMaxFwd =
-      this.maxForwardSpeed * (1 - surfaceLoss * 0.45) * Math.max(0.65, 1 - trailerDragLoss * 0.35) * engineMaxSpeedScale;
+      this.maxForwardSpeed *
+      chainsSpeedCapMult *
+      (1 - surfaceLoss * 0.45) *
+      Math.max(0.65, 1 - trailerDragLoss * 0.35) *
+      engineMaxSpeedScale;
     const effectiveMaxRev =
       this.maxReverseSpeed * Math.max(0.75, 1 - trailerDragLoss * 0.25) * Math.max(0.45, engineMaxSpeedScale);
     const surfaceAccelScale =
       (1 - surfaceLoss * 0.32) * Math.max(0.55, 1 - trailerDragLoss * 0.45) * enginePowerScale;
     const coastDecel = 18 * rollingMult * dt;
-    // Wet/low-grip asphalt stretches stopping distances: scale brake force down with
-    // available grip (dry = 1.0, rain ~0.77, storm ~0.75). Applied to service and
-    // handbrake alike so a wet downhill cannot be stopped as quickly as on dry tarmac.
-    const brakeGripFactor = Phaser.Math.Linear(0.62, 1.0, Phaser.Math.Clamp(effectiveGrip, 0, 1));
+    // Wet/low-grip asphalt stretches stopping distances; glacial ice without chains stretches
+    // stopping distances dramatically (~3x). Keep >= 0.45 grip on the exact calibrated 0.62..1.0 curve.
+    const brakeGripFactor =
+      effectiveGrip < 0.45
+        ? Phaser.Math.Linear(0.22, 0.79, Phaser.Math.Clamp((effectiveGrip - 0.14) / 0.31, 0, 1))
+        : Phaser.Math.Linear(0.62, 1.0, Phaser.Math.Clamp(effectiveGrip, 0, 1));
     const effectiveBrake = this.getEffectiveBrakeForce() * brakeGripFactor;
 
     // Mountain slope gravity (positive grade = uphill pulling backward; negative grade = downhill pushing forward)
@@ -1090,8 +1184,8 @@ export class Truck {
       this.isBraking = true;
       const brakeMult = keyDown ? 1.0 : this.touchInput.brake;
 
-      if (!keyDown || this.isOutOfFuel) {
-        // Service foot brake pedal (Touch) OR S key when out of fuel (includes hill-hold when stopped):
+      if (!keyDown || !isEngineRunning) {
+        // Service foot brake pedal (Touch) OR S key when engine is off/out of fuel (includes hill-hold when stopped):
         if (this.vLong > 1.5) {
           this.vLong = Math.max(0, this.vLong - effectiveBrake * brakeMult * dt);
           serviceBrakeLoad = brakeMult;
@@ -1165,9 +1259,32 @@ export class Truck {
       const airflowCool = 0.08 + 0.1 * absSpeedNorm;
       this.brakeHeat = Math.max(0, this.brakeHeat - airflowCool * this.effectiveStats.brakeCoolRateMult * dt);
     }
+    // ---- Desert / Radiator Engine Thermal Model ----
+    const radHp = typeof this.damage.radiator === 'number' ? this.damage.radiator : 100;
+    const desertCoolingActive = Boolean(this.effectiveStats.desertCooling);
+    if (this.currentBiome === 'desert' || radHp < 60) {
+      const biomeHeatBase = this.currentBiome === 'desert' ? 1.0 : 0.35;
+      const radPenalty = radHp >= 75 ? 1.0 : 1.0 + ((75 - radHp) / 75) * 1.4;
+      const throttleDemand = this.engineState === 'on' ? (this.isAccelerating ? 1.0 : 0.12) : 0;
+      const uphillStress = this.terrainGrade > 0.01 ? 1 + this.terrainGrade * 6.5 : 1.0;
+      const loadStress = 0.8 + (activeLoadDrag - 1) * 1.35 + (this.hasCoupledTrailer ? 0.22 : 0);
+      const sandStress = isOffroadDesertSand ? 1.25 : 1.0;
+      const coolingKitHeatMult = desertCoolingActive ? 0.42 : 1.0;
+      const heatRate =
+        0.030 * biomeHeatBase * radPenalty * throttleDemand * uphillStress * loadStress * sandStress * coolingKitHeatMult;
+      const coolRate = (0.011 + 0.010 * absSpeedNorm) * (desertCoolingActive ? 1.55 : 1.0) * (this.isAccelerating ? 0.65 : 1.35);
+      this.engineHeat = Phaser.Math.Clamp(this.engineHeat + (heatRate - coolRate) * dt, 0, 1);
+    } else {
+      const coldBiomeBoost = this.currentBiome === 'snow' ? 1.7 : this.currentBiome === 'alpine' ? 1.25 : 1.0;
+      this.engineHeat = Math.max(0, this.engineHeat - (0.048 + 0.03 * absSpeedNorm) * coldBiomeBoost * dt);
+    }
+    const baseTempC = this.currentBiome === 'desert' ? 92 : this.currentBiome === 'snow' ? 78 : 86;
+    this.engineTempC = Math.round(Phaser.Math.Linear(baseTempC, 124, this.engineHeat));
+
     if (this.isAccelerating && absSpeedNorm > 0.05) {
-      const radiatorHp = typeof this.damage.radiator === 'number' ? this.damage.radiator : 100;
-      const overheatWearMult = radiatorHp >= 75 ? 1.0 : 1.0 + ((75 - radiatorHp) / 75) * 2.2;
+      const overheatWearMult =
+        (radHp >= 75 ? 1.0 : 1.0 + ((75 - radHp) / 75) * 2.2) *
+        (this.engineHeat >= 0.78 ? 2.4 : 1.0);
       this.wear.engine = Math.max(
         0,
         this.wear.engine - 0.025 * absSpeedNorm * this.effectiveStats.engineWearMult * overheatWearMult * dt,
@@ -1175,9 +1292,10 @@ export class Truck {
     }
     if (absSpeedNorm > 0.05) {
       const turnStress = 1 + Math.abs(this.currentSteerAngle) * 1.4;
+      const chainsAsphaltWearMult = chainsOnDryAsphalt ? 2.2 : 1.0;
       this.wear.tires = Math.max(
         0,
-        this.wear.tires - 0.03 * absSpeedNorm * turnStress * this.effectiveStats.tireWearMult * dt,
+        this.wear.tires - 0.03 * absSpeedNorm * turnStress * this.effectiveStats.tireWearMult * chainsAsphaltWearMult * dt,
       );
     }
 
@@ -1190,36 +1308,37 @@ export class Truck {
     const totalGrip = Math.min(1.0, effectiveGrip);
     const absSpeedPx = Math.abs(this.vLong);
     const wheelbase = this.wheelbase;
+    const isSevereIceSlip = totalGrip < 0.45;
 
-    // Low-speed maneuvering must stay crisp in the rain: while creeping/parking the
-    // wheels still bite, so the full wheel angle reaches the road. Only once the rig is
-    // rolling fast enough to actually slide does surface grip reduce steering authority.
-    const speedSteerBlend = Phaser.Math.SmoothStep(absSpeedPx, 36, 145); // 0 <= ~15 km/h, 1 at ~59 km/h
-    const highSpeedSteerAuthority = Phaser.Math.Clamp(
-      Phaser.Math.Linear(0.58, 1.0, totalGrip),
-      0.58,
-      1.0,
-    );
+    // Low-speed maneuvering stays crisp in rain; on severe ice without chains/studded tires,
+    // even moderate speeds suffer pronounced understeer and tail washout.
+    const speedSteerBlend = isSevereIceSlip
+      ? Phaser.Math.SmoothStep(absSpeedPx, 14, 95)
+      : Phaser.Math.SmoothStep(absSpeedPx, 36, 145);
+    const highSpeedSteerAuthority = isSevereIceSlip
+      ? Phaser.Math.Clamp(Phaser.Math.Linear(0.36, 0.76, (totalGrip - 0.14) / 0.31), 0.36, 0.76)
+      : Phaser.Math.Clamp(Phaser.Math.Linear(0.58, 1.0, totalGrip), 0.58, 1.0);
     const steerAuthority = Phaser.Math.Linear(1.0, highSpeedSteerAuthority, speedSteerBlend);
 
     const emptyStab = this.hasCoupledTrailer ? 1.0 : this.effectiveStats.emptyStabilityMult;
-    const gripLatDamping = Phaser.Math.Clamp(0.97 * totalGrip * emptyStab, 0.2, 0.99);
+    const dampFloor = isSevereIceSlip ? 0.06 : 0.2;
+    const gripLatDamping = Phaser.Math.Clamp(0.97 * totalGrip * emptyStab, dampFloor, 0.99);
     // Extra scrub only on low-grip surfaces while creeping, so a wet truck cannot
     // slide sideways during parking. Dry grip (totalGrip = 1) keeps the old value.
     const lowSpeedScrub = Phaser.Math.SmoothStep(absSpeedPx, 12, 70); // 0 stopped, 1 rolling
-    const lowSpeedGripGuard = (1 - totalGrip) * (1 - lowSpeedScrub);
-    const lateralDamping = Phaser.Math.Clamp(gripLatDamping + lowSpeedGripGuard * 0.8, 0.2, 0.995);
+    const lowSpeedGripGuard = (1 - totalGrip) * (1 - lowSpeedScrub) * (isSevereIceSlip ? 0.42 : 0.8);
+    const lateralDamping = Phaser.Math.Clamp(gripLatDamping + lowSpeedGripGuard, dampFloor, 0.995);
     // Framerate-independent slip decay (matches the old per-frame value at 60 fps)
     this.vLat *= Math.pow(1.0 - lateralDamping, dt * 60);
 
     // At speed on a low-grip surface the tail washes wide instead of following the
-    // wheel: bleed lateral velocity opposite the turn direction. Gated to zero while
-    // maneuvering slowly, so low-speed rain parking is never affected.
-    if (absSpeedPx > 34) {
+    // wheel: bleed lateral velocity opposite the turn direction.
+    const slipSpeedThreshold = isSevereIceSlip ? 16 : 34;
+    if (absSpeedPx > slipSpeedThreshold) {
       const yawDemand = (this.vLong / wheelbase) * Math.tan(this.currentSteerAngle);
-      const slipDrive = (1 - totalGrip) * speedSteerBlend;
+      const slipDrive = (1 - totalGrip) * speedSteerBlend * (isSevereIceSlip ? 1.85 : 1.0);
       this.vLat += -Math.sign(yawDemand) * absSpeedPx * 4.0 * slipDrive * dt;
-      const slipCap = this.maxForwardSpeed * 0.4;
+      const slipCap = this.maxForwardSpeed * (isSevereIceSlip ? 0.58 : 0.4);
       this.vLat = Phaser.Math.Clamp(this.vLat, -slipCap, slipCap);
     }
     if (Math.abs(this.vLat) < 0.1) this.vLat = 0;

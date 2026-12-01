@@ -7,6 +7,14 @@ import { SpriteRegistry } from '../systems/SpriteRegistry';
 import { DEALERSHIP_CATALOG, type DealershipId } from '../systems/TruckCatalog';
 import { getSchoolTruckSpec } from '../systems/SchoolTruckCatalog';
 import { IntersectionSystem } from '../systems/IntersectionSystem';
+import {
+  SPRITE_FLIP_PRESETS,
+  SPRITE_SHADOW_PRESETS,
+  SPRITE_TONE_PRESETS,
+  blendRgbTint,
+  readSpriteVisualStyle,
+  type RoofDetailId,
+} from '../systems/SpriteStylePresets';
 
 export interface FlatSurfaceTarget {
   ctx: CanvasRenderingContext2D;
@@ -72,6 +80,16 @@ export type WObjType =
   | 'log_pile'        // stacked timber logs at logging yard (solid)
   | 'rock_outcrop'    // alpine granite boulder formation (solid)
   | 'pine_tree'       // alpine conifer tree (small solid trunk)
+  | 'garden_bench'    // park bench / picnic table (variant: wood|stone|picnic)
+  | 'garden_fountain' // ornamental stone fountain (variant: round|octagonal)
+  | 'garden_playground' // children's playground (variant: classic|mini)
+  | 'garden_flowerbed'  // decorative flowerbed planter (variant: roses_rect|lavender_rect|mixed_round|sunflower_oval|spring_parterre)
+  | 'garden_tree'       // large ornamental park tree (variant: oak|jacaranda|willow|cherry|palm|cypress; solid trunk + overhead canopy)
+  | 'ferry_pedestrian_boarding' // covered pedestrian boarding terminal / gangway (variant: covered_pier|gangway)
+  | 'ferry_vehicle_ramp'        // drivable Ro-Ro vehicle loading bridge (variant: roro_heavy|roro_double)
+  | 'ferry_staging_area'        // drivable vehicle & truck waiting marshalling lanes (variant: trucks_4|mixed_6)
+  | 'mooring_bollard'           // marine ship mooring bollard(s) (variant: single|double|row)
+  | 'quay_fender'               // marine quay rubber tire / block fenders (variant: tires_strip|tires_cluster|rubber_block)
   | 'hub_sign'        // editable HUB neon/totem marker (params: hubId, name, badge, color, regionRadius, specialization?, description?)
   | 'static_truck'    // solid parked specialized truck (variant: school_rigid_4x2|tipper_6x4|flatbed_crane_6x2|concrete_mixer_8x4|american_longnose_6x4)
   | 'exam_dock'       // TEMP exam target platform (never serialized)
@@ -195,6 +213,8 @@ export const HUB_HQ_VARIANTS = [
   'hub_hq_industrial',
   'hub_hq_historic',
   'hub_hq_serra',
+  'hub_hq_arctic',
+  'hub_hq_desert',
 ] as const;
 
 export type HubHqVariant = (typeof HUB_HQ_VARIANTS)[number];
@@ -205,7 +225,9 @@ export function isHubHqVariant(variant?: string): variant is HubHqVariant {
     variant === 'hub_hq_shipyard' ||
     variant === 'hub_hq_industrial' ||
     variant === 'hub_hq_historic' ||
-    variant === 'hub_hq_serra'
+    variant === 'hub_hq_serra' ||
+    variant === 'hub_hq_arctic' ||
+    variant === 'hub_hq_desert'
   );
 }
 
@@ -218,6 +240,8 @@ const HUB_HQ_DEFAULTS: Record<
   hub_hq_industrial: { hubId: 'industrial', name: 'Zona Industrial Sul', color: '#facc15', colorHex: 0xfacc15 },
   hub_hq_historic: { hubId: 'historic', name: 'Centro Histórico', color: '#f472b6', colorHex: 0xf472b6 },
   hub_hq_serra: { hubId: 'serra', name: 'Serra dos Ventos', color: '#34d399', colorHex: 0x34d399 },
+  hub_hq_arctic: { hubId: 'arctic', name: 'Base Ártica — Pico Branco', color: '#38bdf8', colorHex: 0x38bdf8 },
+  hub_hq_desert: { hubId: 'desert', name: 'Oásis do Deserto', color: '#f59e0b', colorHex: 0xf59e0b },
 };
 
 function parseHexColorInt(hex: string | undefined, fallback: number): number {
@@ -296,6 +320,8 @@ const SOLID_TYPES = new Set<WObjType>([
   'wall', 'jersey_barrier', 'building', 'container_stack', 'silo',
   'gas_pump', 'air_water', 'price_sign', 'hub_sign', 'lamp', 'sign', 'traffic_light', 'roundabout',
   'dock_wall', 'wind_turbine', 'log_pile', 'rock_outcrop', 'pine_tree', 'static_truck', 'compound',
+  'garden_bench', 'garden_fountain', 'garden_playground', 'garden_tree',
+  'ferry_pedestrian_boarding', 'mooring_bollard', 'quay_fender',
 ]);
 
 /** Tipos desenhados na camada FLATS (sob os sólidos) — ver render(). */
@@ -319,6 +345,7 @@ const PAVED_SURFACE_TYPES = new Set<WObjType>([
   'pad_asphalt', 'parking_pad', 'parking_lot',
   'entrance', 'entrance_y', 'entrance_gas',
   'gas_canopy', 'dock', 'exam_dock', 'crosswalk',
+  'ferry_vehicle_ramp', 'ferry_staging_area',
 ]);
 
 function isFlatType(t: WObjType): boolean { return FLAT_TYPES.has(t); }
@@ -337,6 +364,14 @@ export const RESIDENTIAL_GARAGE_VARIANTS = new Set<string>([
   'apartment_2f',
   'apartment_4f',
   'apartment_10f',
+  'skyscraper_glass',
+  'skyscraper_artdeco',
+  'skyscraper_twin',
+  'skyscraper_helipad',
+  'downtown_office_midrise',
+  'downtown_commercial_block',
+  'downtown_apartments_2',
+  'downtown_office_modern',
 ]);
 
 /** Variantes urbanas/cívicas que suportam parque de estacionamento exterior integrado. */
@@ -346,6 +381,15 @@ export const EXTERIOR_PARKING_VARIANTS = new Set<string>([
   'apartment_2f',
   'apartment_4f',
   'apartment_10f',
+  'skyscraper_glass',
+  'skyscraper_artdeco',
+  'skyscraper_twin',
+  'skyscraper_helipad',
+  'downtown_office_midrise',
+  'downtown_commercial_block',
+  'downtown_apartments_2',
+  'downtown_office_modern',
+  'downtown_library',
   'villa_classic',
   'villa_modern',
   'supermarket',
@@ -409,7 +453,16 @@ export function getBuildingApronExtent(o: WorldObject): BuildingApronExtent {
     v === 'apartment_modern' ||
     v === 'apartment_2f' ||
     v === 'apartment_4f' ||
-    v === 'apartment_10f'
+    v === 'apartment_10f' ||
+    v === 'skyscraper_glass' ||
+    v === 'skyscraper_artdeco' ||
+    v === 'skyscraper_twin' ||
+    v === 'skyscraper_helipad' ||
+    v === 'downtown_office_midrise' ||
+    v === 'downtown_commercial_block' ||
+    v === 'downtown_apartments_2' ||
+    v === 'downtown_office_modern' ||
+    v === 'downtown_library'
   ) {
     if (hasGarage && hasParking) return { front: 158, side: 20, back: 8 };
     if (hasParking) return { front: 150, side: 18, back: 8 };
@@ -1379,11 +1432,22 @@ export class WorldObjects {
             bodies.push(this.scene.matter.add.circle(px, py, Math.min(part.w, part.h) * 0.225, {
               ...staticOpts, angle: pa,
             }) as unknown as MatterJS.BodyType);
-          } else if (part.type === 'pine_tree') {
+          } else if (part.type === 'pine_tree' || part.type === 'garden_tree') {
             // Apenas o tronco central é sólido (a copa passa por cima dos veículos)
-            bodies.push(this.scene.matter.add.circle(px, py, Math.max(7, Math.min(part.w, part.h) * 0.14), {
+            const trunkScale = part.type === 'garden_tree' ? 0.12 : 0.14;
+            bodies.push(this.scene.matter.add.circle(px, py, Math.max(7, Math.min(part.w, part.h) * trunkScale), {
               ...staticOpts,
-              label: 'obstacle_pine_tree',
+              label: `obstacle_${part.type}`,
+            }) as unknown as MatterJS.BodyType);
+          } else if (part.type === 'garden_fountain') {
+            bodies.push(this.scene.matter.add.circle(px, py, Math.max(14, Math.min(part.w, part.h) * 0.48), {
+              ...staticOpts,
+              label: 'obstacle_garden_fountain',
+            }) as unknown as MatterJS.BodyType);
+          } else if (part.type === 'mooring_bollard' && (part.variant ?? 'single') === 'single') {
+            bodies.push(this.scene.matter.add.circle(px, py, Math.max(6, Math.min(part.w, part.h) * 0.36), {
+              ...staticOpts,
+              label: 'obstacle_mooring_bollard',
             }) as unknown as MatterJS.BodyType);
           } else if (part.type === 'wind_turbine') {
             bodies.push(this.scene.matter.add.circle(px, py, Math.max(18, Math.min(part.w, part.h) * 0.22), {
@@ -1457,13 +1521,30 @@ export class WorldObjects {
           label: `obstacle_${o.type}`,
           collisionFilter: { category: COLLISION_CAT.GROUND_OBS, mask: COLLISION_MASK.GROUND_OBS },
         }) as unknown as MatterJS.BodyType;
-      } else if (o.type === 'pine_tree') {
+      } else if (o.type === 'pine_tree' || o.type === 'garden_tree') {
         // Only the narrow trunk is solid (canopy overhangs naturally above trucks)
-        body = this.scene.matter.add.circle(o.x, o.y, Math.max(7, Math.min(o.w, o.h) * 0.14), {
+        const trunkScale = o.type === 'garden_tree' ? 0.12 : 0.14;
+        body = this.scene.matter.add.circle(o.x, o.y, Math.max(7, Math.min(o.w, o.h) * trunkScale), {
           isStatic: true,
           friction: 0.8,
           restitution: 0.1,
           label: `obstacle_${o.type}`,
+          collisionFilter: { category: COLLISION_CAT.GROUND_OBS, mask: COLLISION_MASK.GROUND_OBS },
+        }) as unknown as MatterJS.BodyType;
+      } else if (o.type === 'garden_fountain') {
+        body = this.scene.matter.add.circle(o.x, o.y, Math.max(14, Math.min(o.w, o.h) * 0.48), {
+          isStatic: true,
+          friction: 0.85,
+          restitution: 0.1,
+          label: 'obstacle_garden_fountain',
+          collisionFilter: { category: COLLISION_CAT.GROUND_OBS, mask: COLLISION_MASK.GROUND_OBS },
+        }) as unknown as MatterJS.BodyType;
+      } else if (o.type === 'mooring_bollard' && (o.variant ?? 'single') === 'single') {
+        body = this.scene.matter.add.circle(o.x, o.y, Math.max(6, Math.min(o.w, o.h) * 0.36), {
+          isStatic: true,
+          friction: 0.9,
+          restitution: 0.1,
+          label: 'obstacle_mooring_bollard',
           collisionFilter: { category: COLLISION_CAT.GROUND_OBS, mask: COLLISION_MASK.GROUND_OBS },
         }) as unknown as MatterJS.BodyType;
       } else if (o.type === 'hub_sign') {
@@ -2729,17 +2810,29 @@ export class WorldObjects {
         entry.alpha += (targetAlpha - entry.alpha) * lerpK;
       }
 
+      const style = readSpriteVisualStyle(o.params);
+      const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+      const tonePreset = SPRITE_TONE_PRESETS[style.tone];
+      const finalTint = blendRgbTint(this.ambientTint, tonePreset.phaserTint);
+      const shPreset = style.shadow !== 'auto' ? SPRITE_SHADOW_PRESETS[style.shadow] : null;
+      const shOx = shPreset ? shPreset.offsetX : 10;
+      const shOy = shPreset ? shPreset.offsetY : 14;
+      const shAlphaMul = shPreset ? shPreset.alpha * 0.72 : 0.34;
+
       // Canopy roof spans cleanly across the pump deck core (never stretched across the entry/exit funnels)
       entry.shadow
-        .setPosition(core.cx + 10, core.cy + 14)
+        .setPosition(core.cx + shOx, core.cy + shOy)
         .setDisplaySize(core.roofW, core.roofH)
         .setRotation(core.frameAngle)
-        .setAlpha(entry.alpha * 0.34)
+        .setFlip(flipPreset.scaleX < 0, flipPreset.scaleY < 0)
+        .setAlpha(entry.alpha * shAlphaMul)
         .setVisible(true);
       entry.roof
         .setPosition(core.cx, core.cy)
         .setDisplaySize(core.roofW, core.roofH)
         .setRotation(core.frameAngle)
+        .setFlip(flipPreset.scaleX < 0, flipPreset.scaleY < 0)
+        .setTint(finalTint)
         .setAlpha(entry.alpha)
         .setVisible(true);
     };
@@ -2779,6 +2872,155 @@ export class WorldObjects {
    * ABOVE ground trucks & trailers (depth 13.9, below bridges at 16) so overhanging boughs
    * give unmistakable vertical height while ground shadows & solid trunks remain on the ground.
    */
+  /** Lazily generates and caches crisp top-down CanvasTextures for ornamental garden tree canopies. */
+  private ensureGardenTreeTexture(variant: string): string | null {
+    const key = `garden_canopy_${variant}`;
+    if (this.scene.textures.exists(key)) return key;
+
+    const size = 256;
+    const cx = size / 2;
+    const cy = size / 2;
+    const tex = this.scene.textures.createCanvas(key, size, size);
+    if (!tex) return null;
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, size, size);
+
+    // Deterministic pseudo-random helper for repeatable organic foliage clusters
+    const hash = (n: number) => {
+      const s = Math.sin(n * 127.1 + variant.charCodeAt(0) * 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    if (variant === 'palm') {
+      // Ornamental park palm: 11 long radiating arched feathery fronds
+      const fronds = 11;
+      for (let i = 0; i < fronds; i++) {
+        const a = (i / fronds) * Math.PI * 2 + (hash(i) - 0.5) * 0.16;
+        const len = 94 + hash(i + 31) * 20;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(a);
+        // Frond shadow
+        ctx.fillStyle = 'rgba(8, 28, 14, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(len * 0.52, 4, len * 0.52, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Leaflets along frond spine
+        for (let t = 0.18; t <= 0.96; t += 0.085) {
+          const lx = t * len;
+          const span = Math.sin(t * Math.PI) * 24;
+          ctx.fillStyle = t > 0.65 ? '#4c9a3e' : '#2f722c';
+          ctx.beginPath();
+          ctx.moveTo(lx, 0);
+          ctx.quadraticCurveTo(lx + 7, -span * 0.65, lx + 14, -span);
+          ctx.quadraticCurveTo(lx + 4, -span * 0.28, lx - 3, 0);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(lx, 0);
+          ctx.quadraticCurveTo(lx + 7, span * 0.65, lx + 14, span);
+          ctx.quadraticCurveTo(lx + 4, span * 0.28, lx - 3, 0);
+          ctx.fill();
+        }
+        // Central pale rib
+        ctx.strokeStyle = '#8cc760';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(len * 0.94, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Crown core + coconuts
+      ctx.fillStyle = '#4e331c';
+      for (let i = 0; i < 4; i++) {
+        const a = i * (Math.PI / 2) + 0.4;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * 9, cy + Math.sin(a) * 9, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#79b84a';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+      ctx.fill();
+      tex.refresh();
+      return key;
+    }
+
+    if (variant === 'cypress') {
+      // Mediterranean stone-pine / cypress: rich dense concentric evergreen crown
+      const rings: Array<{ r: number; col: string; spikes: number }> = [
+        { r: 108, col: '#122f22', spikes: 18 },
+        { r: 92, col: '#1c4732', spikes: 16 },
+        { r: 72, col: '#286043', spikes: 14 },
+        { r: 50, col: '#387d56', spikes: 12 },
+        { r: 28, col: '#54a06f', spikes: 10 },
+      ];
+      for (let ri = 0; ri < rings.length; ri++) {
+        const ring = rings[ri];
+        ctx.fillStyle = ring.col;
+        ctx.beginPath();
+        for (let i = 0; i < ring.spikes * 2; i++) {
+          const a = (i / (ring.spikes * 2)) * Math.PI * 2 + ri * 0.25;
+          const jitter = 0.9 + hash(ri * 41 + i) * 0.16;
+          const rad = (i % 2 === 0 ? ring.r : ring.r * 0.78) * jitter;
+          const px = cx - ri * 2.5 + Math.cos(a) * rad;
+          const py = cy - ri * 2.5 + Math.sin(a) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      tex.refresh();
+      return key;
+    }
+
+    // Lush clustered broadleaf canopies: jacaranda (purple), cherry (sakura pink), willow (weeping emerald-lime), oak fallback
+    const palettes: Record<string, [string, string, string, string, string]> = {
+      jacaranda: ['#3b2466', '#5b3c9e', '#7c5cd1', '#a78bfa', '#ddd6fe'],
+      cherry: ['#6b2747', '#b4487a', '#e37ba9', '#f9a8d4', '#fce7f3'],
+      willow: ['#1b4728', '#2c6e3b', '#4d9646', '#7ec152', '#b8e07c'],
+      oak: ['#183a20', '#25572c', '#367536', '#509441', '#7ab556'],
+    };
+    const pal = palettes[variant] ?? palettes.oak;
+
+    // Outer shadow-tinted base foliage lobes
+    const drawClusterLayer = (count: number, minDist: number, maxDist: number, minR: number, maxR: number, col: string, offsetX: number, offsetY: number, seedBase: number) => {
+      ctx.fillStyle = col;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + (hash(seedBase + i) - 0.5) * 0.55;
+        const d = minDist + hash(seedBase + i + 97) * (maxDist - minDist);
+        const rad = minR + hash(seedBase + i + 193) * (maxR - minR);
+        ctx.beginPath();
+        ctx.arc(cx + offsetX + Math.cos(a) * d, cy + offsetY + Math.sin(a) * d, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    drawClusterLayer(22, 42, 74, 24, 38, pal[0], 3, 4, 10);
+    drawClusterLayer(26, 26, 70, 20, 34, pal[1], 0, 1, 200);
+    drawClusterLayer(26, 12, 62, 16, 28, pal[2], -4, -4, 400);
+    drawClusterLayer(22, 6, 48, 12, 22, pal[3], -7, -7, 600);
+    // Sunlit blossom/leaf speckles on top-left
+    drawClusterLayer(34, 4, 60, 4, 9, pal[4], -9, -9, 800);
+
+    // Extra cascading weeping tendrils for willow
+    if (variant === 'willow') {
+      ctx.strokeStyle = 'rgba(146, 212, 106, 0.55)';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 30; i++) {
+        const a = (i / 30) * Math.PI * 2 + hash(i + 900) * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * 34, cy + Math.sin(a) * 34);
+        ctx.lineTo(cx + Math.cos(a) * (96 + hash(i + 940) * 18), cy + Math.sin(a) * (96 + hash(i + 940) * 18));
+        ctx.stroke();
+      }
+    }
+
+    tex.refresh();
+    return key;
+  }
+
   public renderPineCanopies(
     view: Phaser.Geom.Rectangle,
     focusX: number,
@@ -2794,7 +3036,16 @@ export class WorldObjects {
   ) {
     const hasP1 = SpriteRegistry.hasTexture(this.scene, 'prop_pine_alpine_1');
     const hasP2 = SpriteRegistry.hasTexture(this.scene, 'prop_pine_alpine_2');
-    if (!hasP1 && !hasP2) return;
+    const hasSnow1 = SpriteRegistry.hasTexture(this.scene, 'prop_pine_snow_1');
+    const hasSnow2 = SpriteRegistry.hasTexture(this.scene, 'prop_pine_snow_2');
+    const hasOasisPalms = SpriteRegistry.hasTexture(this.scene, 'prop_desert_oasis_palms');
+    const hasD1 = SpriteRegistry.hasTexture(this.scene, 'prop_tree_deciduous_1');
+    const hasD2 = SpriteRegistry.hasTexture(this.scene, 'prop_tree_deciduous_2');
+    const hasJacaranda = SpriteRegistry.hasTexture(this.scene, 'prop_tree_jacaranda');
+    const hasWillow = SpriteRegistry.hasTexture(this.scene, 'prop_tree_willow');
+    const hasCherry = SpriteRegistry.hasTexture(this.scene, 'prop_tree_cherry');
+    const hasPalm = SpriteRegistry.hasTexture(this.scene, 'prop_tree_palm');
+    const hasCypress = SpriteRegistry.hasTexture(this.scene, 'prop_tree_cypress');
 
     const x0 = Math.floor((view.x - margin) / OBJ_CELL), x1 = Math.floor((view.x + view.width + margin) / OBJ_CELL);
     const y0 = Math.floor((view.y - margin) / OBJ_CELL), y1 = Math.floor((view.y + view.height + margin) / OBJ_CELL);
@@ -2811,15 +3062,42 @@ export class WorldObjects {
     const swayPx = isEditorMode ? 0 : Phaser.Math.Clamp(1.4 + windNorm * 1.3 + rainIntensity * 0.75, 0, 3.4);
     const rotAmp = isEditorMode ? 0 : Phaser.Math.Clamp(0.024 + windNorm * 0.024 + rainIntensity * 0.016, 0, 0.068);
 
-    const updatePine = (o: WorldObject) => {
+    const resolveCanopyTexKey = (o: WorldObject, idHash: number): string | null => {
+      if (o.type === 'pine_tree') {
+        if (o.variant === 'snow' && (hasSnow1 || hasSnow2)) {
+          return hasSnow1 && hasSnow2
+            ? (idHash % 2 === 0 ? 'prop_pine_snow_1' : 'prop_pine_snow_2')
+            : (hasSnow1 ? 'prop_pine_snow_1' : 'prop_pine_snow_2');
+        }
+        if (!hasP1 && !hasP2) return null;
+        return hasP1 && hasP2
+          ? (idHash % 2 === 0 ? 'prop_pine_alpine_1' : 'prop_pine_alpine_2')
+          : (hasP1 ? 'prop_pine_alpine_1' : 'prop_pine_alpine_2');
+      }
+      // garden_tree ornamental species — prefer detailed RGBA sprites, fallback to procedural canopy
+      const variant = o.variant ?? 'oak';
+      if (variant === 'oasis_palms' && hasOasisPalms) return 'prop_desert_oasis_palms';
+      if (variant === 'oak' && (hasD1 || hasD2)) {
+        return hasD1 && hasD2
+          ? (idHash % 2 === 0 ? 'prop_tree_deciduous_1' : 'prop_tree_deciduous_2')
+          : (hasD1 ? 'prop_tree_deciduous_1' : 'prop_tree_deciduous_2');
+      }
+      if (variant === 'jacaranda' && hasJacaranda) return 'prop_tree_jacaranda';
+      if (variant === 'willow' && hasWillow) return 'prop_tree_willow';
+      if (variant === 'cherry' && hasCherry) return 'prop_tree_cherry';
+      if (variant === 'palm' && hasPalm) return 'prop_tree_palm';
+      if (variant === 'cypress' && hasCypress) return 'prop_tree_cypress';
+      return this.ensureGardenTreeTexture(variant);
+    };
+
+    const updateCanopy = (o: WorldObject) => {
       if (seen.has(o.id)) return;
+      const idHash = Math.abs(o.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 19));
+      const texKey = resolveCanopyTexKey(o, idHash);
+      if (!texKey) return;
       seen.add(o.id);
 
-      const idHash = Math.abs(o.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 19));
-      const texKey = hasP1 && hasP2
-        ? (idHash % 2 === 0 ? 'prop_pine_alpine_1' : 'prop_pine_alpine_2')
-        : (hasP1 ? 'prop_pine_alpine_1' : 'prop_pine_alpine_2');
-      const canopySize = Math.max(o.w, o.h) * 1.18;
+      const canopySize = Math.max(o.w, o.h) * (o.type === 'garden_tree' ? 1.12 : 1.18);
       const baseRot = o.angle + ((idHash % 360) * Math.PI) / 180;
 
       // Deterministic spatially-phased breeze & gust wave (keeps crowns anchored over their trunks)
@@ -2845,7 +3123,7 @@ export class WorldObjects {
       // the cab itself slides directly beneath the boughs so the player never loses orientation.
       let targetAlpha = 1.0;
       if (isEditorMode) {
-        targetAlpha = 0.84;
+        targetAlpha = 0.86;
       } else {
         const d = Math.hypot(focusX - o.x, focusY - o.y);
         if (d < canopySize * 0.44) {
@@ -2865,14 +3143,24 @@ export class WorldObjects {
         entry = { canopy, alpha: targetAlpha };
         this.pineCanopySprites.set(o.id, entry);
       } else {
+        if (entry.canopy.texture.key !== texKey) {
+          entry.canopy.setTexture(texKey);
+        }
         entry.alpha += (targetAlpha - entry.alpha) * lerpK;
       }
+
+      const style = readSpriteVisualStyle(o.params);
+      const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+      const tonePreset = SPRITE_TONE_PRESETS[style.tone];
+      const finalTint = blendRgbTint(this.ambientTint, tonePreset.phaserTint);
 
       const drawSize = canopySize * sizeScale;
       entry.canopy
         .setPosition(ox, oy)
         .setDisplaySize(drawSize, drawSize)
         .setRotation(rot)
+        .setFlip(flipPreset.scaleX < 0, flipPreset.scaleY < 0)
+        .setTint(finalTint)
         .setAlpha(entry.alpha)
         .setVisible(true);
     };
@@ -2882,17 +3170,17 @@ export class WorldObjects {
         const list = this.grid.get(`${cx}_${cy}`);
         if (!list) continue;
         for (const o of list) {
-          if (o.type === 'pine_tree') {
-            updatePine(o);
+          if (o.type === 'pine_tree' || o.type === 'garden_tree') {
+            updateCanopy(o);
           } else if (o.type === 'compound') {
             const parts = compoundParts(o);
             for (let i = 0; i < parts.length; i++) {
-              if (parts[i].type !== 'pine_tree') continue;
+              if (parts[i].type !== 'pine_tree' && parts[i].type !== 'garden_tree') continue;
               const p = compoundPartWorldObject(o, i);
               if (!p) continue;
               if (p.x + margin < view.x || p.x - margin > view.x + view.width) continue;
               if (p.y + margin < view.y || p.y - margin > view.y + view.height) continue;
-              updatePine(p);
+              updateCanopy(p);
             }
           }
         }
@@ -4366,6 +4654,10 @@ export class WorldObjects {
     autoRotateTall: boolean,
   ) {
     const ctx = solidTex.ctx;
+    const style = readSpriteVisualStyle(o.params);
+    const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+    const tonePreset = SPRITE_TONE_PRESETS[style.tone];
+
     ctx.save();
     ctx.translate(o.x, o.y);
     if (o.angle !== 0) ctx.rotate(o.angle);
@@ -4378,13 +4670,36 @@ export class WorldObjects {
       drawH = o.w;
     }
 
-    // Consistent SE silhouette drop shadow scaled to architectural height
-    if (o.variant === 'crop_field' || o.variant === 'crop_wheat') {
+    // Consistent SE silhouette drop shadow scaled to architectural height (or user shadow override)
+    if (style.shadow !== 'auto') {
+      const sh = SPRITE_SHADOW_PRESETS[style.shadow];
+      ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
+      ctx.shadowBlur = sh.blur;
+      ctx.shadowOffsetX = sh.offsetX;
+      ctx.shadowOffsetY = sh.offsetY;
+    } else if (o.variant === 'crop_field' || o.variant === 'crop_wheat') {
       ctx.shadowColor = 'rgba(0, 0, 0, 0)';
       ctx.shadowBlur = 0;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 0;
-    } else if (o.variant === 'apartment_10f') {
+    } else if (
+      o.variant === 'skyscraper_glass' ||
+      o.variant === 'skyscraper_artdeco' ||
+      o.variant === 'skyscraper_twin' ||
+      o.variant === 'skyscraper_helipad'
+    ) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.56)';
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetX = 20;
+      ctx.shadowOffsetY = 24;
+    } else if (
+      o.variant === 'apartment_10f' ||
+      o.variant === 'downtown_office_midrise' ||
+      o.variant === 'downtown_commercial_block' ||
+      o.variant === 'downtown_apartments_2' ||
+      o.variant === 'downtown_office_modern' ||
+      o.variant === 'downtown_library'
+    ) {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.50)';
       ctx.shadowBlur = 18;
       ctx.shadowOffsetX = 14;
@@ -4400,7 +4715,276 @@ export class WorldObjects {
       ctx.shadowOffsetX = 6;
       ctx.shadowOffsetY = 8;
     }
+
+    ctx.save();
+    if (tonePreset.canvasFilter !== 'none') {
+      ctx.filter = tonePreset.canvasFilter;
+    }
+    if (flipPreset.scaleX !== 1 || flipPreset.scaleY !== 1) {
+      ctx.scale(flipPreset.scaleX, flipPreset.scaleY);
+    }
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+
+    if (style.roofDetail !== 'none') {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0)';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      this.drawRoofDetailOverlay(ctx, drawW, drawH, style.roofDetail, o.id);
+    }
+
+    ctx.restore();
+    solidTex.markUsed();
+  }
+
+  /**
+   * Draws optional procedural rooftop detail overlays (solar array, rooftop garden,
+   * helipad, comms antennas, or weathering) cleanly baked into static Canvas2D chunks.
+   */
+  private drawRoofDetailOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    detail: RoofDetailId,
+    id: string,
+  ): void {
+    const minSide = Math.min(w, h);
+    if (minSide < 42) return;
+    const hash = Math.abs(id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7));
+
+    ctx.save();
+    if (detail === 'solar') {
+      const marginX = Math.max(12, w * 0.16);
+      const marginY = Math.max(12, h * 0.16);
+      const areaW = Math.max(24, w - marginX * 2);
+      const areaH = Math.max(24, h - marginY * 2);
+      const cols = Math.max(2, Math.min(5, Math.floor(areaW / 32)));
+      const rows = Math.max(2, Math.min(4, Math.floor(areaH / 26)));
+      const gap = 4;
+      const pw = (areaW - gap * (cols - 1)) / cols;
+      const ph = (areaH - gap * (rows - 1)) / rows;
+      const startX = -areaW / 2;
+      const startY = -areaH / 2;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const px = startX + c * (pw + gap);
+          const py = startY + r * (ph + gap);
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
+          ctx.fillRect(px + 2, py + 2.5, pw, ph);
+          ctx.fillStyle = '#0f274a';
+          ctx.fillRect(px, py, pw, ph);
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 1.1;
+          ctx.strokeRect(px, py, pw, ph);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(px + pw * 0.5, py);
+          ctx.lineTo(px + pw * 0.5, py + ph);
+          ctx.moveTo(px, py + ph * 0.5);
+          ctx.lineTo(px + pw, py + ph * 0.5);
+          ctx.stroke();
+          // Subtle glass sheen
+          ctx.fillStyle = 'rgba(125, 211, 252, 0.14)';
+          ctx.fillRect(px + 1, py + 1, pw - 2, ph * 0.34);
+        }
+      }
+    } else if (detail === 'garden') {
+      const gw = w * 0.62;
+      const gh = h * 0.62;
+      // Timber/stone planter border
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.fillRect(-gw / 2 + 2, -gh / 2 + 2, gw, gh);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-gw / 2, -gh / 2, gw, gh);
+      // Lush turf bed
+      const pad = Math.max(4, Math.min(8, minSide * 0.04));
+      ctx.fillStyle = '#2d6a3e';
+      ctx.fillRect(-gw / 2 + pad, -gh / 2 + pad, gw - pad * 2, gh - pad * 2);
+      // Paved cross-path
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-gw / 2 + pad, -3.5, gw - pad * 2, 7);
+      ctx.fillRect(-3.5, -gh / 2 + pad, 7, gh - pad * 2);
+      // Ornamental shrubs in quadrants
+      const qx = (gw - pad * 2) * 0.26;
+      const qy = (gh - pad * 2) * 0.26;
+      const sr = Math.max(5, Math.min(13, minSide * 0.065));
+      for (const [sx, sy] of [
+        [-qx, -qy],
+        [qx, -qy],
+        [-qx, qy],
+        [qx, qy],
+      ]) {
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.28)';
+        ctx.beginPath();
+        ctx.arc(sx + 2, sy + 2.5, sr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#15803d';
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#4ade80';
+        ctx.beginPath();
+        ctx.arc(sx - sr * 0.22, sy - sr * 0.22, sr * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (detail === 'helipad') {
+      const r = Math.max(18, Math.min(48, minSide * 0.27));
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+      ctx.beginPath();
+      ctx.arc(2.5, 3, r + 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = Math.max(2.2, r * 0.11);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      // Bold white "H"
+      const hw = r * 0.44;
+      const hh = r * 0.54;
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = Math.max(2.6, r * 0.14);
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(-hw, -hh);
+      ctx.lineTo(-hw, hh);
+      ctx.moveTo(hw, -hh);
+      ctx.lineTo(hw, hh);
+      ctx.moveTo(-hw, 0);
+      ctx.lineTo(hw, 0);
+      ctx.stroke();
+      // 4 perimeter beacon lights
+      for (const a of [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75]) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * (r + 0.5), Math.sin(a) * (r + 0.5), 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (detail === 'antennas') {
+      // Corner red aviation warning lights + central comms mast & satellite dishes
+      const cx = w * 0.36;
+      const cy = h * 0.36;
+      for (const [bx, by] of [
+        [-cx, -cy],
+        [cx, -cy],
+        [-cx, cy],
+        [cx, cy],
+      ]) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.38)';
+        ctx.beginPath();
+        ctx.arc(bx, by, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(bx, by, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Lattice mast shadow & steel cross
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(18, 22);
+      ctx.stroke();
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(-10, -10, 20, 20);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-10, -10, 20, 20);
+      ctx.beginPath();
+      ctx.moveTo(-10, -10);
+      ctx.lineTo(10, 10);
+      ctx.moveTo(10, -10);
+      ctx.lineTo(-10, 10);
+      ctx.stroke();
+      // Satellite dish beside mast
+      const dx = (hash % 2 === 0 ? 1 : -1) * Math.min(24, w * 0.16);
+      const dy = -Math.min(18, h * 0.14);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(dx, dy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (detail === 'weathered') {
+      // Subtle roof grime, rainwater patina & parapet darkening
+      const grad = ctx.createRadialGradient(
+        ((hash % 5) - 2) * w * 0.08,
+        (((hash >> 3) % 5) - 2) * h * 0.08,
+        minSide * 0.06,
+        0,
+        0,
+        Math.max(w, h) * 0.65,
+      );
+      grad.addColorStop(0, 'rgba(28, 25, 23, 0.24)');
+      grad.addColorStop(0.55, 'rgba(41, 37, 36, 0.10)');
+      grad.addColorStop(1, 'rgba(15, 23, 42, 0.26)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-w * 0.44, -h * 0.44, w * 0.88, h * 0.88);
+    }
+    ctx.restore();
+  }
+
+  private drawTexturedProp(
+    solidTex: SolidSpriteTarget,
+    o: WorldObject,
+    img: HTMLImageElement | HTMLCanvasElement,
+    shadow: 'none' | 'low' | 'medium' = 'low',
+    drawW = o.w,
+    drawH = o.h,
+    repeatX = false,
+  ) {
+    const ctx = solidTex.ctx;
+    const style = readSpriteVisualStyle(o.params);
+    const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+    const tonePreset = SPRITE_TONE_PRESETS[style.tone];
+
+    ctx.save();
+    ctx.translate(o.x, o.y);
+    if (o.angle !== 0) ctx.rotate(o.angle);
+    if (style.shadow !== 'auto') {
+      const sh = SPRITE_SHADOW_PRESETS[style.shadow];
+      ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
+      ctx.shadowBlur = sh.blur;
+      ctx.shadowOffsetX = sh.offsetX;
+      ctx.shadowOffsetY = sh.offsetY;
+    } else if (shadow === 'medium') {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 4;
+      ctx.shadowOffsetY = 5;
+    } else if (shadow === 'low') {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.30)';
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 2.5;
+      ctx.shadowOffsetY = 3.5;
+    }
+    if (tonePreset.canvasFilter !== 'none') {
+      ctx.filter = tonePreset.canvasFilter;
+    }
+    if (flipPreset.scaleX !== 1 || flipPreset.scaleY !== 1) {
+      ctx.scale(flipPreset.scaleX, flipPreset.scaleY);
+    }
+    if (repeatX && img.width > 0 && img.height > 0 && drawH > 0) {
+      const natAspect = img.width / img.height;
+      const tiles = Math.max(1, Math.round((drawW / drawH) / natAspect));
+      const tileW = drawW / tiles;
+      for (let i = 0; i < tiles; i++) {
+        ctx.drawImage(img, -drawW / 2 + i * tileW, -drawH / 2, tileW, drawH);
+      }
+    } else {
+      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    }
     ctx.restore();
     solidTex.markUsed();
   }
@@ -5617,6 +6201,15 @@ export class WorldObjects {
               o.variant === 'apartment_2f' ||
               o.variant === 'apartment_4f' ||
               o.variant === 'apartment_10f' ||
+              o.variant === 'skyscraper_glass' ||
+              o.variant === 'skyscraper_artdeco' ||
+              o.variant === 'skyscraper_twin' ||
+              o.variant === 'skyscraper_helipad' ||
+              o.variant === 'downtown_office_midrise' ||
+              o.variant === 'downtown_commercial_block' ||
+              o.variant === 'downtown_apartments_2' ||
+              o.variant === 'downtown_office_modern' ||
+              o.variant === 'downtown_library' ||
               o.variant === 'fire_station' ||
               o.variant === 'police_station' ||
               o.variant === 'hospital' ||
@@ -5628,6 +6221,7 @@ export class WorldObjects {
               o.variant === 'plaza_statue' ||
               o.variant === 'monument' ||
               o.variant === 'sea_pier' ||
+              o.variant === 'port_office' ||
               o.variant === 'farmhouse' ||
               o.variant === 'farm_pasture' ||
               o.variant === 'farm_crops' ||
@@ -6054,6 +6648,59 @@ export class WorldObjects {
             break;
           }
 
+          if (o.variant === 'port_office') {
+            // Casa / Gabinete de Apoio ao Porto & Bilheteira Ferry (marítimo branco/azul-marinho)
+            g.fillStyle(0x1e3a5f, 1);
+            g.fillRect(x0, y0, o.w, o.h);
+            // Cobertura técnica branca/cinza clara com rebordo azul-marinho
+            g.fillStyle(0xdbe6f0, 1);
+            g.fillRect(x0 + 6, y0 + 6, o.w - 12, o.h - 12);
+            g.lineStyle(2, 0x0284c7, 0.9);
+            g.strokeRect(x0 + 9, y0 + 9, o.w - 18, o.h - 18);
+            // Nervuras metálicas da cobertura
+            g.lineStyle(1, 0x94a3b8, 0.45);
+            for (let rx = x0 + 18; rx < x0 + o.w - 14; rx += 14) {
+              g.lineBetween(rx, y0 + 11, rx, y0 + o.h - 11);
+            }
+            // Torre / clarabóia envidraçada de controlo portuário (lado esquerdo)
+            const ctrlW = Math.min(54, o.w * 0.34);
+            const ctrlH = Math.min(44, o.h * 0.46);
+            const ctrlX = x0 + 16;
+            const ctrlY = y0 + 14;
+            g.fillStyle(0x0f2744, 1);
+            g.fillRoundedRect(ctrlX, ctrlY, ctrlW, ctrlH, 4);
+            g.fillStyle(0x38bdf8, 0.72);
+            g.fillRoundedRect(ctrlX + 4, ctrlY + 4, ctrlW - 8, ctrlH - 8, 3);
+            g.lineStyle(1.5, 0xe0f2fe, 0.8);
+            g.lineBetween(ctrlX + 6, ctrlY + ctrlH * 0.5, ctrlX + ctrlW - 6, ctrlY + ctrlH * 0.5);
+            // Domo de radar marítimo & antena VHF no topo direito
+            const radarX = x0 + o.w - 28;
+            const radarY = y0 + 26;
+            g.fillStyle(0x334155, 1);
+            g.fillCircle(radarX, radarY, 11);
+            g.fillStyle(0xf8fafc, 1);
+            g.fillCircle(radarX, radarY, 8.5);
+            g.lineStyle(1.5, 0x0284c7, 0.9);
+            g.lineBetween(radarX - 5, radarY, radarX + 5, radarY);
+            // Unidades AC / gerador portuário
+            g.fillStyle(0x475569, 1);
+            g.fillRect(x0 + o.w - 44, y0 + o.h - 36, 24, 15);
+            g.fillStyle(0x1e293b, 1);
+            g.fillCircle(x0 + o.w - 32, y0 + o.h - 28.5, 4.5);
+            // Pala frontal da bilheteira / atendimento ao público (+y)
+            const canW = Math.min(o.w * 0.64, 120);
+            g.fillStyle(0x0369a1, 1);
+            g.fillRect(o.x - canW / 2, y0 + o.h - 8, canW, 14);
+            g.fillStyle(0x38bdf8, 0.85);
+            g.fillRect(o.x - canW / 2 + 4, y0 + o.h - 4, canW - 8, 4);
+            // Faixa amarela de atendimento / check-in
+            g.fillStyle(0xfacc15, 0.95);
+            g.fillRect(o.x - canW / 2 + 12, y0 + o.h + 4, canW - 24, 2.5);
+            g.lineStyle(2, 0x0f172a, 0.95);
+            g.strokeRect(x0, y0, o.w, o.h);
+            break;
+          }
+
           // 'warehouse' (Edifício urbano padrão): terraço plano em betão/arenito com caixa de escadas e AC
           g.fillStyle(0x57534e, 1);
           g.fillRect(x0, y0, o.w, o.h);
@@ -6102,14 +6749,31 @@ export class WorldObjects {
 
           if (solidTex && containerBaseImg) {
             const [hexLit, hexDark] = CONTAINER_TINTS[o.variant ?? 'rust'] ?? CONTAINER_TINTS.rust;
+            const style = readSpriteVisualStyle(o.params);
+            const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+            const tonePreset = SPRITE_TONE_PRESETS[style.tone];
             const ctx = solidTex.ctx;
             ctx.save();
             ctx.translate(o.x, o.y);
             if (o.angle !== 0) ctx.rotate(o.angle);
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
-            ctx.shadowBlur = 7;
-            ctx.shadowOffsetX = 5;
-            ctx.shadowOffsetY = 6;
+            if (style.shadow !== 'auto') {
+              const sh = SPRITE_SHADOW_PRESETS[style.shadow];
+              ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
+              ctx.shadowBlur = sh.blur;
+              ctx.shadowOffsetX = sh.offsetX;
+              ctx.shadowOffsetY = sh.offsetY;
+            } else {
+              ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+              ctx.shadowBlur = 7;
+              ctx.shadowOffsetX = 5;
+              ctx.shadowOffsetY = 6;
+            }
+            if (tonePreset.canvasFilter !== 'none') {
+              ctx.filter = tonePreset.canvasFilter;
+            }
+            if (flipPreset.scaleX !== 1 || flipPreset.scaleY !== 1) {
+              ctx.scale(flipPreset.scaleX, flipPreset.scaleY);
+            }
 
             for (let i = 0; i < count; i++) {
               const tinted = this.getTintedContainerCanvas(containerBaseImg, i % 2 === 0 ? hexLit : hexDark);
@@ -6368,20 +7032,39 @@ export class WorldObjects {
           break;
         }
         case 'rock_outcrop': {
-          const rockImg = solidTex?.images.prop_rock_outcrop;
+          const rockImg =
+            o.variant === 'desert_cactus'
+              ? solidTex?.images.prop_desert_rock_cactus ?? solidTex?.images.prop_rock_outcrop
+              : solidTex?.images.prop_rock_outcrop;
           if (solidTex && rockImg) {
             const ctx = solidTex.ctx;
+            const style = readSpriteVisualStyle(o.params);
+            const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+            const tonePreset = SPRITE_TONE_PRESETS[style.tone];
             const idHash = o.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 13);
-            const flipX = (idHash & 1) === 0 ? 1 : -1;
-            const flipY = (idHash & 2) === 0 ? 1 : -1;
+            const autoFlipX = (idHash & 1) === 0 ? 1 : -1;
+            const autoFlipY = (idHash & 2) === 0 ? 1 : -1;
+            const flipX = style.flip !== 'none' ? flipPreset.scaleX : autoFlipX;
+            const flipY = style.flip !== 'none' ? flipPreset.scaleY : autoFlipY;
             ctx.save();
             ctx.translate(o.x, o.y);
             if (o.angle !== 0) ctx.rotate(o.angle);
+            if (style.shadow !== 'auto') {
+              const sh = SPRITE_SHADOW_PRESETS[style.shadow];
+              ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
+              ctx.shadowBlur = sh.blur;
+              ctx.shadowOffsetX = sh.offsetX;
+              ctx.shadowOffsetY = sh.offsetY;
+            } else {
+              ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+              ctx.shadowBlur = 8;
+              ctx.shadowOffsetX = 6;
+              ctx.shadowOffsetY = 8;
+            }
+            if (tonePreset.canvasFilter !== 'none') {
+              ctx.filter = tonePreset.canvasFilter;
+            }
             ctx.scale(flipX, flipY);
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-            ctx.shadowBlur = 8;
-            ctx.shadowOffsetX = 6;
-            ctx.shadowOffsetY = 8;
             ctx.drawImage(rockImg, -o.w * 0.56, -o.h * 0.56, o.w * 1.12, o.h * 1.12);
             ctx.restore();
             solidTex.markUsed();
@@ -6461,19 +7144,7 @@ export class WorldObjects {
         case 'gas_pump': {
           const pumpImg = solidTex?.images.prop_gas_pump;
           if (solidTex && pumpImg) {
-            const ctx = solidTex.ctx;
-            ctx.save();
-            ctx.translate(o.x, o.y);
-            if (o.angle !== 0) ctx.rotate(o.angle);
-            const drawW = o.w + 10;
-            const drawH = o.h + 10;
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-            ctx.shadowBlur = 7;
-            ctx.shadowOffsetX = 4;
-            ctx.shadowOffsetY = 5;
-            ctx.drawImage(pumpImg, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
-            ctx.restore();
-            solidTex.markUsed();
+            this.drawTexturedProp(solidTex, o, pumpImg, 'medium', o.w + 10, o.h + 10);
             break;
           }
           // Fallback vetorial: ilha realista com bombas duplas, lancil chanfrado amarelo/preto, pilaretes duplos,
@@ -6608,17 +7279,7 @@ export class WorldObjects {
         case 'price_sign': {
           const totemImg = solidTex?.images.prop_price_sign;
           if (solidTex && totemImg) {
-            const ctx = solidTex.ctx;
-            ctx.save();
-            ctx.translate(o.x, o.y);
-            if (o.angle !== 0) ctx.rotate(o.angle);
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
-            ctx.shadowBlur = 9;
-            ctx.shadowOffsetX = 5;
-            ctx.shadowOffsetY = 7;
-            ctx.drawImage(totemImg, -o.w * 0.5, -o.h * 0.5, o.w, o.h);
-            ctx.restore();
-            solidTex.markUsed();
+            this.drawTexturedProp(solidTex, o, totemImg, 'medium');
             break;
           }
           // Fallback vetorial: totem luminoso de preços do posto: soco em betão, moldura em alumínio escuro, cabeçalho esmeralda e dígitos LED
@@ -7140,17 +7801,7 @@ export class WorldObjects {
           const truckKey = SpriteRegistry.getStaticTruckKey(o.variant);
           const truckImg = truckKey ? solidTex?.images[truckKey] : undefined;
           if (truckImg && solidTex) {
-            const ctx = solidTex.ctx;
-            ctx.save();
-            ctx.translate(o.x, o.y);
-            if (o.angle !== 0) ctx.rotate(o.angle);
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-            ctx.shadowBlur = 8;
-            ctx.shadowOffsetX = 4;
-            ctx.shadowOffsetY = 6;
-            ctx.drawImage(truckImg, -o.w / 2, -o.h / 2, o.w, o.h);
-            ctx.restore();
-            solidTex.markUsed();
+            this.drawTexturedProp(solidTex, o, truckImg, 'medium');
             break;
           }
           // Procedural vector fallback if sprite is unavailable
@@ -7196,6 +7847,901 @@ export class WorldObjects {
           lens(o.y - 10, st.red, 0xff3b30);
           lens(o.y, st.amber, 0xffb020);
           lens(o.y + 10, st.green, 0x34d058);
+          break;
+        }
+        // ================================================================
+        // JARDIM (bancos, fontes, parque infantil, canteiros, árvores grandes)
+        // ================================================================
+        case 'garden_bench': {
+          const v = o.variant ?? 'wood';
+          const benchImg =
+            v === 'picnic'
+              ? solidTex?.images.prop_garden_bench_picnic
+              : v === 'stone'
+                ? solidTex?.images.prop_garden_bench_stone
+                : solidTex?.images.prop_garden_bench_wood;
+          if (solidTex && benchImg) {
+            this.drawTexturedProp(solidTex, o, benchImg, 'low');
+            break;
+          }
+          g.fillStyle(0x000000, 0.28);
+          g.fillRoundedRect(x0 + 3, y0 + 4, o.w, o.h, 3);
+          if (v === 'picnic') {
+            // Mesa de piquenique em madeira com 2 bancos laterais
+            const benchH = Math.max(6, o.h * 0.22);
+            const tableH = Math.max(12, o.h * 0.42);
+            const tableY = o.y - tableH / 2;
+            // Travessas de suporte inferiores
+            g.fillStyle(0x52341b, 1);
+            g.fillRect(x0 + o.w * 0.2, y0 + 2, 5, o.h - 4);
+            g.fillRect(x0 + o.w * 0.8 - 5, y0 + 2, 5, o.h - 4);
+            // Bancos superior e inferior
+            g.fillStyle(0xa1622e, 1);
+            g.fillRoundedRect(x0 + 2, y0, o.w - 4, benchH, 2);
+            g.fillRoundedRect(x0 + 2, y0 + o.h - benchH, o.w - 4, benchH, 2);
+            // Tampo central com tábuas
+            g.fillStyle(0xb9783e, 1);
+            g.fillRoundedRect(x0, tableY, o.w, tableH, 3);
+            g.lineStyle(1, 0x6b3e1b, 0.8);
+            g.lineBetween(x0 + 2, o.y - tableH * 0.16, x0 + o.w - 2, o.y - tableH * 0.16);
+            g.lineBetween(x0 + 2, o.y + tableH * 0.16, x0 + o.w - 2, o.y + tableH * 0.16);
+            g.lineStyle(1.4, 0x43240d, 0.9);
+            g.strokeRoundedRect(x0, tableY, o.w, tableH, 3);
+            g.strokeRoundedRect(x0 + 2, y0, o.w - 4, benchH, 2);
+            g.strokeRoundedRect(x0 + 2, y0 + o.h - benchH, o.w - 4, benchH, 2);
+          } else if (v === 'stone') {
+            // Banco de pedra calcária esculpida
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillRoundedRect(x0, y0, o.w, o.h, 3);
+            g.fillStyle(0xe2e8f0, 0.95);
+            g.fillRoundedRect(x0 + 2, y0 + 2, o.w - 4, o.h - 4, 2);
+            g.lineStyle(1.5, 0x94a3b8, 0.85);
+            g.strokeRect(x0 + 4, y0 + 3, o.w - 8, o.h - 6);
+            g.lineStyle(1.5, 0x475569, 0.9);
+            g.strokeRoundedRect(x0, y0, o.w, o.h, 3);
+          } else {
+            // Banco clássico de jardim em ripas de madeira com braços em ferro forjado
+            g.fillStyle(0x9a5b28, 1);
+            g.fillRoundedRect(x0 + 3, y0 + 1, o.w - 6, o.h - 2, 2);
+            // Encosto mais escuro (-y) + ripas do assento
+            g.fillStyle(0x78441b, 1);
+            g.fillRect(x0 + 3, y0 + 1, o.w - 6, o.h * 0.32);
+            g.lineStyle(1, 0x4c290e, 0.75);
+            g.lineBetween(x0 + 3, y0 + o.h * 0.36, x0 + o.w - 3, y0 + o.h * 0.36);
+            g.lineBetween(x0 + 3, y0 + o.h * 0.68, x0 + o.w - 3, y0 + o.h * 0.68);
+            // Apoios laterais em ferro fundido
+            g.fillStyle(0x1e293b, 1);
+            g.fillRoundedRect(x0, y0, 4.5, o.h, 1.5);
+            g.fillRoundedRect(x0 + o.w - 4.5, y0, 4.5, o.h, 1.5);
+          }
+          break;
+        }
+        case 'garden_fountain': {
+          const v = o.variant ?? 'round';
+          const r = Math.min(o.w, o.h) * 0.5;
+          const fountainImg =
+            v === 'octagonal'
+              ? solidTex?.images.prop_garden_fountain_octagonal
+              : solidTex?.images.prop_garden_fountain_round;
+          if (solidTex && fountainImg) {
+            const d = r * 2;
+            this.drawTexturedProp(solidTex, o, fountainImg, 'medium', d, d);
+            break;
+          }
+          if (v === 'octagonal') {
+            // Fonte monumental octogonal com 4 repuxos radiais
+            const drawOct = (cxp: number, cyp: number, rad: number) => {
+              g.beginPath();
+              for (let i = 0; i < 8; i++) {
+                const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+                const px = cxp + Math.cos(a) * rad;
+                const py = cyp + Math.sin(a) * rad;
+                if (i === 0) g.moveTo(px, py);
+                else g.lineTo(px, py);
+              }
+              g.closePath();
+            };
+            g.fillStyle(0x000000, 0.28);
+            drawOct(o.x + 5, o.y + 6, r);
+            g.fillPath();
+            // Degrau exterior de pedra
+            g.fillStyle(0x94a3b8, 1);
+            drawOct(o.x, o.y, r);
+            g.fillPath();
+            g.fillStyle(0xdbe3ec, 1);
+            drawOct(o.x, o.y, r * 0.90);
+            g.fillPath();
+            // Espelho de água azul-turquesa
+            g.fillStyle(0x0c7490, 1);
+            drawOct(o.x, o.y, r * 0.76);
+            g.fillPath();
+            g.fillStyle(0x22a8c2, 0.72);
+            g.fillCircle(o.x, o.y, r * 0.56);
+            // Ondas concêntricas e 4 jatos de água
+            g.lineStyle(1.6, 0xbae6fd, 0.65);
+            g.strokeCircle(o.x, o.y, r * 0.46);
+            g.strokeCircle(o.x, o.y, r * 0.60);
+            g.lineStyle(2.4, 0xe0f2fe, 0.85);
+            for (let i = 0; i < 4; i++) {
+              const a = (i * Math.PI) / 2 + Math.PI / 4;
+              g.lineBetween(
+                o.x + Math.cos(a) * (r * 0.22),
+                o.y + Math.sin(a) * (r * 0.22),
+                o.x + Math.cos(a) * (r * 0.58),
+                o.y + Math.sin(a) * (r * 0.58),
+              );
+              g.fillStyle(0xf0f9ff, 0.8);
+              g.fillCircle(o.x + Math.cos(a) * (r * 0.58), o.y + Math.sin(a) * (r * 0.58), 4.5);
+            }
+            // Pedestal central esculpido + pluma de espuma
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillCircle(o.x, o.y, r * 0.24);
+            g.lineStyle(2, 0x64748b, 0.9);
+            g.strokeCircle(o.x, o.y, r * 0.24);
+            g.fillStyle(0xf0f9ff, 0.92);
+            g.fillCircle(o.x, o.y, r * 0.11);
+            g.lineStyle(2, 0x475569, 0.85);
+            drawOct(o.x, o.y, r);
+            g.strokePath();
+          } else {
+            // Fonte circular clássica de jardim
+            g.fillStyle(0x000000, 0.28);
+            g.fillCircle(o.x + 4, o.y + 5, r);
+            g.fillStyle(0xb8c4d0, 1);
+            g.fillCircle(o.x, o.y, r);
+            g.fillStyle(0xe2e8f0, 1);
+            g.fillCircle(o.x, o.y, r * 0.90);
+            // Tanque de água
+            g.fillStyle(0x0e7490, 1);
+            g.fillCircle(o.x, o.y, r * 0.77);
+            g.fillStyle(0x38bdf8, 0.52);
+            g.fillCircle(o.x - r * 0.08, o.y - r * 0.08, r * 0.56);
+            // Anéis de ondulação
+            g.lineStyle(1.5, 0xbae6fd, 0.65);
+            g.strokeCircle(o.x, o.y, r * 0.44);
+            g.strokeCircle(o.x, o.y, r * 0.62);
+            // Taça central em pedra e espuma central
+            g.fillStyle(0xd1d5db, 1);
+            g.fillCircle(o.x, o.y, r * 0.26);
+            g.lineStyle(1.8, 0x64748b, 0.9);
+            g.strokeCircle(o.x, o.y, r * 0.26);
+            g.fillStyle(0xf8fafc, 0.94);
+            g.fillCircle(o.x, o.y, r * 0.12);
+            g.lineStyle(2, 0x475569, 0.85);
+            g.strokeCircle(o.x, o.y, r);
+          }
+          break;
+        }
+        case 'garden_playground': {
+          const v = o.variant ?? 'classic';
+          const pgImg =
+            v === 'mini'
+              ? solidTex?.images.prop_garden_playground_mini
+              : solidTex?.images.prop_garden_playground_classic;
+          if (solidTex && pgImg) {
+            this.drawTexturedProp(solidTex, o, pgImg, 'low');
+            break;
+          }
+          // Sombra e piso de segurança emborrachado/areia com rebordo em madeira
+          g.fillStyle(0x000000, 0.22);
+          g.fillRoundedRect(x0 + 4, y0 + 5, o.w, o.h, 10);
+          g.fillStyle(0x8b5a2b, 1);
+          g.fillRoundedRect(x0, y0, o.w, o.h, 10);
+          // Piso interior amortecedor (areia fina ou tartan laranja/azul)
+          g.fillStyle(v === 'mini' ? 0xd9c293 : 0xd4a373, 1);
+          g.fillRoundedRect(x0 + 5, y0 + 5, o.w - 10, o.h - 10, 7);
+          // Zona colorida sob os equipamentos
+          g.fillStyle(0x0284c7, 0.30);
+          g.fillRoundedRect(x0 + 12, y0 + 12, o.w * 0.44, o.h - 24, 6);
+          g.fillStyle(0xef4444, 0.22);
+          g.fillRoundedRect(x0 + o.w * 0.58, y0 + 12, o.w * 0.34, o.h - 24, 6);
+
+          if (v === 'mini') {
+            // Parque infantil compacto: escorrega azul, balancé e 2 molas coloridas
+            const tx = x0 + o.w * 0.28;
+            const ty = o.y;
+            // Plataforma e escorrega
+            g.fillStyle(0x2563eb, 1);
+            g.fillRect(tx + 8, ty - 7, o.w * 0.28, 14);
+            g.lineStyle(2, 0x93c5fd, 0.9);
+            g.strokeRect(tx + 8, ty - 7, o.w * 0.28, 14);
+            g.fillStyle(0xea580c, 1);
+            g.fillRoundedRect(tx - 14, ty - 14, 28, 28, 4);
+            g.lineStyle(2, 0x7c2d12, 0.9);
+            g.strokeRoundedRect(tx - 14, ty - 14, 28, 28, 4);
+            // Balancé (gangorra)
+            const sx = x0 + o.w * 0.76;
+            g.fillStyle(0xfacc15, 1);
+            g.fillRoundedRect(sx - 6, y0 + 18, 12, o.h - 36, 3);
+            g.fillStyle(0xdc2626, 1);
+            g.fillCircle(sx, y0 + 24, 5);
+            g.fillCircle(sx, y0 + o.h - 24, 5);
+            g.fillStyle(0x334155, 1);
+            g.fillRect(sx - 9, o.y - 2.5, 18, 5);
+          } else {
+            // Parque infantil completo: torre com telhado vermelho + escorrega amarelo + baloiços + carrossel
+            const towerX = x0 + o.w * 0.26;
+            const towerY = y0 + o.h * 0.42;
+            // Escorrega amarelo a sair da torre
+            g.fillStyle(0xf59e0b, 1);
+            g.fillRoundedRect(towerX + 14, towerY - 8, o.w * 0.24, 16, 4);
+            g.fillStyle(0xfde047, 0.8);
+            g.fillRect(towerX + 18, towerY - 4, o.w * 0.20, 8);
+            // Torre central com telhado piramidal vermelho
+            g.fillStyle(0x000000, 0.26);
+            g.fillRoundedRect(towerX - 18, towerY - 16, 40, 40, 5);
+            g.fillStyle(0xdc2626, 1);
+            g.fillRoundedRect(towerX - 20, towerY - 20, 40, 40, 4);
+            g.lineStyle(2, 0xfca5a5, 0.8);
+            g.lineBetween(towerX - 18, towerY - 18, towerX + 18, towerY + 18);
+            g.lineBetween(towerX + 18, towerY - 18, towerX - 18, towerY + 18);
+            g.fillStyle(0xfef08a, 1);
+            g.fillCircle(towerX, towerY, 5);
+
+            // Estrutura de baloiços (lado direito superior)
+            const swX = x0 + o.w * 0.74;
+            const swY = y0 + o.h * 0.30;
+            const swW = Math.min(68, o.w * 0.32);
+            g.lineStyle(3.5, 0x334155, 1);
+            g.lineBetween(swX - swW / 2, swY, swX + swW / 2, swY);
+            g.fillStyle(0x1e293b, 1);
+            g.fillCircle(swX - swW / 2, swY, 4.5);
+            g.fillCircle(swX + swW / 2, swY, 4.5);
+            // 2 assentos de baloiço
+            g.fillStyle(0x2563eb, 1);
+            g.fillRoundedRect(swX - swW * 0.28, swY - 5, 12, 10, 2);
+            g.fillStyle(0x16a34a, 1);
+            g.fillRoundedRect(swX + swW * 0.10, swY - 5, 12, 10, 2);
+
+            // Carrossel giratório (canto inferior esquerdo)
+            const mrX = x0 + o.w * 0.26;
+            const mrY = y0 + o.h * 0.78;
+            const mrR = Math.min(18, o.h * 0.14);
+            g.fillStyle(0x38bdf8, 1);
+            g.fillCircle(mrX, mrY, mrR);
+            g.lineStyle(2, 0xffffff, 0.9);
+            for (let i = 0; i < 4; i++) {
+              const a = (i * Math.PI) / 2;
+              g.lineBetween(mrX, mrY, mrX + Math.cos(a) * mrR, mrY + Math.sin(a) * mrR);
+            }
+            g.fillStyle(0xf43f5e, 1);
+            g.fillCircle(mrX, mrY, 4.5);
+
+            // Gangorra / balancé (canto inferior direito)
+            const ssX = x0 + o.w * 0.74;
+            const ssY = y0 + o.h * 0.76;
+            g.fillStyle(0x22c55e, 1);
+            g.fillRoundedRect(ssX - 28, ssY - 5, 56, 10, 3);
+            g.fillStyle(0xfacc15, 1);
+            g.fillCircle(ssX - 22, ssY, 4.5);
+            g.fillCircle(ssX + 22, ssY, 4.5);
+            g.fillStyle(0x334155, 1);
+            g.fillRect(ssX - 3, ssY - 8, 6, 16);
+          }
+          g.lineStyle(2, 0x5c3a1a, 0.9);
+          g.strokeRoundedRect(x0, y0, o.w, o.h, 10);
+          break;
+        }
+        case 'garden_flowerbed': {
+          const v = o.variant ?? 'roses_rect';
+          const fbImg =
+            v === 'lavender_rect'
+              ? solidTex?.images.prop_garden_flowerbed_lavender
+              : v === 'mixed_round'
+                ? solidTex?.images.prop_garden_flowerbed_mixed_round
+                : v === 'sunflower_oval'
+                  ? solidTex?.images.prop_garden_flowerbed_sunflower
+                  : v === 'spring_parterre'
+                    ? solidTex?.images.prop_garden_flowerbed_parterre
+                    : solidTex?.images.prop_garden_flowerbed_roses;
+          if (solidTex && fbImg) {
+            if (v === 'mixed_round') {
+              const d = Math.min(o.w, o.h);
+              this.drawTexturedProp(solidTex, o, fbImg, 'low', d, d);
+            } else {
+              this.drawTexturedProp(solidTex, o, fbImg, 'low');
+            }
+            break;
+          }
+          const idSeed = Math.abs(o.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7));
+          const prand = (n: number) => {
+            const s = Math.sin((idSeed + n) * 91.7) * 43758.5453;
+            return s - Math.floor(s);
+          };
+
+          if (v === 'mixed_round') {
+            // Canteiro circular de pedra calcária com anéis concêntricos de flores variadas
+            const r = Math.min(o.w, o.h) * 0.5;
+            g.fillStyle(0x000000, 0.22);
+            g.fillCircle(o.x + 3, o.y + 4, r);
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillCircle(o.x, o.y, r);
+            g.fillStyle(0x4b3320, 1);
+            g.fillCircle(o.x, o.y, r * 0.88);
+            // Folhagem verde de base
+            g.fillStyle(0x2d6a32, 0.95);
+            g.fillCircle(o.x, o.y, r * 0.80);
+            // Anel exterior: cravos/malmequeres dourados e brancos
+            const outerN = Math.max(12, Math.round(r * 0.45));
+            for (let i = 0; i < outerN; i++) {
+              const a = (i / outerN) * Math.PI * 2;
+              const fx = o.x + Math.cos(a) * (r * 0.66);
+              const fy = o.y + Math.sin(a) * (r * 0.66);
+              g.fillStyle(i % 2 === 0 ? 0xfacc15 : 0xf8fafc, 1);
+              g.fillCircle(fx, fy, Math.max(3, r * 0.095));
+              g.fillStyle(0xd97706, 1);
+              g.fillCircle(fx, fy, Math.max(1.3, r * 0.038));
+            }
+            // Anel intermédio: tulipas magenta e coral
+            const midN = Math.max(8, Math.round(r * 0.30));
+            for (let i = 0; i < midN; i++) {
+              const a = (i / midN) * Math.PI * 2 + 0.25;
+              const fx = o.x + Math.cos(a) * (r * 0.40);
+              const fy = o.y + Math.sin(a) * (r * 0.40);
+              g.fillStyle(i % 2 === 0 ? 0xec4899 : 0xf43f5e, 1);
+              g.fillCircle(fx, fy, Math.max(3.2, r * 0.105));
+            }
+            // Arbusto ornamental aparado ao centro
+            g.fillStyle(0x1f5c2e, 1);
+            g.fillCircle(o.x, o.y, r * 0.22);
+            g.fillStyle(0x4ade80, 0.65);
+            g.fillCircle(o.x - r * 0.05, o.y - r * 0.05, r * 0.12);
+            g.lineStyle(1.8, 0x64748b, 0.85);
+            g.strokeCircle(o.x, o.y, r);
+          } else if (v === 'sunflower_oval') {
+            // Canteiro oval de girassóis luminosos
+            const rx = o.w * 0.5;
+            const ry = o.h * 0.5;
+            g.fillStyle(0x000000, 0.22);
+            g.fillEllipse(o.x + 3, o.y + 4, o.w, o.h);
+            g.fillStyle(0x9a6b3e, 1);
+            g.fillEllipse(o.x, o.y, o.w, o.h);
+            g.fillStyle(0x422b18, 1);
+            g.fillEllipse(o.x, o.y, o.w - 8, o.h - 8);
+            g.fillStyle(0x2e6b2d, 0.95);
+            g.fillEllipse(o.x, o.y, o.w - 14, o.h - 14);
+            const count = Math.max(7, Math.round((o.w * o.h) / 520));
+            for (let i = 0; i < count; i++) {
+              const a = (i / count) * Math.PI * 2 + prand(i) * 0.4;
+              const d = 0.15 + prand(i + 40) * 0.60;
+              const fx = o.x + Math.cos(a) * (rx - 12) * d;
+              const fy = o.y + Math.sin(a) * (ry - 12) * d;
+              g.fillStyle(0x1e5222, 0.9);
+              g.fillCircle(fx + 2, fy + 2, 7.5);
+              g.fillStyle(0xfacc15, 1);
+              g.fillCircle(fx, fy, 6.2);
+              g.fillStyle(0xfde047, 1);
+              g.fillCircle(fx - 1, fy - 1, 4.5);
+              g.fillStyle(0x451a03, 1);
+              g.fillCircle(fx, fy, 2.7);
+            }
+            g.lineStyle(1.8, 0x5c3d1e, 0.85);
+            g.strokeEllipse(o.x, o.y, o.w, o.h);
+          } else if (v === 'spring_parterre') {
+            // Parterre clássico de jardim europeu: sebes geométricas + caminhos de gravilha + 4 quadrantes floridos
+            g.fillStyle(0x000000, 0.20);
+            g.fillRoundedRect(x0 + 3, y0 + 4, o.w, o.h, 8);
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillRoundedRect(x0, y0, o.w, o.h, 8);
+            // Gravilha clara nos caminhos em cruz
+            g.fillStyle(0xe5dec9, 1);
+            g.fillRoundedRect(x0 + 5, y0 + 5, o.w - 10, o.h - 10, 5);
+            const pad = 11;
+            const gap = 14;
+            const qw = (o.w - pad * 2 - gap) * 0.5;
+            const qh = (o.h - pad * 2 - gap) * 0.5;
+            const quadCols: Array<[number, number]> = [
+              [0xf43f5e, 0xfda4af], // rosas / tulipas
+              [0x8b5cf6, 0xc4b5fd], // alfazema / hortênsias
+              [0xf59e0b, 0xfde047], // calêndulas
+              [0x38bdf8, 0xe0f2fe], // hortênsias azuis
+            ];
+            for (let qi = 0; qi < 4; qi++) {
+              const qx = x0 + pad + (qi % 2) * (qw + gap);
+              const qy = y0 + pad + Math.floor(qi / 2) * (qh + gap);
+              // Sebe de buxo recortada
+              g.fillStyle(0x1f5d2c, 1);
+              g.fillRoundedRect(qx, qy, qw, qh, 4);
+              g.fillStyle(0x317a3b, 1);
+              g.fillRoundedRect(qx + 3, qy + 3, qw - 6, qh - 6, 3);
+              const [c1, c2] = quadCols[qi];
+              const nx = Math.max(2, Math.floor((qw - 12) / 13));
+              const ny = Math.max(2, Math.floor((qh - 12) / 13));
+              for (let iy = 0; iy < ny; iy++) {
+                for (let ix = 0; ix < nx; ix++) {
+                  const fx = qx + 8 + (nx > 1 ? (ix / (nx - 1)) * (qw - 16) : (qw - 16) * 0.5);
+                  const fy = qy + 8 + (ny > 1 ? (iy / (ny - 1)) * (qh - 16) : (qh - 16) * 0.5);
+                  g.fillStyle((ix + iy) % 2 === 0 ? c1 : c2, 1);
+                  g.fillCircle(fx, fy, 3.8);
+                }
+              }
+            }
+            // Centro circular ornamental
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillCircle(o.x, o.y, Math.min(12, Math.min(o.w, o.h) * 0.11));
+            g.fillStyle(0x226832, 1);
+            g.fillCircle(o.x, o.y, Math.min(8, Math.min(o.w, o.h) * 0.075));
+            g.lineStyle(1.8, 0x64748b, 0.85);
+            g.strokeRoundedRect(x0, y0, o.w, o.h, 8);
+          } else {
+            // Canteiro retangular em pedra: 'roses_rect' ou 'lavender_rect'
+            const isLavender = v === 'lavender_rect';
+            g.fillStyle(0x000000, 0.22);
+            g.fillRoundedRect(x0 + 3, y0 + 4, o.w, o.h, 6);
+            // Lancil de granito
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillRoundedRect(x0, y0, o.w, o.h, 6);
+            // Terra escura + base de folhagem
+            g.fillStyle(0x422c1b, 1);
+            g.fillRoundedRect(x0 + 4, y0 + 4, o.w - 8, o.h - 8, 4);
+            g.fillStyle(isLavender ? 0x3b6e52 : 0x245e2b, 1);
+            g.fillRoundedRect(x0 + 7, y0 + 7, o.w - 14, o.h - 14, 3);
+
+            if (isLavender) {
+              // Fileiras arrumadas de alfazema violeta e lilás
+              const rows = Math.max(2, Math.floor((o.h - 16) / 14));
+              const cols = Math.max(4, Math.floor((o.w - 16) / 11));
+              for (let rIdx = 0; rIdx < rows; rIdx++) {
+                const ry = y0 + 11 + (rows > 1 ? (rIdx / (rows - 1)) * (o.h - 22) : (o.h - 22) * 0.5);
+                for (let cIdx = 0; cIdx < cols; cIdx++) {
+                  const rx = x0 + 11 + (cols > 1 ? (cIdx / (cols - 1)) * (o.w - 22) : (o.w - 22) * 0.5);
+                  g.fillStyle((rIdx + cIdx) % 2 === 0 ? 0x7c3aed : 0xa78bfa, 1);
+                  g.fillEllipse(rx, ry, 8.5, 5.5);
+                  g.fillStyle(0xddd6fe, 0.85);
+                  g.fillCircle(rx - 1, ry - 1, 2.1);
+                }
+              }
+            } else {
+              // Canteiro de roseiras encarnadas, carmim e rosa suave
+              const cols = Math.max(4, Math.floor((o.w - 16) / 14));
+              const rows = Math.max(2, Math.floor((o.h - 16) / 14));
+              const rosePalette = [0xe11d48, 0xf43f5e, 0xfb7185, 0xfda4af, 0xbe123c];
+              for (let rIdx = 0; rIdx < rows; rIdx++) {
+                for (let cIdx = 0; cIdx < cols; cIdx++) {
+                  const n = rIdx * cols + cIdx;
+                  const rx = x0 + 12 + (cols > 1 ? (cIdx / (cols - 1)) * (o.w - 24) : (o.w - 24) * 0.5) + (prand(n) - 0.5) * 4;
+                  const ry = y0 + 12 + (rows > 1 ? (rIdx / (rows - 1)) * (o.h - 24) : (o.h - 24) * 0.5) + (prand(n + 50) - 0.5) * 4;
+                  g.fillStyle(0x1a4d22, 0.9);
+                  g.fillCircle(rx, ry, 6.2);
+                  g.fillStyle(rosePalette[n % rosePalette.length], 1);
+                  g.fillCircle(rx - 1, ry - 1, 4.1);
+                  g.fillStyle(0xffe4e6, 0.75);
+                  g.fillCircle(rx - 1.5, ry - 1.5, 1.5);
+                }
+              }
+            }
+            g.lineStyle(1.6, 0x64748b, 0.85);
+            g.strokeRoundedRect(x0, y0, o.w, o.h, 6);
+          }
+          break;
+        }
+        case 'garden_tree': {
+          // Árvore ornamental de grande porte: sombra no solo + caldeira de pedra + tronco sólido
+          // (a copa frondosa renderiza em depth 13.9 via renderPineCanopies com balanço do vento!)
+          const v = o.variant ?? 'oak';
+          const r = Math.min(o.w, o.h) * 0.5;
+          const trunkR = Math.max(8, Math.min(o.w, o.h) * 0.12);
+          // Sombra ampla da copa no solo
+          g.fillStyle(0x020617, 0.28);
+          g.fillCircle(o.x + 10, o.y + 12, r * 0.88);
+          // Pétalas caídas no chão em redor para jacarandás e cerejeiras
+          if (v === 'jacaranda' || v === 'cherry') {
+            const petalCol = v === 'jacaranda' ? 0xc4b5fd : 0xfbcfe8;
+            g.fillStyle(petalCol, 0.72);
+            for (let i = 0; i < 12; i++) {
+              const a = (i / 12) * Math.PI * 2 + 0.3;
+              const d = Math.max(trunkR * 1.75, 18) + 6 + (i % 3) * (r * 0.14);
+              g.fillCircle(o.x + Math.cos(a) * d, o.y + Math.sin(a) * d, 2.4);
+            }
+          }
+          const treeBaseImg = solidTex?.images.prop_garden_tree_base;
+          if (solidTex && treeBaseImg) {
+            const baseD = Math.max(trunkR * 3.8, 38);
+            this.drawTexturedProp(solidTex, o, treeBaseImg, 'none', baseD, baseD);
+            break;
+          }
+          // Fallback vetorial: caldeira / bordo decorativo em granito + tronco sólido central
+          const grateR = Math.max(trunkR * 1.75, 18);
+          g.fillStyle(0x94a3b8, 0.95);
+          g.fillCircle(o.x, o.y, grateR + 3);
+          g.fillStyle(0x4a321e, 1);
+          g.fillCircle(o.x, o.y, grateR);
+          g.fillStyle(0x020617, 0.25);
+          g.fillCircle(o.x + 3, o.y + 4, trunkR * 1.25);
+          g.fillStyle(0x4a2c17, 1);
+          g.fillCircle(o.x, o.y, trunkR);
+          g.fillStyle(0x6b4425, 1);
+          g.fillCircle(o.x - trunkR * 0.15, o.y - trunkR * 0.15, trunkR * 0.68);
+          break;
+        }
+        // ================================================================
+        // PORTO / FERRY (embarque peões, rampa Ro-Ro, espera camiões, pinos, pneus)
+        // ================================================================
+        case 'ferry_pedestrian_boarding': {
+          const v = o.variant ?? 'covered_pier';
+          const boardImg =
+            v === 'gangway'
+              ? solidTex?.images.prop_ferry_boarding_gangway
+              : solidTex?.images.prop_ferry_boarding_covered;
+          if (solidTex && boardImg) {
+            this.drawTexturedProp(solidTex, o, boardImg, 'medium');
+            break;
+          }
+          g.fillStyle(0x000000, 0.28);
+          g.fillRoundedRect(x0 + 5, y0 + 6, o.w, o.h, 6);
+          if (v === 'gangway') {
+            // Passadiço marítimo aberto em alumínio antiderrapante com corrimãos e bóia salva-vidas
+            g.fillStyle(0x475569, 1);
+            g.fillRect(x0, y0, o.w, o.h);
+            g.fillStyle(0x94a3b8, 1);
+            g.fillRect(x0 + 5, y0 + 3, o.w - 10, o.h - 6);
+            // Degraus / placas transversais antiderrapantes
+            g.lineStyle(1.4, 0x334155, 0.55);
+            for (let gx = x0 + 12; gx < x0 + o.w - 10; gx += 10) {
+              g.lineBetween(gx, y0 + 4, gx, y0 + o.h - 4);
+            }
+            // Abas metálicas articuladas nas extremidades (terra e barco)
+            g.fillStyle(0xfacc15, 0.95);
+            g.fillRect(x0, y0 + 2, 7, o.h - 4);
+            g.fillRect(x0 + o.w - 7, y0 + 2, 7, o.h - 4);
+            // Corrimãos de segurança laterais
+            g.lineStyle(3, 0xe2e8f0, 1);
+            g.lineBetween(x0 + 2, y0 + 2, x0 + o.w - 2, y0 + 2);
+            g.lineBetween(x0 + 2, y0 + o.h - 2, x0 + o.w - 2, y0 + o.h - 2);
+            // Bóia salva-vidas laranja montada no corrimão
+            g.fillStyle(0xf97316, 1);
+            g.fillCircle(o.x, y0 + 2, 5.5);
+            g.fillStyle(0x1e293b, 1);
+            g.fillCircle(o.x, y0 + 2, 2.2);
+          } else {
+            // Terminal coberto de embarque de peões (pórtico azul-marinho + passadiço coberto + torniquetes)
+            g.fillStyle(0x334155, 1);
+            g.fillRoundedRect(x0, y0, o.w, o.h, 5);
+            // Passeio de acesso em betão claro à esquerda (lado terra)
+            const gateW = Math.min(48, o.w * 0.24);
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillRect(x0 + 3, y0 + 3, gateW, o.h - 6);
+            // Torniquetes / pórtico de controlo de bilhetes
+            g.fillStyle(0x0284c7, 1);
+            const turnstiles = Math.max(2, Math.floor((o.h - 14) / 16));
+            for (let i = 0; i < turnstiles; i++) {
+              const ty = y0 + 9 + (turnstiles > 1 ? (i / (turnstiles - 1)) * (o.h - 24) : (o.h - 24) * 0.5);
+              g.fillRoundedRect(x0 + gateW * 0.35, ty, 12, 6, 2);
+            }
+            // Cobertura metálica azul-oceano com clarabóias sobre o corredor de embarque
+            const roofX = x0 + gateW;
+            const roofW = o.w - gateW - 22;
+            g.fillStyle(0x0369a1, 1);
+            g.fillRoundedRect(roofX, y0 + 2, roofW, o.h - 4, 4);
+            g.fillStyle(0x38bdf8, 0.45);
+            g.fillRoundedRect(roofX + 6, y0 + o.h * 0.28, roofW - 12, o.h * 0.44, 3);
+            // Arcos estruturais transversais da cobertura
+            g.lineStyle(2, 0xe0f2fe, 0.72);
+            for (let ax = roofX + 18; ax < roofX + roofW - 10; ax += 24) {
+              g.lineBetween(ax, y0 + 3, ax, y0 + o.h - 3);
+            }
+            // Ponta de embarque articulada (+x, virada para o barco)
+            g.fillStyle(0x94a3b8, 1);
+            g.fillRect(x0 + o.w - 22, y0 + 6, 22, o.h - 12);
+            g.fillStyle(0xfacc15, 0.95);
+            g.fillRect(x0 + o.w - 6, y0 + 6, 6, o.h - 12);
+            g.lineStyle(2, 0x0f172a, 0.9);
+            g.strokeRoundedRect(x0, y0, o.w, o.h, 5);
+          }
+          break;
+        }
+        case 'ferry_vehicle_ramp': {
+          // Rampa Ro-Ro transitável para embarque de veículos e camiões (alcatrão/aço antiderrapante, sem colisão)
+          const isDouble = o.variant === 'roro_double';
+          const rampImg = isDouble
+            ? solidTex?.images.prop_ferry_ramp_double
+            : solidTex?.images.prop_ferry_ramp_heavy;
+          if (solidTex && rampImg) {
+            // As torres hidráulicas laterais sobressaem ligeiramente fora da faixa de rodagem
+            const visualH = o.h * (isDouble ? 1.18 : 1.24);
+            this.drawTexturedProp(solidTex, o, rampImg, 'none', o.w, visualH);
+            break;
+          }
+          const pylonW = 14;
+          // Base estrutural metálica da ponte levadiça
+          g.fillStyle(0x1e293b, 1);
+          g.fillRect(x0, y0, o.w, o.h);
+          // Piso de rodagem em aço estriado escuro
+          g.fillStyle(0x374151, 1);
+          g.fillRect(x0 + 4, y0 + pylonW, o.w - 8, o.h - pylonW * 2);
+          // Ranhuras transversais antiderrapantes para pneus pesados
+          g.lineStyle(1.2, 0x1f2937, 0.7);
+          for (let rx = x0 + 16; rx < x0 + o.w - 20; rx += 12) {
+            g.lineBetween(rx, y0 + pylonW + 2, rx, y0 + o.h - pylonW - 2);
+          }
+          // Rebordo lateral de segurança amarelo/preto + torres hidráulicas laterais
+          g.fillStyle(0xeab308, 1);
+          g.fillRect(x0, y0, o.w, pylonW);
+          g.fillRect(x0, y0 + o.h - pylonW, o.w, pylonW);
+          g.fillStyle(0x111827, 0.9);
+          for (let sx = x0 + 6; sx < x0 + o.w - 8; sx += 22) {
+            g.fillRect(sx, y0 + 2, 10, pylonW - 4);
+            g.fillRect(sx, y0 + o.h - pylonW + 2, 10, pylonW - 4);
+          }
+          // Pilares hidráulicos de elevação (ao centro da ponte, fora da faixa de rodagem)
+          g.fillStyle(0xf59e0b, 1);
+          g.fillRoundedRect(o.x - 16, y0 - 4, 32, pylonW + 6, 3);
+          g.fillRoundedRect(o.x - 16, y0 + o.h - pylonW - 2, 32, pylonW + 6, 3);
+          g.lineStyle(1.8, 0x111827, 0.95);
+          g.strokeRoundedRect(o.x - 16, y0 - 4, 32, pylonW + 6, 3);
+          g.strokeRoundedRect(o.x - 16, y0 + o.h - pylonW - 2, 32, pylonW + 6, 3);
+          // Dedos articulados da rampa (+x lado do ferry)
+          const flaps = isDouble ? 8 : 5;
+          const deckH = o.h - pylonW * 2;
+          const flapH = deckH / flaps;
+          for (let i = 0; i < flaps; i++) {
+            const fy = y0 + pylonW + i * flapH;
+            g.fillStyle(i % 2 === 0 ? 0x64748b : 0x475569, 1);
+            g.fillRect(x0 + o.w - 16, fy + 1, 16, flapH - 2);
+          }
+          // Marcação rodoviária das vias & setas de embarque (+x)
+          if (isDouble) {
+            g.lineStyle(2.5, 0xf8fafc, 0.85);
+            for (let dx = x0 + 18; dx < x0 + o.w - 28; dx += 26) {
+              g.lineBetween(dx, o.y, dx + 14, o.y);
+            }
+          }
+          const laneOffsets = isDouble ? [-deckH * 0.25, deckH * 0.25] : [0];
+          g.fillStyle(0xf8fafc, 0.82);
+          for (const ly of laneOffsets) {
+            const ay = o.y + ly;
+            g.fillRect(o.x - 28, ay - 3, 30, 6);
+            g.fillTriangle(o.x + 2, ay - 11, o.x + 2, ay + 11, o.x + 20, ay);
+          }
+          g.lineStyle(1.8, 0x0f172a, 0.9);
+          g.strokeRect(x0, y0, o.w, o.h);
+          break;
+        }
+        case 'ferry_staging_area': {
+          // Zona de espera / parque de embarque de veículos e camiões (transitável, piso de asfalto portuário)
+          const isMixed = o.variant === 'mixed_6';
+          const stagingImg = isMixed
+            ? solidTex?.images.prop_ferry_staging_mixed
+            : solidTex?.images.prop_ferry_staging_trucks;
+          if (solidTex && stagingImg) {
+            this.drawTexturedProp(solidTex, o, stagingImg, 'none');
+            break;
+          }
+          // Pavimento betuminoso escuro do terminal
+          g.fillStyle(0x28313e, 1);
+          g.fillRoundedRect(x0, y0, o.w, o.h, 6);
+          g.fillStyle(0x333e4d, 1);
+          g.fillRoundedRect(x0 + 6, y0 + 6, o.w - 12, o.h - 12, 4);
+          // Bordo perimetral de segurança amarelo portuário
+          g.lineStyle(3, 0xfacc15, 0.88);
+          g.strokeRoundedRect(x0 + 4, y0 + 4, o.w - 8, o.h - 8, 5);
+
+          // Linhas de fila longitudinais (ao longo de +x, direção do embarque)
+          const padY = 14;
+          const usableH = o.h - padY * 2;
+          const laneYs: number[] = [];
+          const laneDividers: number[] = [];
+          if (isMixed) {
+            // 2 vias largas para camiões em cima + 4 vias para ligeiros em baixo
+            const truckZoneH = usableH * 0.46;
+            const carZoneH = usableH - truckZoneH;
+            const tH = truckZoneH / 2;
+            const cH = carZoneH / 4;
+            laneYs.push(y0 + padY + tH * 0.5, y0 + padY + tH * 1.5);
+            laneDividers.push(y0 + padY + tH, y0 + padY + truckZoneH);
+            for (let i = 0; i < 4; i++) {
+              laneYs.push(y0 + padY + truckZoneH + cH * (i + 0.5));
+              if (i > 0) laneDividers.push(y0 + padY + truckZoneH + cH * i);
+            }
+          } else {
+            // 4 vias extralargas para camiões TIR com atrelado
+            const lH = usableH / 4;
+            for (let i = 0; i < 4; i++) {
+              laneYs.push(y0 + padY + lH * (i + 0.5));
+              if (i > 0) laneDividers.push(y0 + padY + lH * i);
+            }
+          }
+
+          // Divisórias de fila tracejadas brancas
+          g.lineStyle(2, 0xf1f5f9, 0.82);
+          for (const dy of laneDividers) {
+            for (let dx = x0 + 20; dx < x0 + o.w - 28; dx += 26) {
+              g.lineBetween(dx, dy, Math.min(dx + 14, x0 + o.w - 28), dy);
+            }
+          }
+          // Linha de paragem frontal (+x) e linha de entrada (-x)
+          g.fillStyle(0xf8fafc, 0.9);
+          g.fillRect(x0 + o.w - 24, y0 + padY, 6, usableH);
+          g.fillStyle(0xfacc15, 0.78);
+          g.fillRect(x0 + 14, y0 + padY, 4, usableH);
+
+          // Setas brancas de sentido de embarque em cada fila
+          g.fillStyle(0xf8fafc, 0.72);
+          for (const ly of laneYs) {
+            const ax = o.x + o.w * 0.14;
+            g.fillRect(ax - 22, ly - 2.5, 22, 5);
+            g.fillTriangle(ax, ly - 8.5, ax, ly + 8.5, ax + 14, ly);
+            const ax2 = o.x - o.w * 0.22;
+            g.fillRect(ax2 - 16, ly - 2, 16, 4);
+            g.fillTriangle(ax2, ly - 7, ax2, ly + 7, ax2 + 11, ly);
+          }
+
+          // Passadeira transversal pedonal na frente das filas mistas
+          if (isMixed) {
+            g.fillStyle(0xf8fafc, 0.7);
+            for (let zy = y0 + padY + 4; zy < y0 + o.h - padY - 6; zy += 14) {
+              g.fillRect(x0 + o.w - 15, zy, 8, 7);
+            }
+          }
+          break;
+        }
+        case 'mooring_bollard': {
+          // Pinos / cabeços de amarração de barcos em ferro fundido com placa de cais e corda enrolada
+          const v = o.variant ?? 'single';
+          if (solidTex) {
+            if (v === 'row' && solidTex.images.prop_mooring_bollard_row) {
+              this.drawTexturedProp(solidTex, o, solidTex.images.prop_mooring_bollard_row, 'low', o.w, o.h, true);
+              break;
+            }
+            if (v === 'double' && solidTex.images.prop_mooring_bollard_double) {
+              this.drawTexturedProp(solidTex, o, solidTex.images.prop_mooring_bollard_double, 'low');
+              break;
+            }
+            if (v !== 'row' && v !== 'double') {
+              const idHash = Math.abs(o.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 11));
+              const singleImg =
+                idHash % 2 === 1 && solidTex.images.prop_mooring_bollard_single_alt
+                  ? solidTex.images.prop_mooring_bollard_single_alt
+                  : solidTex.images.prop_mooring_bollard_single;
+              if (singleImg) {
+                const d = Math.max(o.w, o.h);
+                this.drawTexturedProp(solidTex, o, singleImg, 'low', d, d);
+                break;
+              }
+            }
+          }
+          const drawBollard = (bx: number, by: number, scale: number, withRope: boolean) => {
+            g.fillStyle(0x000000, 0.32);
+            g.fillCircle(bx + 2.5, by + 3, 10 * scale);
+            // Placa metálica aparafusada ao cais
+            g.fillStyle(0x334155, 1);
+            g.fillRoundedRect(bx - 10 * scale, by - 10 * scale, 20 * scale, 20 * scale, 3);
+            g.lineStyle(1.2, 0xfacc15, 0.85);
+            g.strokeRoundedRect(bx - 10 * scale, by - 10 * scale, 20 * scale, 20 * scale, 3);
+            // 4 parafusos nos cantos
+            g.fillStyle(0x94a3b8, 1);
+            for (const sx of [-6.5, 6.5]) {
+              for (const sy of [-6.5, 6.5]) {
+                g.fillCircle(bx + sx * scale, by + sy * scale, 1.5 * scale);
+              }
+            }
+            // Corda náutica enrolada na base
+            if (withRope) {
+              g.lineStyle(2.4 * scale, 0xd6b47c, 0.92);
+              g.strokeCircle(bx, by, 7.6 * scale);
+            }
+            // Cabeço metálico T-head escuro + destaque metálico no topo
+            g.fillStyle(0x0f172a, 1);
+            g.fillCircle(bx, by, 6.2 * scale);
+            g.fillStyle(0xfacc15, 0.92);
+            g.fillCircle(bx, by, 4.4 * scale);
+            g.fillStyle(0x1e293b, 1);
+            g.fillCircle(bx, by, 2.5 * scale);
+          };
+
+          if (v === 'row') {
+            // Faixa de cais com vários pinos de amarração distribuídos ao longo da largura
+            g.fillStyle(0xfacc15, 0.35);
+            g.fillRect(x0, y0 + o.h - 5, o.w, 5);
+            const count = Math.max(2, Math.round(o.w / 62));
+            for (let i = 0; i < count; i++) {
+              const bx = x0 + 18 + (count > 1 ? (i / (count - 1)) * (o.w - 36) : (o.w - 36) * 0.5);
+              drawBollard(bx, o.y, 0.95, i % 2 === 0);
+            }
+          } else if (v === 'double') {
+            // Cabeço duplo pesado para ferries / navios de carga
+            g.fillStyle(0x000000, 0.30);
+            g.fillRoundedRect(x0 + 2, y0 + 3, o.w, o.h, 5);
+            g.fillStyle(0x334155, 1);
+            g.fillRoundedRect(x0, y0, o.w, o.h, 5);
+            g.lineStyle(1.6, 0xfacc15, 0.9);
+            g.strokeRoundedRect(x0 + 1, y0 + 1, o.w - 2, o.h - 2, 4);
+            const dx = o.w * 0.24;
+            g.lineStyle(2.6, 0xd6b47c, 0.9);
+            g.strokeEllipse(o.x, o.y, o.w * 0.72, o.h * 0.62);
+            g.fillStyle(0x0f172a, 1);
+            g.fillCircle(o.x - dx, o.y, 7.5);
+            g.fillCircle(o.x + dx, o.y, 7.5);
+            g.fillStyle(0xfacc15, 0.95);
+            g.fillCircle(o.x - dx, o.y, 5);
+            g.fillCircle(o.x + dx, o.y, 5);
+            g.fillStyle(0x1e293b, 1);
+            g.fillCircle(o.x - dx, o.y, 2.4);
+            g.fillCircle(o.x + dx, o.y, 2.4);
+          } else {
+            drawBollard(o.x, o.y, Math.min(1.25, Math.min(o.w, o.h) / 22), true);
+          }
+          break;
+        }
+        case 'quay_fender': {
+          // Defensas de cais com pneus de borracha para encosto de barcos / ferries
+          const v = o.variant ?? 'tires_strip';
+          if (solidTex) {
+            if (v === 'rubber_block' && solidTex.images.prop_quay_fender_rubber_block) {
+              this.drawTexturedProp(solidTex, o, solidTex.images.prop_quay_fender_rubber_block, 'low', o.w, o.h, true);
+              break;
+            }
+            if (v === 'tires_cluster' && solidTex.images.prop_quay_fender_tires_cluster) {
+              this.drawTexturedProp(solidTex, o, solidTex.images.prop_quay_fender_tires_cluster, 'low');
+              break;
+            }
+            if (v !== 'rubber_block' && v !== 'tires_cluster' && solidTex.images.prop_quay_fender_tires_strip) {
+              this.drawTexturedProp(solidTex, o, solidTex.images.prop_quay_fender_tires_strip, 'low', o.w, o.h, true);
+              break;
+            }
+          }
+          if (v === 'rubber_block') {
+            // Defensa marítima moderna de borracha + face frontal amarela UHMW
+            g.fillStyle(0x000000, 0.30);
+            g.fillRoundedRect(x0 + 2, y0 + 3, o.w, o.h, 4);
+            g.fillStyle(0x18181b, 1);
+            g.fillRoundedRect(x0, y0, o.w, o.h * 0.72, 3);
+            g.fillStyle(0xfacc15, 1);
+            g.fillRoundedRect(x0 + 2, y0 + o.h * 0.56, o.w - 4, o.h * 0.44, 3);
+            g.lineStyle(1.4, 0x0f172a, 0.85);
+            const segs = Math.max(2, Math.floor(o.w / 26));
+            for (let i = 1; i < segs; i++) {
+              const sx = x0 + (i / segs) * o.w;
+              g.lineBetween(sx, y0 + 2, sx, y0 + o.h - 2);
+            }
+            g.strokeRoundedRect(x0, y0, o.w, o.h, 3);
+          } else if (v === 'tires_cluster') {
+            // Conjunto reforçado de pneus pesados empilhados para esquina de atracagem
+            g.fillStyle(0x000000, 0.32);
+            g.fillRoundedRect(x0 + 3, y0 + 4, o.w, o.h, 6);
+            // Viga de madeira/aço fixada ao cais
+            g.fillStyle(0x475569, 1);
+            g.fillRect(x0, y0, o.w, Math.max(6, o.h * 0.30));
+            const count = Math.max(3, Math.round(o.w / 20));
+            const tireR = Math.min(13, o.h * 0.44);
+            for (let i = 0; i < count; i++) {
+              const tx = x0 + tireR + (count > 1 ? (i / (count - 1)) * (o.w - tireR * 2) : (o.w - tireR * 2) * 0.5);
+              const ty = o.y + o.h * 0.14;
+              // Corrente metálica de fixação
+              g.lineStyle(2, 0xcbd5e1, 0.9);
+              g.lineBetween(tx, y0 + 2, tx, ty);
+              // Pneu preto grosso + furo central
+              g.fillStyle(0x111318, 1);
+              g.fillCircle(tx, ty, tireR);
+              g.lineStyle(2, 0x3f3f46, 0.85);
+              g.strokeCircle(tx, ty, tireR * 0.72);
+              g.fillStyle(0x090d14, 1);
+              g.fillCircle(tx, ty, tireR * 0.38);
+            }
+          } else {
+            // Fiada típica de pneus de borracha pendurados ao longo da borda do cais
+            g.fillStyle(0x000000, 0.28);
+            g.fillRect(x0 + 2, y0 + 3, o.w, o.h);
+            // Barra/viga de ancoragem ao cais (-y)
+            g.fillStyle(0x334155, 1);
+            g.fillRect(x0, y0, o.w, 5);
+            const tireR = Math.min(10.5, o.h * 0.46);
+            const count = Math.max(3, Math.floor(o.w / (tireR * 2.15)));
+            for (let i = 0; i < count; i++) {
+              const tx = x0 + tireR + 2 + (count > 1 ? (i / (count - 1)) * (o.w - tireR * 2 - 4) : (o.w - tireR * 2 - 4) * 0.5);
+              const ty = y0 + o.h - tireR;
+              // Corrente de aço galvanizado
+              g.lineStyle(1.8, 0x94a3b8, 0.95);
+              g.lineBetween(tx, y0 + 2, tx, ty - tireR * 0.3);
+              // Pneu de borracha
+              g.fillStyle(0x14171c, 1);
+              g.fillCircle(tx, ty, tireR);
+              g.lineStyle(1.6, 0x52525b, 0.75);
+              g.strokeCircle(tx, ty, tireR * 0.72);
+              g.fillStyle(0x0b1220, 1);
+              g.fillCircle(tx, ty, tireR * 0.36);
+            }
+          }
           break;
         }
       }

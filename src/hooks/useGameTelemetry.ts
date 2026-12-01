@@ -37,6 +37,9 @@ export function createInitialTelemetry(): GameTelemetry {
     fogDensity: 0,
     cloudCover: 0.22,
     roadWetness: 0,
+    windSpeedKmh: 23,
+    windGustIntensity: 0,
+    windDirDeg: 112,
     headlightMode: 'off',
     autoHeadlights: true,
     timePeriod: 'day',
@@ -51,6 +54,8 @@ export function createInitialTelemetry(): GameTelemetry {
     fuelBurnL100Km: 0,
     fuelUnit: 'L',
     isOutOfFuel: false,
+    engineState: 'on',
+    engineOffThrottlePulse: false,
     isRefuelling: false,
     isRepairing: false,
     fuelPrice: 1.749,
@@ -71,11 +76,21 @@ export function createInitialTelemetry(): GameTelemetry {
     activeTruckUpgrades: { ...DEFAULT_TRUCK_UPGRADES },
     truckWear: createCleanTruckWear(),
     brakeHeat: 0,
+    engineTempC: 86,
+    engineHeat: 0,
+    currentBiome: 'temperate',
+    currentRoadSurface: 'asphalt',
+    isOnIce: false,
+    iceSlipWarning: false,
+    snowChainsOwned: false,
+    snowChainsMounted: false,
+    desertCoolingOwned: false,
+    desertCoolingActive: false,
     altitudeM: 0,
     gradePercent: 0,
     nearbySwapTruck: null,
     currentHubId: 'harbor',
-    hubReputation: { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0 },
+    hubReputation: { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0, arctic: 0, desert: 0 },
     activeMission: null,
     missionNavTarget: null,
     examNavTarget: null,
@@ -154,6 +169,8 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     Math.round(prev.fuelBurnL100Km * 2) !== Math.round(next.fuelBurnL100Km * 2) ||
     prev.fuelUnit !== next.fuelUnit ||
     prev.isOutOfFuel !== next.isOutOfFuel ||
+    prev.engineState !== next.engineState ||
+    prev.engineOffThrottlePulse !== next.engineOffThrottlePulse ||
     prev.isRefuelling !== next.isRefuelling ||
     prev.isRepairing !== next.isRepairing ||
     prev.isJackknifed !== next.isJackknifed ||
@@ -166,6 +183,9 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     Math.round(prev.rainIntensity * 10) !== Math.round(next.rainIntensity * 10) ||
     Math.round(prev.stormIntensity * 10) !== Math.round(next.stormIntensity * 10) ||
     Math.round(prev.fogDensity * 10) !== Math.round(next.fogDensity * 10) ||
+    Math.round(prev.windGustIntensity * 20) !== Math.round(next.windGustIntensity * 20) ||
+    Math.round(prev.windSpeedKmh / 2) !== Math.round(next.windSpeedKmh / 2) ||
+    Math.round(prev.windDirDeg / 4) !== Math.round(next.windDirDeg / 4) ||
     Math.round(prev.currentGForce * 100) !== Math.round(next.currentGForce * 100) ||
     Math.round(prev.peakGForce * 100) !== Math.round(next.peakGForce * 100) ||
     prev.headlightMode !== next.headlightMode ||
@@ -181,6 +201,16 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     prev.rigidWorkMode !== next.rigidWorkMode ||
     Math.round(prev.rigidPayloadRatio * 20) !== Math.round(next.rigidPayloadRatio * 20) ||
     Math.round(prev.brakeHeat * 20) !== Math.round(next.brakeHeat * 20) ||
+    prev.engineTempC !== next.engineTempC ||
+    Math.round(prev.engineHeat * 20) !== Math.round(next.engineHeat * 20) ||
+    prev.currentBiome !== next.currentBiome ||
+    prev.currentRoadSurface !== next.currentRoadSurface ||
+    prev.isOnIce !== next.isOnIce ||
+    prev.iceSlipWarning !== next.iceSlipWarning ||
+    prev.snowChainsOwned !== next.snowChainsOwned ||
+    prev.snowChainsMounted !== next.snowChainsMounted ||
+    prev.desertCoolingOwned !== next.desertCoolingOwned ||
+    prev.desertCoolingActive !== next.desertCoolingActive ||
     Math.round(prev.altitudeM / 5) !== Math.round(next.altitudeM / 5) ||
     Math.round(prev.gradePercent) !== Math.round(next.gradePercent) ||
     prev.currentHubId !== next.currentHubId

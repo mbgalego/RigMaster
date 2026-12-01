@@ -18,7 +18,7 @@ const radToDeg = (rad: number): number => (rad * 180) / Math.PI;
  * drag the whole road, change surface/width, delete it.
  */
 
-export type RoadSurface = 'asphalt' | 'dirt' | 'cobble';
+export type RoadSurface = 'asphalt' | 'dirt' | 'cobble' | 'snow' | 'ice' | 'desert_sand';
 
 /** Protective metallic guardrail configuration for ground roads */
 export type RoadGuardrailMode = 'none' | 'curves' | 'both' | 'left' | 'right';
@@ -136,6 +136,9 @@ export const SURFACE_GRIP: Record<RoadSurface, number> = {
   asphalt: 1.0,
   cobble: 0.88,
   dirt: 0.68,
+  desert_sand: 0.62,
+  snow: 0.54,
+  ice: 0.18,
 };
 /** Off-road (beside every road) grip */
 export const OFFROAD_GRIP = 0.55;
@@ -1232,18 +1235,24 @@ export class RoadNetwork {
     return bestAny;
   }
 
-  /** Grip factor at a world position (1.0 clean asphalt → 0.55 off-road), respecting layer */
+  /** Grip factor at a world position (1.0 clean asphalt → 0.18 glacial ice), respecting layer */
   public gripAt(x: number, y: number, layer?: number): number {
+    const surf = this.surfaceAt(x, y, layer);
+    return surf === 'offroad' ? OFFROAD_GRIP : SURFACE_GRIP[surf];
+  }
+
+  /** Road surface kind at a world position, or 'offroad' when outside any road ribbon on `layer`. */
+  public surfaceAt(x: number, y: number, layer?: number): RoadSurface | 'offroad' {
     if (layer !== undefined && layer > 0) {
       const b = this.sampleBridgeAt(x, y);
       if (b && b.dist <= b.width / 2 + SHOULDER_PX) {
-        return SURFACE_GRIP[b.road.surface];
+        return b.road.surface;
       }
     }
     const q = this.query(x, y, 1024, layer);
-    if (!q || q.dist > q.width / 2 + SHOULDER_PX) return OFFROAD_GRIP;
-    if (layer === 0 && (q.road.layer ?? 0) > 0) return OFFROAD_GRIP;
-    return SURFACE_GRIP[q.surface];
+    if (!q || q.dist > q.width / 2 + SHOULDER_PX) return 'offroad';
+    if (layer === 0 && (q.road.layer ?? 0) > 0) return 'offroad';
+    return q.surface;
   }
 
   /** Closest elevated bridge sample containing (or near) (x, y). */
@@ -1658,7 +1667,14 @@ export class RoadNetwork {
         if (!Array.isArray(raw.points) || raw.points.length < 2) continue;
         const rawSurface = raw.surface;
         const surface: RoadSurface =
-          rawSurface === 'asphalt' || rawSurface === 'dirt' || rawSurface === 'cobble' ? rawSurface : 'asphalt';
+          rawSurface === 'asphalt' ||
+          rawSurface === 'dirt' ||
+          rawSurface === 'cobble' ||
+          rawSurface === 'snow' ||
+          rawSurface === 'ice' ||
+          rawSurface === 'desert_sand'
+            ? rawSurface
+            : 'asphalt';
         const points: RoadPoint[] = [];
         for (const ptEntry of raw.points) {
           if (!ptEntry || typeof ptEntry !== 'object') continue;

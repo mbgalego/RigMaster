@@ -12,6 +12,7 @@ import {
   type AxleConfig,
   type CertificateId,
   type TruckType,
+  type TruckUpgrades,
 } from './TruckCatalog';
 import {
   computeMissionPayoutEur,
@@ -635,6 +636,100 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     requiredCertificates: [],
     baseReputation: 680,
     targetTimeSec: 260,
+    isOffroadRoute: true,
+  },
+
+  // ---- Base Ártica — Pico Branco (arctic): Neve & Estradas de Gelo ----
+  {
+    id: 'arctic_polar_provisions',
+    title: 'Provisões Polares — Estaleiro à Base Ártica',
+    description: 'Transporte refrigerado pela estrada de neve e gelo até à Base Ártica. Recomendam-se Correntes de Neve ou Pneus de Gelo!',
+    originHub: 'shipyard',
+    targetHub: 'arctic',
+    targetDockIndex: 0,
+    trailerType: 'reefer',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 520,
+    targetTimeSec: 340,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'arctic_glacier_fuel',
+    title: 'Combustível Ártico — Travessia do Lago Gelado',
+    description: 'Cisterna de gasóleo invernal desde a Base Ártica até ao Estaleiro. Atenção máxima no piso de gelo puro!',
+    originHub: 'arctic',
+    targetHub: 'shipyard',
+    targetDockIndex: 1,
+    trailerType: 'tanker_fuel',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 640,
+    targetTimeSec: 350,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'arctic_heavy_machinery_desert',
+    title: 'Travessia Continental — Gelo ao Deserto (6×4)',
+    description: 'Grande expedição transcontinental de equipamento pesado da Base Ártica até ao Oásis do Deserto pelo desfiladeiro rochoso.',
+    originHub: 'arctic',
+    targetHub: 'desert',
+    targetDockIndex: 2,
+    trailerType: 'flatbed_heavy',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 880,
+    targetTimeSec: 460,
+    isOffroadRoute: true,
+  },
+
+  // ---- Oásis do Deserto (desert): Dunas, Cânion Vermelho & Calor Extremo ----
+  {
+    id: 'desert_oasis_water_tanker',
+    title: 'Água Potável — Zona Industrial ao Oásis',
+    description: 'Abastecimento vital atravessando a savana e as dunas douradas. Controle a temperatura do motor ou instale o Kit Deserto!',
+    originHub: 'industrial',
+    targetHub: 'desert',
+    targetDockIndex: 0,
+    trailerType: 'tanker_fuel',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 520,
+    targetTimeSec: 340,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'desert_solar_panels_industrial',
+    title: 'Painéis Solares Frágeis — Cânion Vermelho',
+    description: 'Carga frágil de módulos fotovoltaicos desde o Oásis do Deserto até à Zona Industrial. Cuidado com ventos de tempestade de areia!',
+    originHub: 'desert',
+    targetHub: 'industrial',
+    targetDockIndex: 1,
+    trailerType: 'fragile_glass',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 650,
+    targetTimeSec: 360,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'desert_canyon_mining_heavy',
+    title: 'Maquinaria de Extração — Oásis ao Porto (6×4)',
+    description: 'Transporte pesado pelas pistas de areia do deserto até ao Porto Comercial. Requer boa refrigeração e pneus mistos/todo-o-terreno.',
+    originHub: 'desert',
+    targetHub: 'harbor',
+    targetDockIndex: 2,
+    trailerType: 'flatbed_heavy',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 790,
+    targetTimeSec: 420,
     isOffroadRoute: true,
   },
 
@@ -1811,3 +1906,156 @@ export class MissionSystem {
     for (const l of this.listeners) l();
   }
 }
+
+export interface MissionBiomeCoverage {
+  includesArctic: boolean;
+  includesDesert: boolean;
+}
+
+export interface MissionBiomeAdvisory {
+  id: 'arctic_ice' | 'desert_tires' | 'desert_cooling';
+  biome: 'arctic' | 'desert';
+  status: 'ready' | 'action_needed' | 'warning';
+  label: string;
+  message: string;
+  action: 'mount_chains' | 'workshop' | null;
+}
+
+/**
+ * Determines whether a mission route traverses the Arctic (Snow/Ice) and/or Desert biomes
+ * based on origin hub, target hub, and any multi-stop waypoints.
+ */
+export function getMissionBiomeCoverage(
+  mission: Pick<MissionOffer, 'originHub' | 'targetHub'> & {
+    resolvedStops?: Array<{ hubId: HubId }>;
+  },
+): MissionBiomeCoverage {
+  const stopHubs = mission.resolvedStops?.map((s) => s.hubId) ?? [];
+  const allHubs: HubId[] = [mission.originHub, mission.targetHub, ...stopHubs];
+  return {
+    includesArctic: allHubs.includes('arctic'),
+    includesDesert: allHubs.includes('desert'),
+  };
+}
+
+/**
+ * Builds clear, actionable equipment advisories for missions involving the Snow/Ice (Arctic)
+ * and/or Desert biomes, evaluated against the player's currently active truck setup.
+ */
+export function getMissionBiomeAdvisories(
+  mission: Pick<MissionOffer, 'originHub' | 'targetHub'> & {
+    resolvedStops?: Array<{ hubId: HubId }>;
+  },
+  upgrades: TruckUpgrades,
+  hasSnowChainsKit: boolean,
+  hasDesertCoolingKit: boolean,
+): MissionBiomeAdvisory[] {
+  const { includesArctic, includesDesert } = getMissionBiomeCoverage(mission);
+  const advisories: MissionBiomeAdvisory[] = [];
+
+  if (includesArctic) {
+    if (upgrades.tires === 'studded_chains') {
+      advisories.push({
+        id: 'arctic_ice',
+        biome: 'arctic',
+        status: 'ready',
+        label: 'Neve & Gelo',
+        message: 'Pronto para gelo — Pneus de Gelo com Cravos equipados.',
+        action: null,
+      });
+    } else if (upgrades.snowChainsMounted) {
+      advisories.push({
+        id: 'arctic_ice',
+        biome: 'arctic',
+        status: 'ready',
+        label: 'Neve & Gelo',
+        message: 'Pronto para gelo — Correntes de Neve montadas (desmonte com N em asfalto seco).',
+        action: null,
+      });
+    } else if (hasSnowChainsKit) {
+      advisories.push({
+        id: 'arctic_ice',
+        biome: 'arctic',
+        status: 'action_needed',
+        label: 'Neve & Gelo',
+        message: 'Correntes de Neve disponíveis mas desmontadas — ative com a tecla N (≤ 10 km/h) antes das estradas de gelo.',
+        action: 'mount_chains',
+      });
+    } else {
+      advisories.push({
+        id: 'arctic_ice',
+        biome: 'arctic',
+        status: 'warning',
+        label: 'Neve & Gelo',
+        message: 'Estradas de gelo muito escorregadias — compre o Kit Correntes de Neve (1.450 €) ou equipe Pneus de Gelo na Oficina.',
+        action: 'workshop',
+      });
+    }
+  }
+
+  if (includesDesert) {
+    if (upgrades.tires === 'all_terrain' || upgrades.tires === 'offroad_mud') {
+      advisories.push({
+        id: 'desert_tires',
+        biome: 'desert',
+        status: 'ready',
+        label: 'Deserto · Pneus',
+        message:
+          upgrades.tires === 'offroad_mud'
+            ? 'Pronto para areia — Pneus Todo-o-Terreno equipados.'
+            : 'Pronto para areia — Pneus Mistos (All-Terrain) equipados.',
+        action: null,
+      });
+    } else if (upgrades.tires === 'studded_chains') {
+      advisories.push({
+        id: 'desert_tires',
+        biome: 'desert',
+        status: 'warning',
+        label: 'Deserto · Pneus',
+        message: 'Pneus de Gelo com Cravos têm má aderência e alto desgaste no deserto — troque na Oficina para Pneus Mistos ou Todo-o-Terreno.',
+        action: 'workshop',
+      });
+    } else {
+      advisories.push({
+        id: 'desert_tires',
+        biome: 'desert',
+        status: 'warning',
+        label: 'Deserto · Pneus',
+        message: 'Estradas de areia solta — recomenda-se trocar na Oficina para Pneus Mistos (All-Terrain) ou Todo-o-Terreno.',
+        action: 'workshop',
+      });
+    }
+
+    if (upgrades.desertCooling) {
+      advisories.push({
+        id: 'desert_cooling',
+        biome: 'desert',
+        status: 'ready',
+        label: 'Deserto · Calor',
+        message: 'Motor protegido — Kit Refrigeração Deserto ativo.',
+        action: null,
+      });
+    } else if (hasDesertCoolingKit) {
+      advisories.push({
+        id: 'desert_cooling',
+        biome: 'desert',
+        status: 'action_needed',
+        label: 'Deserto · Calor',
+        message: 'Kit Refrigeração Deserto já adquirido mas desativado — ative-o na Oficina contra sobreaquecimento.',
+        action: 'workshop',
+      });
+    } else {
+      advisories.push({
+        id: 'desert_cooling',
+        biome: 'desert',
+        status: 'warning',
+        label: 'Deserto · Calor',
+        message: 'Calor extremo pode sobreaquecer o motor — instale o Kit Refrigeração Deserto na Oficina (3.200 €) ou modere o acelerador.',
+        action: 'workshop',
+      });
+    }
+  }
+
+  return advisories;
+}
+

@@ -201,10 +201,20 @@ export class MinimapScene extends Phaser.Scene {
         if (m < 40) {
           ctx.fillStyle = '#11344e';
         } else if (m < 130) {
-          ctx.fillStyle = (wx < -1200 || wy < -1200) ? '#555e67' : '#8a744d';
+          if (wx > 15200 && wy < 4850) ctx.fillStyle = '#a8c2d4';
+          else if (wx > 15200 && wy >= 4850) ctx.fillStyle = '#c89b58';
+          else ctx.fillStyle = (wx < -1200 || wy < -1200) ? '#555e67' : '#8a744d';
         } else {
+          const region = terrain.regionAt(wx, wy);
           const alt = terrain.elevationAt(wx, wy);
-          if (alt >= 460) ctx.fillStyle = '#8b99a8';
+          if (region === 16) ctx.fillStyle = '#3a7a38';
+          else if (region === 15) ctx.fillStyle = '#a5583a';
+          else if (region === 14) ctx.fillStyle = '#cc9c56';
+          else if (region === 13) ctx.fillStyle = '#8b7947';
+          else if (region === 12) ctx.fillStyle = '#7ec9ea';
+          else if (region === 11) ctx.fillStyle = '#d3e5f2';
+          else if (region === 10) ctx.fillStyle = '#627d76';
+          else if (alt >= 460) ctx.fillStyle = '#8b99a8';
           else if (alt >= 260) ctx.fillStyle = '#556370';
           else if (alt >= 55) ctx.fillStyle = '#1c3b25';
           else ctx.fillStyle = '#22381f';
@@ -260,7 +270,14 @@ export class MinimapScene extends Phaser.Scene {
       }
     }
 
-    const roadColors: Record<string, string> = { asphalt: '#64748b', cobble: '#7c8598', dirt: '#9a7140' };
+    const roadColors: Record<string, string> = {
+      asphalt: '#64748b',
+      cobble: '#7c8598',
+      dirt: '#9a7140',
+      snow: '#94a3b8',
+      ice: '#38bdf8',
+      desert_sand: '#d97706',
+    };
     const sortedRoads = [...mainScene.roadNetwork.roads].sort((a, b) => (a.layer ?? 0) - (b.layer ?? 0));
     for (const road of sortedRoads) {
       const roadW = Math.max(1.8, road.points.reduce((m, p) => Math.max(m, p.w), 0) * scale);

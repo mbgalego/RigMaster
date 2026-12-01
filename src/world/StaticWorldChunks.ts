@@ -28,6 +28,9 @@ export interface RoadSurfacePatterns {
   asphalt: CanvasPattern | null;
   cobble: CanvasPattern | null;
   dirt: CanvasPattern | null;
+  snow: CanvasPattern | null;
+  ice: CanvasPattern | null;
+  desert_sand: CanvasPattern | null;
 }
 
 export interface FlatSurfacePatterns {
@@ -120,7 +123,7 @@ export class StaticWorldChunks {
   private flatPatterns: FlatSurfacePatterns = { concrete: null, asphalt: null, dirt: null };
   private roadTex: Phaser.Textures.CanvasTexture | null = null;
   private roadImg: Phaser.GameObjects.Image | null = null;
-  private roadPatterns: RoadSurfacePatterns = { asphalt: null, cobble: null, dirt: null };
+  private roadPatterns: RoadSurfacePatterns = { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null };
   private roadFlatTex: Phaser.Textures.CanvasTexture | null = null;
   private roadFlatImg: Phaser.GameObjects.Image | null = null;
   private roadFlatPatterns: FlatSurfacePatterns = { concrete: null, asphalt: null, dirt: null };
@@ -153,7 +156,7 @@ export class StaticWorldChunks {
       flatCtx: null,
       flatPatterns: { concrete: null, asphalt: null, dirt: null },
       roadCtx: null,
-      roadPatterns: { asphalt: null, cobble: null, dirt: null },
+      roadPatterns: { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null },
       roadFlatCtx: null,
       roadFlatPatterns: { concrete: null, asphalt: null, dirt: null },
       solidCtx: null,
@@ -169,6 +172,9 @@ export class StaticWorldChunks {
     const asphaltImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_asphalt');
     const cobbleImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_cobble');
     const dirtImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_dirt');
+    const snowImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_snow');
+    const iceImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_ice');
+    const desertSandImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_desert_dunes');
     const concreteImg = SpriteRegistry.getSourceImage(this.scene, 'tile_pad_concrete');
 
     const buildScaledPattern = (
@@ -186,7 +192,7 @@ export class StaticWorldChunks {
       return pat;
     };
 
-    if (asphaltImg || cobbleImg || dirtImg) {
+    if (asphaltImg || cobbleImg || dirtImg || snowImg || iceImg || desertSandImg) {
       if (this.scene.textures.exists(StaticWorldChunks.ROAD_SCRATCH_KEY)) {
         this.scene.textures.remove(StaticWorldChunks.ROAD_SCRATCH_KEY);
       }
@@ -197,8 +203,18 @@ export class StaticWorldChunks {
           asphalt: buildScaledPattern(ctx, asphaltImg, 0.5),
           cobble: buildScaledPattern(ctx, cobbleImg, 0.25),
           dirt: buildScaledPattern(ctx, dirtImg, 0.5),
+          snow: buildScaledPattern(ctx, snowImg, 0.5),
+          ice: buildScaledPattern(ctx, iceImg, 0.5),
+          desert_sand: buildScaledPattern(ctx, desertSandImg, 0.5),
         };
-        if (this.roadPatterns.asphalt || this.roadPatterns.cobble || this.roadPatterns.dirt) {
+        if (
+          this.roadPatterns.asphalt ||
+          this.roadPatterns.cobble ||
+          this.roadPatterns.dirt ||
+          this.roadPatterns.snow ||
+          this.roadPatterns.ice ||
+          this.roadPatterns.desert_sand
+        ) {
           this.roadTex = tex;
           this.roadImg = new Phaser.GameObjects.Image(
             this.scene,
@@ -315,6 +331,45 @@ export class StaticWorldChunks {
       entry.roadVersion = -1;
       entry.objectsVersion = -1;
     }
+  }
+
+  /**
+   * Picks up any newly loaded building/prop/static-truck textures streamed in the
+   * background (Tier 2) and invalidates cached chunks only if new textures arrived.
+   */
+  public refreshLoadedTextures(): boolean {
+    let added = 0;
+    for (const key of [...BUILDING_ASSET_KEYS, ...STATIC_PROP_SOLID_KEYS, ...STATIC_TRUCK_ASSET_KEYS]) {
+      if (this.solidImages[key]) continue;
+      const img = SpriteRegistry.getSourceImage(this.scene, key);
+      if (img) {
+        this.solidImages[key] = img;
+        added++;
+      }
+    }
+    if (added > 0) {
+      if (!this.solidTex || !this.solidImg) {
+        if (this.scene.textures.exists(StaticWorldChunks.SOLID_SCRATCH_KEY)) {
+          this.scene.textures.remove(StaticWorldChunks.SOLID_SCRATCH_KEY);
+        }
+        const tex = this.scene.textures.createCanvas(StaticWorldChunks.SOLID_SCRATCH_KEY, CHUNK_SIZE, CHUNK_SIZE);
+        if (tex) {
+          this.solidTex = tex;
+          this.solidImg = new Phaser.GameObjects.Image(
+            this.scene,
+            0,
+            0,
+            StaticWorldChunks.SOLID_SCRATCH_KEY,
+          )
+            .setOrigin(0, 0)
+            .setLighting(false);
+        }
+      }
+      this.scratches.solidImages = this.solidImages;
+      this.invalidateAll();
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -507,7 +562,7 @@ export class StaticWorldChunks {
       this.scratches.roadPatterns = this.roadPatterns;
     } else {
       this.scratches.roadCtx = null;
-      this.scratches.roadPatterns = { asphalt: null, cobble: null, dirt: null };
+      this.scratches.roadPatterns = { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null };
     }
 
     let rfctx: CanvasRenderingContext2D | null = null;
@@ -661,7 +716,7 @@ export class StaticWorldChunks {
     this.roadImg?.destroy();
     this.roadImg = null;
     this.roadTex = null;
-    this.roadPatterns = { asphalt: null, cobble: null, dirt: null };
+    this.roadPatterns = { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null };
     this.roadFlatImg?.destroy();
     this.roadFlatImg = null;
     this.roadFlatTex = null;

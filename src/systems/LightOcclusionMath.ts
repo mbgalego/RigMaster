@@ -95,6 +95,9 @@ export function isOccludingWorldObject(obj: { type: string; variant?: string }):
     case 'log_pile':
     case 'static_truck':
     case 'pine_tree':
+    case 'garden_tree':
+    case 'garden_fountain':
+    case 'ferry_pedestrian_boarding':
     case 'gas_pump':
     case 'air_water':
     case 'price_sign':
@@ -221,6 +224,15 @@ export function extractWorldObjectOccluder(obj: MinimalWorldObject): OccluderPol
       const radius = Math.max(9, Math.min(obj.w, obj.h) * 0.24);
       return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 6, obj.angle, 'tree', false);
     }
+    case 'garden_tree': {
+      // Ornamental park tree trunk (overhead canopy stays above headlights)
+      const radius = Math.max(8, Math.min(obj.w, obj.h) * 0.14);
+      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 6, obj.angle, 'tree', false);
+    }
+    case 'garden_fountain': {
+      const radius = Math.min(obj.w, obj.h) * 0.46;
+      return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 8, obj.angle, 'structure', false);
+    }
     case 'wind_turbine': {
       const radius = Math.max(10, Math.min(obj.w, obj.h) * 0.14);
       return extractRegularPolygon(obj.id, obj.x, obj.y, radius, 8, obj.angle, 'structure', true);
@@ -240,7 +252,10 @@ export function extractWorldObjectOccluder(obj: MinimalWorldObject): OccluderPol
     }
     default: {
       const isTallRoof =
-        obj.type === 'building' || obj.type === 'container_stack' || obj.type === 'dock_wall';
+        obj.type === 'building' ||
+        obj.type === 'container_stack' ||
+        obj.type === 'dock_wall' ||
+        obj.type === 'ferry_pedestrian_boarding';
       const inset = obj.type === 'building' || obj.type === 'container_stack' ? 0.5 : 0;
       return extractObbPolygon(obj.id, obj.x, obj.y, obj.w, obj.h, obj.angle, inset, 'structure', isTallRoof);
     }

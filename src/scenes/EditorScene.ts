@@ -29,6 +29,22 @@ import {
 import { World } from '../world/World';
 import { TerrainPaintMaterial, TerrainPaintSoftness, TERRAIN_PAINT_MAP } from '../world/WorldTerrain';
 import { TrailerManager } from '../systems/TrailerManager';
+import {
+  cycleRoofDetail,
+  cycleSpriteFlip,
+  cycleSpriteShadow,
+  cycleSpriteTone,
+  pickRandomSpriteStyle,
+  readSpriteVisualStyle,
+  supportsRoofDetail,
+  supportsSpriteVisualStyle,
+  writeSpriteVisualStyle,
+  type RoofDetailId,
+  type SpriteFlipMode,
+  type SpriteShadowLevel,
+  type SpriteToneId,
+  type SpriteVisualStyle,
+} from '../systems/SpriteStylePresets';
 
 /** Catalog entry for the 'add' tool (chosen in the UI panel). */
 export interface AddObjectSpec {
@@ -104,6 +120,13 @@ export interface ObjectUIState {
     supportsParking: boolean;
     garageAccess: boolean;
     exteriorParking: boolean;
+  } | null;
+  spriteStyle: {
+    flip: SpriteFlipMode;
+    tone: SpriteToneId;
+    shadow: SpriteShadowLevel;
+    roofDetail: RoofDetailId;
+    supportsRoofDetail: boolean;
   } | null;
 }
 
@@ -197,6 +220,18 @@ function objectUIEqual(a: ObjectUIState, b: ObjectUIState): boolean {
       a.buildingFeatures.supportsParking !== b.buildingFeatures.supportsParking ||
       a.buildingFeatures.garageAccess !== b.buildingFeatures.garageAccess ||
       a.buildingFeatures.exteriorParking !== b.buildingFeatures.exteriorParking)
+  ) {
+    return false;
+  }
+  if ((a.spriteStyle === null) !== (b.spriteStyle === null)) return false;
+  if (
+    a.spriteStyle &&
+    b.spriteStyle &&
+    (a.spriteStyle.flip !== b.spriteStyle.flip ||
+      a.spriteStyle.tone !== b.spriteStyle.tone ||
+      a.spriteStyle.shadow !== b.spriteStyle.shadow ||
+      a.spriteStyle.roofDetail !== b.spriteStyle.roofDetail ||
+      a.spriteStyle.supportsRoofDetail !== b.spriteStyle.supportsRoofDetail)
   ) {
     return false;
   }
@@ -1830,6 +1865,8 @@ export class EditorScene extends Phaser.Scene {
     'parking_lot', 'building', 'jersey_barrier', 'container_stack', 'dock', 'gas_canopy', 'silo',
     'crane', 'roundabout', 'crosswalk', 'pad_asphalt', 'pad_dirt', 'dock_wall', 'parking_pad',
     'wind_turbine', 'log_pile', 'rock_outcrop', 'pine_tree',
+    'garden_bench', 'garden_fountain', 'garden_playground', 'garden_flowerbed', 'garden_tree',
+    'ferry_pedestrian_boarding', 'ferry_vehicle_ramp', 'ferry_staging_area', 'mooring_bollard', 'quay_fender',
   ]);
 
   private isResizable(o: WorldObject): boolean {
@@ -1973,6 +2010,7 @@ export class EditorScene extends Phaser.Scene {
       TrailerManager.getInstance(this.mainScene).syncForObject(this.selectedObject);
     }
     this.mainScene.world.version++;
+    this.emitUIState();
   }
 
   /** Alterna o snap de rotação para ângulos múltiplos de 45°. */
@@ -2335,6 +2373,14 @@ export class EditorScene extends Phaser.Scene {
         };
       }
     }
+    let spriteStyle: ObjectUIState['spriteStyle'] = null;
+    if (o && supportsSpriteVisualStyle(o.type)) {
+      const style = readSpriteVisualStyle(o.params);
+      spriteStyle = {
+        ...style,
+        supportsRoofDetail: supportsRoofDetail(o.type, o.variant),
+      };
+    }
     return {
       hasSelection: !!o,
       id: o ? o.id : '',
@@ -2351,6 +2397,7 @@ export class EditorScene extends Phaser.Scene {
       hubSign,
       gasCanopy,
       buildingFeatures,
+      spriteStyle,
     };
   }
 
@@ -2526,6 +2573,63 @@ export class EditorScene extends Phaser.Scene {
     this.emitUIState();
   }
 
+  /** Applies a partial visual style patch to the currently selected sprite-backed object. */
+  private patchSelectedSpriteStyle(patch: Partial<SpriteVisualStyle>) {
+    const o = this.selectedObject;
+    if (!o || !supportsSpriteVisualStyle(o.type)) return;
+    this.pushUndo();
+    o.params = writeSpriteVisualStyle(o.params, patch);
+    this.mainScene.world.objects.version++;
+    this.mainScene.world.version++;
+    this.emitUIState();
+  }
+
+  /** Cycles horizontal/vertical mirroring: Normal → H → V → HV → Normal. */
+  public cycleSelectedSpriteFlip() {
+    const o = this.selectedObject;
+    if (!o || !supportsSpriteVisualStyle(o.type)) return;
+    const cur = readSpriteVisualStyle(o.params);
+    this.patchSelectedSpriteStyle({ flip: cycleSpriteFlip(cur.flip) });
+  }
+
+  /** Cycles architectural/material tint & tone presets. */
+  public cycleSelectedSpriteTone() {
+    const o = this.selectedObject;
+    if (!o || !supportsSpriteVisualStyle(o.type)) return;
+    const cur = readSpriteVisualStyle(o.params);
+    this.patchSelectedSpriteStyle({ tone: cycleSpriteTone(cur.tone) });
+  }
+
+  /** Cycles apparent shadow/height depth: Auto → Baixo → Médio → Alto → Torre → Auto. */
+  public cycleSelectedSpriteShadow() {
+    const o = this.selectedObject;
+    if (!o || !supportsSpriteVisualStyle(o.type)) return;
+    const cur = readSpriteVisualStyle(o.params);
+    this.patchSelectedSpriteStyle({ shadow: cycleSpriteShadow(cur.shadow) });
+  }
+
+  /** Cycles rooftop overlay detail (solar, garden, helipad, antennas, weathered) on buildings. */
+  public cycleSelectedRoofDetail() {
+    const o = this.selectedObject;
+    if (!o || !supportsRoofDetail(o.type, o.variant)) return;
+    const cur = readSpriteVisualStyle(o.params);
+    this.patchSelectedSpriteStyle({ roofDetail: cycleRoofDetail(cur.roofDetail) });
+  }
+
+  /** Rolls a quick, tasteful random visual variation for the selected sprite object. */
+  public randomizeSelectedSpriteStyle() {
+    const o = this.selectedObject;
+    if (!o || !supportsSpriteVisualStyle(o.type)) return;
+    const cur = readSpriteVisualStyle(o.params);
+    const next = pickRandomSpriteStyle(supportsRoofDetail(o.type, o.variant), cur);
+    this.patchSelectedSpriteStyle(next);
+  }
+
+  /** Resets all sprite style overrides on the selected object back to defaults. */
+  public resetSelectedSpriteStyle() {
+    this.patchSelectedSpriteStyle({ flip: 'none', tone: 'default', shadow: 'auto', roofDetail: 'none' });
+  }
+
   // ======================================================================
   // SPAWN TOOL + ADD-OBJECT TOOL
   // ======================================================================
@@ -2558,6 +2662,15 @@ export class EditorScene extends Phaser.Scene {
       return;
     }
     let params = spec.params ? { ...spec.params } : undefined;
+    if (spec.type === 'compound' && Array.isArray(params?.parts)) {
+      params = {
+        ...params,
+        parts: (params.parts as Array<Record<string, unknown>>).map((p) => ({
+          ...p,
+          params: p.params && typeof p.params === 'object' ? { ...(p.params as Record<string, unknown>) } : undefined,
+        })),
+      };
+    }
     if (spec.type === 'hub_sign') {
       const nextId = this.generateUniqueHubId('custom_hub');
       const numMatch = nextId.match(/_(\d+)$/);
@@ -2959,7 +3072,19 @@ export class EditorScene extends Phaser.Scene {
       points: previewPts,
     };
     const isBridge = this.pendingRoad.layer > 0;
-    const col = isBridge ? 0xf59e0b : (this.pendingRoad.surface === 'dirt' ? 0x9a7040 : this.pendingRoad.surface === 'cobble' ? 0x8a93a8 : 0x38bdf8);
+    const col = isBridge
+      ? 0xf59e0b
+      : this.pendingRoad.surface === 'ice'
+        ? 0x7dd3fc
+        : this.pendingRoad.surface === 'snow'
+          ? 0xe2e8f0
+          : this.pendingRoad.surface === 'desert_sand'
+            ? 0xfbbf24
+            : this.pendingRoad.surface === 'dirt'
+              ? 0x9a7040
+              : this.pendingRoad.surface === 'cobble'
+                ? 0x8a93a8
+                : 0x38bdf8;
 
     if (previewPts.length >= 2) {
       const samples: BridgeSample[] | RoadSample[] = isBridge

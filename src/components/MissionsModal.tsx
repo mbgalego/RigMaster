@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle, ClipboardList, Compass, X } from 'lucide-react';
+import { AlertTriangle, Award, CheckCircle, ClipboardList, Compass, Snowflake, Sun, Wrench, X } from 'lucide-react';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
 import {
+  getMissionBiomeAdvisories,
+  getMissionBiomeCoverage,
   isNightMissionTemplate,
   MissionSystem,
   TRAILER_TYPE_LABELS,
@@ -34,6 +36,9 @@ interface MissionsModalProps {
   onAcceptMission: (missionId: string) => void;
   onCancelMission: () => void;
   onOpenWorldMap: () => void;
+  onOpenWorkshop?: () => void;
+  onToggleSnowChains?: () => void;
+  speedKmh?: number;
 }
 
 export const MissionsModal: React.FC<MissionsModalProps> = ({
@@ -49,6 +54,9 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   onAcceptMission,
   onCancelMission,
   onOpenWorldMap,
+  onOpenWorkshop,
+  onToggleSnowChains,
+  speedKmh = 0,
 }) => {
   const [section, setSection] = useState<'missions' | 'certificates'>('missions');
   const [selectedHub, setSelectedHub] = useState<HubId>(dispatchHubId ?? currentHubId);
@@ -64,15 +72,30 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   const [hubsVersion, setHubsVersion] = useState(0);
   const [missionsVersion, setMissionsVersion] = useState(0);
   const [timeVersion, setTimeVersion] = useState(0);
+  const [repVersion, setRepVersion] = useState(0);
   useEffect(() => GarageSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
   useEffect(() => MissionSystem.getInstance().subscribe(() => setMissionsVersion((v) => v + 1)), []);
   useEffect(() => TimeOfDaySystem.getInstance().subscribe(() => setTimeVersion((v) => v + 1)), []);
+  useEffect(() => ReputationSystem.getInstance().subscribe(() => setRepVersion((v) => v + 1)), []);
 
   const hubs = useMemo(() => GarageSystem.getInstance().getHubs(), [open, hubsVersion]);
   const repSys = ReputationSystem.getInstance();
   const misSys = MissionSystem.getInstance();
   const licSys = LicenseSystem.getInstance();
   const todSys = TimeOfDaySystem.getInstance();
+
+  const activeFleetTruck = useMemo(
+    () => repSys.getActiveTruck(),
+    [open, activeTruckType, gameMode, repVersion],
+  );
+  const hasSnowChainsKit = useMemo(
+    () => repSys.hasSnowChainsKit(activeFleetTruck.id),
+    [open, activeFleetTruck, gameMode, repVersion],
+  );
+  const hasDesertCoolingKit = useMemo(
+    () => repSys.hasDesertCoolingKit(activeFleetTruck.id),
+    [open, activeFleetTruck, gameMode, repVersion],
+  );
 
   const activeSpec = TRUCK_CATALOG[activeTruckType];
   const isSandbox = gameMode === 'sandbox';
@@ -443,6 +466,16 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     ? (offer.rigidCargoLabel ?? TRUCK_CATALOG[rigidModelId]?.name ?? 'Camião Rígido')
                     : (TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType);
                   const stopsCount = offer.resolvedStops?.length ?? 1;
+                  const biomeCoverage = getMissionBiomeCoverage(offer);
+                  const biomeAdvisories = getMissionBiomeAdvisories(
+                    offer,
+                    activeFleetTruck.upgrades,
+                    hasSnowChainsKit,
+                    hasDesertCoolingKit,
+                  );
+                  const hasBiomeWarning = biomeAdvisories.some((a) => a.status !== 'ready');
+                  const needsWorkshopPrep = biomeAdvisories.some((a) => a.action === 'workshop');
+                  const needsMountChains = biomeAdvisories.some((a) => a.action === 'mount_chains');
 
                   return (
                     <div
@@ -525,7 +558,19 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                               </span>
                             </>
                           )}
-                          {offer.isOffroadRoute && (
+                          {biomeCoverage.includesArctic && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-sky-300 font-medium">Neve & Gelo</span>
+                            </>
+                          )}
+                          {biomeCoverage.includesDesert && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-300 font-medium">Deserto & Areia</span>
+                            </>
+                          )}
+                          {offer.isOffroadRoute && !biomeCoverage.includesArctic && !biomeCoverage.includesDesert && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="text-amber-300">Rota Terra</span>
@@ -573,6 +618,94 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         <div className="text-[10px] font-mono tabular-nums text-slate-500">
                           Reputação: S +{offer.estimatedRepByRating.S} / A +{offer.estimatedRepByRating.A} / B +{offer.estimatedRepByRating.B} / C +{offer.estimatedRepByRating.C}
                         </div>
+
+                        {/* Biome Equipment Advisory for Snow/Ice & Desert routes */}
+                        {biomeAdvisories.length > 0 && (
+                          <div
+                            data-testid={`mission-biome-advisory-${offer.id}`}
+                            className={`mt-1.5 rounded-lg border px-2.5 py-2 space-y-1.5 ${
+                              hasBiomeWarning
+                                ? 'bg-amber-950/35 border-amber-500/40'
+                                : 'bg-emerald-950/25 border-emerald-500/35'
+                            }`}
+                          >
+                            {biomeAdvisories.map((adv) => {
+                              const isReady = adv.status === 'ready';
+                              const isAction = adv.status === 'action_needed';
+                              const Icon = isReady
+                                ? CheckCircle
+                                : adv.biome === 'arctic'
+                                  ? Snowflake
+                                  : adv.status === 'warning'
+                                    ? AlertTriangle
+                                    : Sun;
+                              return (
+                                <div key={adv.id} className="flex items-start gap-1.5 text-[11px] leading-snug">
+                                  <Icon
+                                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                      isReady
+                                        ? 'text-emerald-400'
+                                        : isAction
+                                          ? 'text-sky-300'
+                                          : 'text-amber-300'
+                                    }`}
+                                  />
+                                  <div className="min-w-0">
+                                    <span
+                                      className={`font-semibold ${
+                                        isReady
+                                          ? 'text-emerald-300'
+                                          : isAction
+                                            ? 'text-sky-200'
+                                            : 'text-amber-200'
+                                      }`}
+                                    >
+                                      {adv.label}:{' '}
+                                    </span>
+                                    <span className="text-slate-200">{adv.message}</span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            {(needsMountChains || needsWorkshopPrep) && (
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                {needsMountChains && onToggleSnowChains && (
+                                  <button
+                                    type="button"
+                                    disabled={Math.abs(speedKmh) > 10}
+                                    title={
+                                      Math.abs(speedKmh) > 10
+                                        ? 'Abrande abaixo de 10 km/h para montar as correntes'
+                                        : 'Montar Correntes de Neve agora (tecla N)'
+                                    }
+                                    onClick={() => onToggleSnowChains()}
+                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors ${
+                                      Math.abs(speedKmh) > 10
+                                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                                        : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40'
+                                    }`}
+                                  >
+                                    <Snowflake className="w-3 h-3" />
+                                    Ativar Correntes (N)
+                                  </button>
+                                )}
+                                {needsWorkshopPrep && onOpenWorkshop && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      onOpenWorkshop();
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors"
+                                  >
+                                    <Wrench className="w-3 h-3" />
+                                    Preparar na Oficina
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {!isAvailable && lockReasons.length > 0 && (
                           <div className="text-[11px] text-amber-400 font-medium pt-0.5">

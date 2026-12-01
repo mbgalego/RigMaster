@@ -33,7 +33,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 11;
+  private static readonly OFFICIAL_VERSION = 14;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -44,10 +44,10 @@ export class World {
   constructor(private scene: Phaser.Scene) {
     this.terrain = new WorldTerrain(scene);
     this.terrain.setLandPatches([
-      { x0: 0, y0: 0, x1: 1800, y1: 1000 },            // Porto (NW coast)
-      { x0: 7400, y0: 0, x1: 10600, y1: 900 },         // Estaleiro (NE coast)
-      { x0: 9200, y0: World.WORLD_H - 900, x1: World.WORLD_W, y1: World.WORLD_H }, // Industrial (SE coast)
-      { x0: 0, y0: World.WORLD_H - 800, x1: 2600, y1: World.WORLD_H },             // Histórico (SW coast)
+      { x0: 0, y0: 0, x1: 1800, y1: 1000 },                                               // Porto (NW coast)
+      { x0: 7400, y0: 0, x1: 10600, y1: 900 },                                             // Estaleiro (NE coast)
+      { x0: 9200, y0: WorldTerrain.ORIG_H - 900, x1: WorldTerrain.ORIG_W, y1: WorldTerrain.ORIG_H }, // Industrial (SE coast)
+      { x0: 0, y0: WorldTerrain.ORIG_H - 800, x1: 2600, y1: WorldTerrain.ORIG_H },         // Histórico (SW coast)
     ]);
     this.terrain.ensureOverview();
     this.objects = new WorldObjects(scene);
@@ -244,27 +244,35 @@ export class World {
       const hasNwObjects = objects.some(
         (o) => Number(o?.x) < -500 && Number(o?.y) < -500,
       );
+      const hasEastBiomeRoads = roads.some(
+        (r) =>
+          Array.isArray(r?.points) &&
+          r.points.some((p) => Number(p?.x) > 15000),
+      );
+      const hasEastBiomeObjects = objects.some(
+        (o) => Number(o?.x) > 15000,
+      );
 
       let migrated = false;
       const draftVer = Number(parsed.version) || 0;
-      if (!hasNwRoads || !hasNwObjects || draftVer < World.OFFICIAL_VERSION) {
+      if (!hasNwRoads || !hasNwObjects || !hasEastBiomeRoads || !hasEastBiomeObjects || draftVer < World.OFFICIAL_VERSION) {
         const official = worldData as RawDraftPayload;
         const existingRoadIds = new Set(roads.map((r) => r?.id));
         const existingObjIds = new Set(objects.map((o) => o?.id));
 
-        if ((!hasNwRoads || draftVer < World.OFFICIAL_VERSION) && Array.isArray(official.roads)) {
+        if ((!hasNwRoads || !hasEastBiomeRoads || draftVer < World.OFFICIAL_VERSION) && Array.isArray(official.roads)) {
           for (const r of official.roads) {
-            const touchesNw =
+            const touchesExpansion =
               Array.isArray(r?.points) &&
-              r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0);
-            if (touchesNw && !existingRoadIds.has(r.id)) {
+              r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0 || Number(p?.x) > 13400 || Number(p?.y) > 10300);
+            if (touchesExpansion && !existingRoadIds.has(r.id)) {
               roads.push(r);
               existingRoadIds.add(r.id);
               migrated = true;
             }
           }
         }
-        if ((!hasNwObjects || draftVer < World.OFFICIAL_VERSION) && Array.isArray(official.objects)) {
+        if ((!hasNwObjects || !hasEastBiomeObjects || draftVer < World.OFFICIAL_VERSION) && Array.isArray(official.objects)) {
           const existingHubIds = new Set<string>(
             objects
               .filter(
@@ -298,6 +306,10 @@ export class World {
 
           for (const o of official.objects) {
             const inNw = Number(o?.x) < -100 || Number(o?.y) < -100;
+            const inEastBiome =
+              Number(o?.x) > 13400 ||
+              Number(o?.y) > 10300 ||
+              (typeof o?.id === 'string' && (o.id.startsWith('wo_arctic_') || o.id.startsWith('wo_desert_')));
             const officialHubId = typeof o?.params?.hubId === 'string' ? o.params.hubId : null;
             const isMissingOfficialHubSign =
               o?.type === 'hub_sign' &&
@@ -312,7 +324,7 @@ export class World {
             const isDockPadAsset =
               draftVer < 10 && typeof o?.id === 'string' && o.id.startsWith('wo_dock_pad_');
             if (
-              (inNw || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset) &&
+              (inNw || inEastBiome || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset) &&
               typeof o?.id === 'string' &&
               !existingObjIds.has(o.id)
             ) {
@@ -350,6 +362,8 @@ export class World {
         parsed.version = World.OFFICIAL_VERSION;
         parsed.worldMinX = World.WORLD_MIN_X;
         parsed.worldMinY = World.WORLD_MIN_Y;
+        parsed.worldW = World.WORLD_W;
+        parsed.worldH = World.WORLD_H;
       }
 
       const ok = this.loadData(parsed);
