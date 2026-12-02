@@ -81,8 +81,8 @@ check(
 const garage = GarageSystem.getInstance();
 const hubs = garage.getHubs();
 check(
-  'GarageSystem mantém os 4 hubs originais + Serra dos Ventos + Base Ártica + Oásis do Deserto (7 hubs) com coordenadas reais em RigWorld',
-  hubs.length === 7 &&
+  'GarageSystem mantém os 7 hubs continentais + 5 ilhas (12 hubs) com coordenadas reais em RigWorld',
+  hubs.length === 12 &&
     garage.getHub('harbor').name === 'Porto Comercial' &&
     garage.getHub('shipyard').name === 'Estaleiro Logístico' &&
     garage.getHub('industrial').name === 'Zona Industrial Sul' &&
@@ -90,6 +90,11 @@ check(
     garage.getHub('serra').name === 'Serra dos Ventos' &&
     garage.getHub('arctic').locationWorld.x > 18000 &&
     garage.getHub('desert').locationWorld.x > 18000 &&
+    garage.getHub('island_atlantic').locationWorld.y > 13000 &&
+    garage.getHub('island_frost').locationWorld.y < -8000 &&
+    garage.getHub('island_dunes').locationWorld.y > 19000 &&
+    garage.getHub('island_emerald').locationWorld.x < -7000 &&
+    garage.getHub('island_south').locationWorld.y > 22000 &&
     garage.getHub('serra').locationWorld.x < 0 &&
     garage.getHub('serra').locationWorld.y < 0 &&
     garage.getHub('shipyard').locationWorld.x > 10000 &&
@@ -115,7 +120,8 @@ const starterMissionsHistoricNight = missions.getAvailableMissions('historic', {
 const starterMissionsSerra = missions.getAvailableMissions('serra');
 check(
   'Carreira inicial (Classe C, Iveco 4×2): só mostra missões elegíveis, oculta CE/H/X/6×4 e bloqueia noturnas fora de 22h–06h',
-  starterMissionsHarbor.length === 4 &&
+  starterMissionsHarbor.length >= 4 &&
+    starterMissionsHarbor.every((m) => m.requiredLicense === 'C' && m.requiredAxleConfig === '4x2') &&
     starterMissionsShipyard.every((m) => m.requiredLicense === 'C') &&
     !starterMissionsShipyard.some((m) => m.id === 'shipyard_fuel_supply') &&
     !starterMissionsHistoricDay.some((m) => m.id === 'historic_night_supply') &&

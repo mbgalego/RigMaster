@@ -518,6 +518,7 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'ferry_pedestrian_boarding', w: 140, h: 32, variant: 'gangway', label: 'Passadiço Peões' }, icon: PersonStanding },
       { spec: { type: 'ferry_vehicle_ramp', w: 210, h: 116, variant: 'roro_heavy', label: 'Rampa Veículos Ro-Ro' }, icon: Truck },
       { spec: { type: 'ferry_vehicle_ramp', w: 230, h: 184, variant: 'roro_double', label: 'Rampa Ro-Ro Dupla' }, icon: Truck },
+      { spec: { type: 'ferry_berth', w: 640, h: 210, params: { terminalId: 'shipyard_north' }, label: 'Navio Ferry Ro-Ro' }, icon: Ship },
       // Zonas de espera + gabinete de apoio ao porto
       { spec: { type: 'ferry_staging_area', w: 460, h: 310, variant: 'trucks_4', label: 'Espera Camiões (4 Vias)' }, icon: SquareParking },
       { spec: { type: 'ferry_staging_area', w: 480, h: 280, variant: 'mixed_6', label: 'Espera Mista (Ferry)' }, icon: SquareParking },

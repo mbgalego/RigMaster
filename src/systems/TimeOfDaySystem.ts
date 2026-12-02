@@ -140,6 +140,14 @@ export class TimeOfDaySystem {
     this.notify();
   }
 
+  /** Advances the simulated 24h world clock by `minutes` (e.g. during a maritime ferry crossing). */
+  public advanceMinutes(minutes: number): void {
+    if (this.realTime || !Number.isFinite(minutes) || minutes <= 0) return;
+    this.dayProgress = (this.dayProgress + minutes / (24 * 60)) % 1;
+    this.targetProgress = null;
+    this.notify();
+  }
+
   /** Returns true when clock is inside 22:00–06:00 (or forced night modifier is active). */
   public isWithinNightWindow(forceNight = false): boolean {
     if (forceNight) return true;

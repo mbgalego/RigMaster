@@ -3,6 +3,14 @@ import type { World } from '../world/World';
 import type { GarageSystem } from './GarageSystem';
 import type { ReputationSystem } from './ReputationSystem';
 import { TRUCK_CATALOG } from './TruckCatalog';
+import {
+  FERRY_ROUTES,
+  FERRY_TERMINAL_CATALOG,
+  getLandmassIdAt,
+  getTerminalLandmass,
+  type FerryTerminalId,
+  type WorldLandmassId,
+} from './FerrySystem';
 
 export type GpsManeuverType =
   | 'straight'
@@ -33,7 +41,7 @@ export interface GpsPathPoint {
   layer: number;
 }
 
-export type GpsPoiCategory = 'hub' | 'dealership' | 'special' | 'service' | 'fleet';
+export type GpsPoiCategory = 'hub' | 'ferry' | 'dealership' | 'special' | 'service' | 'fleet';
 
 export interface GpsPoiItem {
   id: string;
@@ -114,8 +122,119 @@ interface RawSegment {
 const SURFACE_COST: Record<string, number> = {
   asphalt: 1.0,
   cobble: 1.15,
+  snow: 1.24,
+  desert_sand: 1.32,
   dirt: 1.38,
+  ice: 1.44,
 };
+
+/** Landside staging apron coordinates (460 px stern-ward of each Ferry berth) for cross-island GPS routing. */
+const FERRY_APPROACH_COORDS: Record<FerryTerminalId, { x: number; y: number }> = {
+  shipyard_north: { x: 9200, y: -15 },
+  downtown_south: { x: 8061, y: 17655 },
+  atlantic_island: { x: -105, y: 14400 },
+  arctic_fjord: { x: 22750, y: 4095 },
+  desert_fjord: { x: 24050, y: 5665 },
+  frost_island: { x: 8900, y: -7685 },
+  dunes_island: { x: 23500, y: 18585 },
+  emerald_island: { x: -6385, y: 4900 },
+  south_island: { x: 6300, y: 21735 },
+};
+
+/**
+ * Finds the best departure Ferry terminal on `originLand` to reach `targetLand` (direct sea route preferred,
+ * falling back to shortest 2-hop sea itinerary via a connecting port).
+ */
+export function resolveCrossWaterFerryStep(
+  truckX: number,
+  truckY: number,
+  destX: number,
+  destY: number,
+): {
+  departureTerminalId: FerryTerminalId;
+  nextTerminalId: FerryTerminalId;
+  approachX: number;
+  approachY: number;
+  isDirect: boolean;
+} | null {
+  const originLand: WorldLandmassId = getLandmassIdAt(truckX, truckY);
+  const targetLand: WorldLandmassId = getLandmassIdAt(destX, destY);
+  if (originLand === targetLand) return null;
+
+  // Build bidirectional adjacency list from FERRY_ROUTES
+  const adj = new Map<FerryTerminalId, FerryTerminalId[]>();
+  const allTerms = Object.keys(FERRY_APPROACH_COORDS) as FerryTerminalId[];
+  for (const t of allTerms) adj.set(t, []);
+  for (const r of FERRY_ROUTES) {
+    adj.get(r.from)?.push(r.to);
+    adj.get(r.to)?.push(r.from);
+  }
+
+  const originTerminals = allTerms.filter((t) => getTerminalLandmass(t) === originLand);
+  if (originTerminals.length === 0) return null;
+
+  // 1. Direct sea route from originLand -> targetLand (pick shortest total road+approach distance)
+  let bestDirect: { dep: FerryTerminalId; next: FerryTerminalId; score: number } | null = null;
+  for (const dep of originTerminals) {
+    const neighbors = adj.get(dep) ?? [];
+    for (const next of neighbors) {
+      if (getTerminalLandmass(next) !== targetLand) continue;
+      const depPos = FERRY_APPROACH_COORDS[dep];
+      const nextPos = FERRY_APPROACH_COORDS[next];
+      const score = Math.hypot(depPos.x - truckX, depPos.y - truckY) + Math.hypot(nextPos.x - destX, nextPos.y - destY) * 0.4;
+      if (!bestDirect || score < bestDirect.score) {
+        bestDirect = { dep, next, score };
+      }
+    }
+  }
+  if (bestDirect) {
+    const pos = FERRY_APPROACH_COORDS[bestDirect.dep];
+    return {
+      departureTerminalId: bestDirect.dep,
+      nextTerminalId: bestDirect.next,
+      approachX: pos.x,
+      approachY: pos.y,
+      isDirect: true,
+    };
+  }
+
+  // 2. Multi-hop BFS (e.g. island -> mainland/intermediary -> target island)
+  let bestHop: { dep: FerryTerminalId; next: FerryTerminalId; hops: number; score: number } | null = null;
+  for (const dep of originTerminals) {
+    const queue: Array<{ cur: FerryTerminalId; firstNext: FerryTerminalId | null; hops: number }> = [
+      { cur: dep, firstNext: null, hops: 0 },
+    ];
+    const visited = new Set<FerryTerminalId>([dep]);
+    while (queue.length > 0) {
+      const { cur, firstNext, hops } = queue.shift()!;
+      if (hops > 0 && getTerminalLandmass(cur) === targetLand && firstNext) {
+        const depPos = FERRY_APPROACH_COORDS[dep];
+        const score = Math.hypot(depPos.x - truckX, depPos.y - truckY);
+        if (!bestHop || hops < bestHop.hops || (hops === bestHop.hops && score < bestHop.score)) {
+          bestHop = { dep, next: firstNext, hops, score };
+        }
+        break;
+      }
+      if (hops >= 3) continue;
+      for (const nxt of adj.get(cur) ?? []) {
+        if (visited.has(nxt)) continue;
+        visited.add(nxt);
+        queue.push({ cur: nxt, firstNext: firstNext ?? nxt, hops: hops + 1 });
+      }
+    }
+  }
+  if (bestHop) {
+    const pos = FERRY_APPROACH_COORDS[bestHop.dep];
+    return {
+      departureTerminalId: bestHop.dep,
+      nextTerminalId: bestHop.next,
+      approachX: pos.x,
+      approachY: pos.y,
+      isDirect: false,
+    };
+  }
+  return null;
+}
 
 const SAMPLE_STEP_PX = 165;
 const MERGE_NODE_RADIUS_PX = 42;
@@ -517,7 +636,19 @@ export class GpsSystem {
       return { arrivedLabel, recalculated: false };
     }
 
-    const destKey = `${dest.kind}:${Math.round(dest.x / 60)}_${Math.round(dest.y / 60)}:${dest.label}`;
+    // Cross-water Ferry routing: if the truck and final destination are on different landmasses,
+    // guide the driver along local roads straight to the optimal departure Ferry terminal ramp.
+    const ferryStep = resolveCrossWaterFerryStep(truckX, truckY, dest.x, dest.y);
+    const routeGoalX = ferryStep ? ferryStep.approachX : dest.x;
+    const routeGoalY = ferryStep ? ferryStep.approachY : dest.y;
+    const effectiveDest: GpsDestination = ferryStep
+      ? {
+          ...dest,
+          subtitle: `Ferry: ${FERRY_TERMINAL_CATALOG[ferryStep.departureTerminalId].shortName} → ${FERRY_TERMINAL_CATALOG[ferryStep.nextTerminalId].shortName}`,
+        }
+      : dest;
+
+    const destKey = `${dest.kind}:${Math.round(routeGoalX / 60)}_${Math.round(routeGoalY / 60)}:${dest.label}:${ferryStep ? ferryStep.departureTerminalId : 'same'}`;
     const isInitialSolve = this.solvedPath.length < 2 || destKey !== this.lastRouteDestKey;
     let needReroute = isInitialSolve;
     let isDeviationReroute = false;
@@ -585,8 +716,8 @@ export class GpsSystem {
         truckX,
         truckY,
         truckLayer,
-        dest.x,
-        dest.y,
+        routeGoalX,
+        routeGoalY,
         preferForward ? truckAngleRad : undefined,
       );
       this.solvedPath = solved;
@@ -612,12 +743,15 @@ export class GpsSystem {
 
     this.lastSnapshot = {
       active: true,
-      destination: dest,
+      destination: effectiveDest,
       path: this.activePath,
       remainingDistPx: guidance.remainingDistPx,
       etaSec: Math.max(1, Math.round(guidance.remainingDistPx / AVG_TRUCK_SPEED_PXS)),
       maneuver: guidance.maneuver,
-      maneuverLabel: maneuverLabelPt(guidance.maneuver),
+      maneuverLabel:
+        ferryStep && guidance.maneuver === 'arrive'
+          ? 'Embarque na rampa do Ferry'
+          : maneuverLabelPt(guidance.maneuver),
       distToManeuverPx: guidance.distToManeuverPx,
       offRoute,
       isAutoMission: isAuto,
@@ -1693,6 +1827,25 @@ export function collectWorldPois(
       color: '#10b981',
     });
   });
+
+  // 4b. Ro-Ro Ferry Terminals (route GPS to the landside staging apron right in front of the ramp)
+  for (const berth of world.ferryBerths) {
+    const spec = FERRY_TERMINAL_CATALOG[berth.terminalId];
+    const rad = (berth.angleDeg * Math.PI) / 180;
+    // Place GPS target on the landside staging apron (~460 px stern-ward from berth center)
+    const approachX = Math.round(berth.x - Math.cos(rad) * 460);
+    const approachY = Math.round(berth.y - Math.sin(rad) * 460);
+    pois.push({
+      id: `ferry:${berth.terminalId}`,
+      name: spec.name,
+      subtitle: `${spec.biomeLabel} · ${spec.subtitle}`,
+      category: 'ferry',
+      x: approachX,
+      y: approachY,
+      color: spec.color,
+      badge: 'FERRY',
+    });
+  }
 
   // 5. Parked Fleet Trucks (in Career mode, only acquired trucks belong to the player's fleet)
   if (reputationSystem) {

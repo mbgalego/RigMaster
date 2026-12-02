@@ -28,15 +28,18 @@ import {
   Wind,
   Power,
   Volume2,
+  Ship,
 } from 'lucide-react';
 import type { TimePeriod } from '../systems/TimeOfDaySystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
 import { CERTIFICATE_CATALOG } from '../systems/ReputationSystem';
 import { TRUCK_CATALOG, type DealershipId } from '../systems/TruckCatalog';
+import type { FerryTerminalId } from '../systems/FerrySystem';
 import { MissionSystem } from '../systems/MissionSystem';
 import { formatGpsDistance, type GpsManeuverType } from '../systems/GpsSystem';
 import { formatEur } from '../systems/EconomyMath';
 import type { GameTelemetry } from '../hooks/useGameTelemetry';
+import { FerryCrossingOverlay } from './FerryModal';
 
 const PERIOD_ICONS: Record<TimePeriod, React.ComponentType<{ className?: string }>> = {
   dawn: Sunrise,
@@ -236,6 +239,7 @@ export interface DrivingOverlaysProps {
   onOpenDrivingSchool: () => void;
   onOpenHubDispatch: (hubId: string) => void;
   onOpenDealership: (dealershipId: DealershipId) => void;
+  onOpenFerry: (terminalId: FerryTerminalId) => void;
   onToggleRigidPto: () => void;
   onToggleSnowChains: () => void;
   onToggleIgnition: () => void;
@@ -265,6 +269,7 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
     onOpenDrivingSchool,
     onOpenHubDispatch,
     onOpenDealership,
+    onOpenFerry,
     onToggleRigidPto,
     onToggleSnowChains,
     onToggleIgnition,
@@ -1187,9 +1192,105 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                     </div>
                   </div>
                 )}
+
+              {/* RO-RO FERRY BOARDING PROMPT */}
+              {!isEditorMode &&
+                !modalOpen &&
+                !telemetry.activeFerryCrossing &&
+                telemetry.nearbyFerry && (
+                  <div
+                    data-testid="ferry-boarding-prompt"
+                    className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden flex items-stretch`}
+                    style={{
+                      borderColor: telemetry.nearbyFerry.readyToBoard
+                        ? '#10b981cc'
+                        : `${telemetry.nearbyFerry.color}b3`,
+                    }}
+                  >
+                    <div
+                      className="w-1 shrink-0"
+                      style={{
+                        backgroundColor: telemetry.nearbyFerry.readyToBoard
+                          ? '#10b981'
+                          : telemetry.nearbyFerry.color,
+                      }}
+                    />
+                    <div className="flex-1 min-w-0 px-3 py-2.5 flex items-center gap-3">
+                      <div
+                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: telemetry.nearbyFerry.readyToBoard
+                            ? 'rgba(16,185,129,0.18)'
+                            : `${telemetry.nearbyFerry.color}22`,
+                          borderColor: telemetry.nearbyFerry.readyToBoard
+                            ? 'rgba(16,185,129,0.55)'
+                            : `${telemetry.nearbyFerry.color}66`,
+                          color: telemetry.nearbyFerry.readyToBoard
+                            ? '#34d399'
+                            : telemetry.nearbyFerry.color,
+                        }}
+                      >
+                        <Ship className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="text-[10px] font-mono font-bold uppercase tracking-wider leading-none truncate"
+                            style={{
+                              color: telemetry.nearbyFerry.readyToBoard
+                                ? '#34d399'
+                                : telemetry.nearbyFerry.color,
+                            }}
+                          >
+                            Ferry Ro-Ro · {telemetry.nearbyFerry.shortName}
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold text-white truncate mt-0.5 leading-tight">
+                          {telemetry.nearbyFerry.hint}
+                        </div>
+                        <div className="flex items-center gap-2 mt-1 text-[10px] font-mono">
+                          <span className={telemetry.nearbyFerry.truckOnDeck ? 'text-emerald-400' : 'text-slate-500'}>
+                            {telemetry.nearbyFerry.truckOnDeck ? '●' : '○'} Convés
+                          </span>
+                          {telemetry.hasCoupledTrailer && (
+                            <span className={telemetry.nearbyFerry.trailerOnDeck ? 'text-emerald-400' : 'text-slate-500'}>
+                              {telemetry.nearbyFerry.trailerOnDeck ? '●' : '○'} Atrelado
+                            </span>
+                          )}
+                          <span className={telemetry.nearbyFerry.aligned ? 'text-emerald-400' : 'text-slate-500'}>
+                            {telemetry.nearbyFerry.aligned ? '●' : '○'} Alinhado
+                          </span>
+                          <span className={telemetry.nearbyFerry.stopped ? 'text-emerald-400' : 'text-slate-500'}>
+                            {telemetry.nearbyFerry.stopped ? '●' : '○'} Parado
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="btn-open-ferry-modal"
+                        onClick={() => onOpenFerry(telemetry.nearbyFerry!.terminalId)}
+                        className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-extrabold shadow-md transition active:scale-95 flex items-center gap-1.5 whitespace-nowrap ${
+                          telemetry.nearbyFerry.readyToBoard
+                            ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                            : 'bg-slate-800 hover:bg-slate-700 text-cyan-200 border border-cyan-500/40'
+                        }`}
+                      >
+                        <span>{telemetry.nearbyFerry.readyToBoard ? 'Embarcar' : 'Rotas'}</span>
+                        {telemetry.nearbyFerry.readyToBoard && (
+                          <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                            E
+                          </kbd>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
             </>
           );
         })()}
+
+        {/* CINEMATIC SEA CROSSING OVERLAY */}
+        <FerryCrossingOverlay crossing={telemetry.activeFerryCrossing} />
 
         {/* TOASTS (coupling/mission feedback + persistent <=20% low-fuel reserve toaster; kept clear of Minimap, GPS & Mission Banners) */}
         {!isEditorMode && (

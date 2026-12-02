@@ -15,6 +15,11 @@ import {
   readSpriteVisualStyle,
   type RoofDetailId,
 } from '../systems/SpriteStylePresets';
+import {
+  FERRY_TERMINAL_CATALOG,
+  isFerryTerminalId,
+  type FerryBerthZone,
+} from '../systems/FerrySystem';
 
 export interface FlatSurfaceTarget {
   ctx: CanvasRenderingContext2D;
@@ -87,6 +92,7 @@ export type WObjType =
   | 'garden_tree'       // large ornamental park tree (variant: oak|jacaranda|willow|cherry|palm|cypress; solid trunk + overhead canopy)
   | 'ferry_pedestrian_boarding' // covered pedestrian boarding terminal / gangway (variant: covered_pier|gangway)
   | 'ferry_vehicle_ramp'        // drivable Ro-Ro vehicle loading bridge (variant: roro_heavy|roro_double)
+  | 'ferry_berth'               // interactive Ro-Ro ferry ship with drivable interior car deck & solid hull walls
   | 'ferry_staging_area'        // drivable vehicle & truck waiting marshalling lanes (variant: trucks_4|mixed_6)
   | 'mooring_bollard'           // marine ship mooring bollard(s) (variant: single|double|row)
   | 'quay_fender'               // marine quay rubber tire / block fenders (variant: tires_strip|tires_cluster|rubber_block)
@@ -321,7 +327,7 @@ const SOLID_TYPES = new Set<WObjType>([
   'gas_pump', 'air_water', 'price_sign', 'hub_sign', 'lamp', 'sign', 'traffic_light', 'roundabout',
   'dock_wall', 'wind_turbine', 'log_pile', 'rock_outcrop', 'pine_tree', 'static_truck', 'compound',
   'garden_bench', 'garden_fountain', 'garden_playground', 'garden_tree',
-  'ferry_pedestrian_boarding', 'mooring_bollard', 'quay_fender',
+  'ferry_pedestrian_boarding', 'ferry_berth', 'mooring_bollard', 'quay_fender',
 ]);
 
 /** Tipos desenhados na camada FLATS (sob os sólidos) — ver render(). */
@@ -345,7 +351,7 @@ const PAVED_SURFACE_TYPES = new Set<WObjType>([
   'pad_asphalt', 'parking_pad', 'parking_lot',
   'entrance', 'entrance_y', 'entrance_gas',
   'gas_canopy', 'dock', 'exam_dock', 'crosswalk',
-  'ferry_vehicle_ramp', 'ferry_staging_area',
+  'ferry_vehicle_ramp', 'ferry_berth', 'ferry_staging_area',
 ]);
 
 function isFlatType(t: WObjType): boolean { return FLAT_TYPES.has(t); }
@@ -674,6 +680,8 @@ export class WorldObjects {
   private cachedHubDispatchZonesVersion = -1;
   private cachedDealershipZones: DealershipZone[] = [];
   private cachedDealershipZonesVersion = -1;
+  private cachedFerryBerths: FerryBerthZone[] = [];
+  private cachedFerryBerthsVersion = -1;
   private cachedHubSigns: WorldObject[] = [];
   private cachedHubSignsVersion = -1;
   private cachedGasPumps: WorldObject[] = [];
@@ -1180,6 +1188,49 @@ export class WorldObjects {
     return zones;
   }
 
+  /** Interactive Ro-Ro Ferry ship boarding decks anchored to every `ferry_berth` object in the world. */
+  public get ferryBerths(): FerryBerthZone[] {
+    if (this.cachedFerryBerthsVersion === this.version) {
+      return this.cachedFerryBerths;
+    }
+    const zones: FerryBerthZone[] = [];
+    const pushBerth = (o: WorldObject) => {
+      if (o.type !== 'ferry_berth') return;
+      const rawId = o.params?.terminalId;
+      const terminalId = isFerryTerminalId(rawId) ? rawId : 'shipyard_north';
+      const spec = FERRY_TERMINAL_CATALOG[terminalId];
+      zones.push({
+        objectId: o.id,
+        terminalId,
+        name: typeof o.params?.name === 'string' && o.params.name.trim() ? o.params.name.trim() : spec.name,
+        color: spec.color,
+        x: o.x,
+        y: o.y,
+        w: o.w,
+        h: o.h,
+        angleDeg: Phaser.Math.RadToDeg(o.angle),
+      });
+    };
+
+    for (const o of this.objects) {
+      if (o.type === 'ferry_berth') {
+        pushBerth(o);
+      } else if (o.type === 'compound') {
+        const parts = compoundParts(o);
+        for (let i = 0; i < parts.length; i++) {
+          if (parts[i].type === 'ferry_berth') {
+            const partObj = compoundPartWorldObject(o, i);
+            if (partObj) pushBerth(partObj);
+          }
+        }
+      }
+    }
+
+    this.cachedFerryBerths = zones;
+    this.cachedFerryBerthsVersion = this.version;
+    return zones;
+  }
+
   public get parkingPads(): ParkingPadSpec[] {
     const pads: ParkingPadSpec[] = [];
     const pushPad = (o: WorldObject) => {
@@ -1504,6 +1555,37 @@ export class WorldObjects {
             }) as unknown as MatterJS.BodyType);
           }
         }
+      } else if (o.type === 'ferry_berth') {
+        // Multi-body Ro-Ro Ferry hull: solid port wall, starboard wall, and bow stop bulkhead.
+        // Leaves the stern (-X) loading mouth and entire interior car deck completely open & drivable!
+        const c = Math.cos(o.angle);
+        const s = Math.sin(o.angle);
+        const sideThick = Math.max(20, Math.min(30, o.h * 0.13));
+        const sideLen = o.w * 0.94;
+        const sideOffsetY = o.h * 0.5 - sideThick * 0.5;
+        const bowThick = Math.max(24, o.w * 0.08);
+        const bowOffsetX = o.w * 0.5 - bowThick * 0.5 - 10;
+        const innerH = Math.max(40, o.h - sideThick * 2);
+        const hullOpts = {
+          angle: o.angle,
+          isStatic: true,
+          friction: 0.7,
+          restitution: 0.08,
+          label: 'obstacle_ferry_hull',
+          collisionFilter: { category: COLLISION_CAT.GROUND_OBS, mask: COLLISION_MASK.GROUND_OBS },
+        };
+        const toWorld = (lx: number, ly: number) => ({
+          wx: o.x + c * lx - s * ly,
+          wy: o.y + s * lx + c * ly,
+        });
+        const portPos = toWorld(0, -sideOffsetY);
+        const stbdPos = toWorld(0, sideOffsetY);
+        const bowPos = toWorld(bowOffsetX, 0);
+        bodies.push(
+          this.scene.matter.add.rectangle(portPos.wx, portPos.wy, sideLen, sideThick, hullOpts) as unknown as MatterJS.BodyType,
+          this.scene.matter.add.rectangle(stbdPos.wx, stbdPos.wy, sideLen, sideThick, hullOpts) as unknown as MatterJS.BodyType,
+          this.scene.matter.add.rectangle(bowPos.wx, bowPos.wy, bowThick, innerH, hullOpts) as unknown as MatterJS.BodyType,
+        );
       } else if (o.type === 'wind_turbine') {
         // Only the central steel tower mast is solid — trucks can maneuver on the apron under the sweeping blades
         body = this.scene.matter.add.circle(o.x, o.y, Math.max(18, Math.min(o.w, o.h) * 0.22), {
@@ -8495,6 +8577,116 @@ export class WorldObjects {
           }
           g.lineStyle(1.8, 0x0f172a, 0.9);
           g.strokeRect(x0, y0, o.w, o.h);
+          break;
+        }
+        case 'ferry_berth': {
+          // Navio Ferry Ro-Ro atracado: casco marinho com proa afilada (+X) e convés de camiões aberto à popa (-X)
+          const halfW = o.w * 0.5;
+          const halfH = o.h * 0.5;
+          const hullWall = Math.max(20, Math.min(30, o.h * 0.13));
+          const bowStart = o.x + halfW * 0.64;
+          const bowTip = o.x + halfW + 26;
+          const termId = isFerryTerminalId(o.params?.terminalId) ? o.params.terminalId : 'shipyard_north';
+          const accentHex = FERRY_TERMINAL_CATALOG[termId].colorHex;
+
+          // 1. Esteira / espuma oceânica suave em volta do casco
+          g.fillStyle(0x7dd3fc, 0.18);
+          g.fillRoundedRect(x0 - 10, y0 - 12, o.w + 36, o.h + 24, 24);
+          g.lineStyle(2.2, 0xe0f2fe, 0.36);
+          g.strokeRoundedRect(x0 - 6, y0 - 7, o.w + 26, o.h + 14, 20);
+
+          // 2. Casco exterior azul-marinho com proa hidrodinâmica (+X)
+          g.fillStyle(0x0f2744, 1);
+          g.lineStyle(3, 0x334155, 0.95);
+          g.beginPath();
+          g.moveTo(x0, y0 + 8);
+          g.lineTo(bowStart, y0);
+          g.lineTo(bowTip, o.y - halfH * 0.34);
+          g.lineTo(bowTip + 14, o.y);
+          g.lineTo(bowTip, o.y + halfH * 0.34);
+          g.lineTo(bowStart, y0 + o.h);
+          g.lineTo(x0, y0 + o.h - 8);
+          g.closePath();
+          g.fillPath();
+          g.strokePath();
+
+          // 3. Convés interior de carga Ro-Ro (aço escuro antiderrapante, completamente transitável)
+          const deckX0 = x0 + 2;
+          const deckY0 = y0 + hullWall;
+          const deckW = o.w * 0.85;
+          const deckH = o.h - hullWall * 2;
+          g.fillStyle(0x283241, 1);
+          g.fillRect(deckX0, deckY0, deckW, deckH);
+          // Textura metálica transversal antiderrapante
+          g.lineStyle(1, 0x1e293b, 0.65);
+          for (let rx = deckX0 + 18; rx < deckX0 + deckW - 14; rx += 22) {
+            g.lineBetween(rx, deckY0 + 3, rx, deckY0 + deckH - 3);
+          }
+
+          // 4. Bordos laterais de guia amarelos + faixa central de estacionamento TIR
+          g.fillStyle(0xfacc15, 0.92);
+          g.fillRect(deckX0, deckY0, deckW, 6);
+          g.fillRect(deckX0, deckY0 + deckH - 6, deckW, 6);
+          g.fillStyle(0x0f172a, 0.88);
+          for (let sx = deckX0 + 8; sx < deckX0 + deckW - 16; sx += 30) {
+            g.fillRect(sx, deckY0 + 1, 13, 4);
+            g.fillRect(sx, deckY0 + deckH - 5, 13, 4);
+          }
+
+          // Linha central tracejada + caixa de paragem
+          g.lineStyle(2.5, 0xf8fafc, 0.65);
+          for (let dx = deckX0 + 28; dx < deckX0 + deckW - 44; dx += 36) {
+            g.lineBetween(dx, o.y, dx + 18, o.y);
+          }
+          // Chevrons direcionais no convés (orientam entrada pelo lado da rampa -X)
+          g.lineStyle(3, accentHex, 0.88);
+          for (const frac of [0.22, 0.46, 0.70]) {
+            const cx = deckX0 + deckW * frac;
+            g.lineBetween(cx - 14, o.y - 20, cx + 6, o.y);
+            g.lineBetween(cx - 14, o.y + 20, cx + 6, o.y);
+          }
+          // Linha de paragem na proa do convés
+          g.fillStyle(0xf59e0b, 0.95);
+          g.fillRect(deckX0 + deckW - 14, deckY0 + 8, 8, deckH - 16);
+
+          // 5. Superestruturas laterais brancas (passadiços, botes salva-vidas laranja, defensas)
+          g.fillStyle(0xf1f5f9, 0.96);
+          g.fillRoundedRect(x0 + 24, y0 + 3, o.w * 0.76, hullWall - 6, 4);
+          g.fillRoundedRect(x0 + 24, y0 + o.h - hullWall + 3, o.w * 0.76, hullWall - 6, 4);
+          g.fillStyle(accentHex, 0.95);
+          g.fillRect(x0 + 28, y0 + 5, o.w * 0.74, 4);
+          g.fillRect(x0 + 28, y0 + o.h - 9, o.w * 0.74, 4);
+
+          // Botes salva-vidas laranja de emergência nos dois bordos
+          g.fillStyle(0xf97316, 1);
+          for (const bx of [o.x - 110, o.x + 60]) {
+            g.fillRoundedRect(bx - 24, y0 + 5, 48, Math.max(10, hullWall - 11), 5);
+            g.fillRoundedRect(bx - 24, y0 + o.h - hullWall + 6, 48, Math.max(10, hullWall - 11), 5);
+          }
+
+          // 6. Ponte de comando panorâmica na proa (+X) com janelas escuras e radar
+          const bridgeX = deckX0 + deckW + 4;
+          const bridgeW = Math.max(54, o.w * 0.14);
+          g.fillStyle(0xf8fafc, 1);
+          g.fillRoundedRect(bridgeX, y0 + 10, bridgeW, o.h - 20, 8);
+          g.lineStyle(2, 0x0f172a, 0.9);
+          g.strokeRoundedRect(bridgeX, y0 + 10, bridgeW, o.h - 20, 8);
+          // Janelas panorâmicas da ponte
+          g.fillStyle(0x0c4a6e, 1);
+          g.fillRoundedRect(bridgeX + bridgeW - 18, y0 + 20, 12, o.h - 40, 3);
+          // Radar / chaminés marítimas
+          g.fillStyle(accentHex, 1);
+          g.fillCircle(bridgeX + bridgeW * 0.44, o.y, 13);
+          g.fillStyle(0xe2e8f0, 1);
+          g.fillCircle(bridgeX + bridgeW * 0.44, o.y, 6);
+          g.lineStyle(2, 0x0f172a, 0.9);
+          g.lineBetween(bridgeX + bridgeW * 0.44 - 11, o.y, bridgeX + bridgeW * 0.44 + 11, o.y);
+
+          // 7. Placa de transição de popa (-X, encaixe com a rampa Ro-Ro)
+          g.fillStyle(0x64748b, 1);
+          g.fillRect(x0 - 8, deckY0 + 6, 12, deckH - 12);
+          g.lineStyle(1.5, 0x0f172a, 0.85);
+          g.strokeRect(x0 - 8, deckY0 + 6, 12, deckH - 12);
           break;
         }
         case 'ferry_staging_area': {

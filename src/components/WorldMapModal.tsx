@@ -12,6 +12,7 @@ import {
   type GpsHudState,
   type GpsPoiCategory,
 } from '../systems/GpsSystem';
+import { FERRY_ROUTES, FERRY_TERMINAL_CATALOG } from '../systems/FerrySystem';
 import { World } from '../world/World';
 import type { MainScene } from '../scenes/MainScene';
 
@@ -212,6 +213,50 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     [open, scene],
   );
 
+  const ferryBerths = useMemo(
+    () => (open && scene?.world?.objects ? scene.world.objects.ferryBerths : []),
+    [open, scene],
+  );
+
+  const ferryRouteLines = useMemo(() => {
+    if (!open || ferryBerths.length === 0) return [];
+    const byId = new Map(ferryBerths.map((b) => [b.terminalId, b]));
+    return FERRY_ROUTES.map((r) => {
+      const a = byId.get(r.from);
+      const b = byId.get(r.to);
+      if (!a || !b) return null;
+      // Gentle ocean arc control point perpendicular to straight chord so sea lanes curve cleanly over water
+      const mx = (a.x + b.x) * 0.5;
+      const my = (a.y + b.y) * 0.5;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const curveMap: Record<string, number> = {
+        shipyard_atlantic: -0.18,
+        shipyard_arctic: -0.14,
+        downtown_desert: 0.14,
+        shipyard_frost: -0.08,
+        arctic_frost: -0.14,
+        desert_dunes: 0.08,
+        downtown_dunes: 0.15,
+        shipyard_emerald: -0.16,
+        downtown_emerald: 0.14,
+        downtown_south_island: -0.07,
+        atlantic_south_island: -0.11,
+        atlantic_emerald: -0.1,
+        south_island_dunes: 0.12,
+        emerald_frost: -0.18,
+      };
+      const curveSign = curveMap[r.id] ?? 0.08;
+      const cx = mx - (dy / len) * (len * curveSign);
+      const cy = my + (dx / len) * (len * curveSign);
+      return {
+        id: r.id,
+        d: `M${Math.round(a.x)} ${Math.round(a.y)} Q${Math.round(cx)} ${Math.round(cy)} ${Math.round(b.x)} ${Math.round(b.y)}`,
+      };
+    }).filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [open, ferryBerths]);
+
   const gasPumps = useMemo(
     () =>
       open && scene?.world?.objects
@@ -283,8 +328,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         if (m >= -90 && m < 40) {
           r = 16; g = 45; b = 68; // shallow coastal water
         } else if (m >= 40 && m < 130) {
-          if (wx > 15200 && wy < 4850) { r = 152; g = 180; b = 200; }
-          else if (wx > 15200 && wy >= 4850) { r = 186; g = 144; b = 84; }
+          if ((wx > 15200 && wy < 4850) || wy < -7200) { r = 152; g = 180; b = 200; }
+          else if ((wx > 15200 && wy >= 4850) || (wx > 18200 && wy > 17500)) { r = 186; g = 144; b = 84; }
+          else if (wx < -6000) { r = 78; g = 98; b = 86; }
           else if (wx < -1200 || wy < -1200) { r = 74; g = 84; b = 94; }
           else { r = 116; g = 102; b = 74; }
         } else if (m >= 130) {
@@ -739,7 +785,40 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <text x={6750} y={17520} textAnchor="middle" fill="#93c5fd" fontSize={260 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.94}>
                   DOWNTOWN METROPOLITANO
                 </text>
+                <text x={-2250} y={12450} textAnchor="middle" fill="#34d399" fontSize={240 * s} fontWeight="800" letterSpacing={14 * s} opacity={0.95}>
+                  ILHA ATLÂNTICA (FERRY)
+                </text>
+                <text x={8900} y={-14350} textAnchor="middle" fill="#7dd3fc" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                  ILHA GLACIAL (NEVE · FERRY)
+                </text>
+                <text x={23500} y={25550} textAnchor="middle" fill="#fbbf24" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                  ILHA DO SAARA (DESERTO · FERRY)
+                </text>
+                <text x={-10550} y={1550} textAnchor="middle" fill="#34d399" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                  ILHA ESMERALDA (SERRA · FERRY)
+                </text>
+                <text x={6300} y={28650} textAnchor="middle" fill="#c4b5fd" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                  ILHA SUL (PORTO · FERRY)
+                </text>
               </g>
+
+              {/* Maritime Ferry Sea Lanes */}
+              {ferryRouteLines.length > 0 && (
+                <g data-testid="world-map-ferry-lanes" pointerEvents="none">
+                  {ferryRouteLines.map((lane) => (
+                    <path
+                      key={lane.id}
+                      d={lane.d}
+                      fill="none"
+                      stroke="#22d3ee"
+                      strokeWidth={64 * s}
+                      strokeDasharray={`${240 * s} ${180 * s}`}
+                      strokeLinecap="round"
+                      opacity={0.62}
+                    />
+                  ))}
+                </g>
+              )}
 
               {/* Roads */}
               {roadPaths.map((r) => (
@@ -1065,6 +1144,92 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   </text>
                 </g>
               ))}
+
+              {/* Ro-Ro Ferry Terminal markers */}
+              {ferryBerths.map((berth) => {
+                const spec = FERRY_TERMINAL_CATALOG[berth.terminalId];
+                const rad = (berth.angleDeg * Math.PI) / 180;
+                const approachX = Math.round(berth.x - Math.cos(rad) * 460);
+                const approachY = Math.round(berth.y - Math.sin(rad) * 460);
+                return (
+                  <g
+                    key={`ferry-${berth.objectId}`}
+                    data-testid={`world-map-ferry-${berth.terminalId}`}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      if (suppressClickRef.current) return;
+                      onSetGpsDestination({
+                        x: approachX,
+                        y: approachY,
+                        label: spec.name,
+                        subtitle: `${spec.biomeLabel} · GPS (${approachX}, ${approachY})`,
+                        kind: 'poi',
+                        colorHex: spec.colorHex,
+                        poiId: `ferry:${berth.terminalId}`,
+                      });
+                      setGpsTick((t) => t + 1);
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <title>{`${spec.name} — GPS X:${approachX}, Y:${approachY}`}</title>
+                    <circle
+                      cx={berth.x}
+                      cy={berth.y}
+                      r={310 * s}
+                      fill={spec.color}
+                      opacity={0.18}
+                    />
+                    <circle
+                      cx={berth.x}
+                      cy={berth.y}
+                      r={235 * s}
+                      fill="#082f49"
+                      stroke={spec.color}
+                      strokeWidth={46 * s}
+                    />
+                    <text
+                      x={berth.x}
+                      y={berth.y + 74 * s}
+                      textAnchor="middle"
+                      fill="#e0f2fe"
+                      fontSize={210 * s}
+                      fontWeight="900"
+                      fontFamily="monospace"
+                    >
+                      F
+                    </text>
+                    <text
+                      x={berth.x}
+                      y={berth.y - 310 * s}
+                      textAnchor="middle"
+                      fill={spec.color}
+                      fontSize={220 * s}
+                      fontWeight="800"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={54 * s}
+                      strokeLinejoin="round"
+                    >
+                      {spec.shortName}
+                    </text>
+                    <text
+                      x={berth.x}
+                      y={berth.y + 425 * s}
+                      textAnchor="middle"
+                      fill="#bae6fd"
+                      fontSize={145 * s}
+                      fontWeight="700"
+                      fontFamily="monospace"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={42 * s}
+                      strokeLinejoin="round"
+                    >
+                      {`X:${approachX} Y:${approachY}`}
+                    </text>
+                  </g>
+                );
+              })}
 
               {/* Active License Exam Route & Target (Emerald dock or Amber recouple) */}
               {activeExam?.active && (() => {
@@ -1614,6 +1779,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     {(
                       [
                         { id: 'all', label: 'Todos' },
+                        { id: 'ferry', label: 'Ferries' },
                         { id: 'dealership', label: 'Stands' },
                         { id: 'hub', label: 'Hubs' },
                         { id: 'special', label: 'Especiais' },
@@ -1683,8 +1849,18 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                             style={{ backgroundColor: poi.color }}
                           />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold truncate">{poi.name}</div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-semibold truncate">{poi.name}</span>
+                              {poi.category === 'ferry' && (
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[9px] font-mono font-bold text-cyan-300 shrink-0">
+                                  FERRY
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[10px] text-slate-400 truncate">{poi.subtitle}</div>
+                            <div className="text-[10px] font-mono text-cyan-300/80 tabular-nums">
+                              GPS X:{Math.round(poi.x)} · Y:{Math.round(poi.y)}
+                            </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0 text-[11px] font-mono tabular-nums text-slate-300">
@@ -1711,6 +1887,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <div>Traço âmbar — Viadutos (Piso 1)</div>
                   <div>Verde / Âmbar — Oficinas / Bombas</div>
                   <div>Ícone azul/amarelo [E] — Escola de Camionagem</div>
+                  <div>Círculo ciano [F] + linha tracejada — Terminais &amp; Rotas Ferry Ro-Ro</div>
                   <div>Losango colorido [S] — Stands de Camiões (5)</div>
                   <div>Hélice branca — Torres Eólicas (Serra NW)</div>
                   <div>Índigo / Azul / Névoa — Trovoada, chuva, nevoeiro</div>

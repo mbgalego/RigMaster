@@ -53,8 +53,14 @@ import {
   computeCrosswindLateralImpulse,
 } from '../src/systems/WeatherSystem';
 import { TimeOfDaySystem } from '../src/systems/TimeOfDaySystem';
-import { MissionSystem, getMissionBiomeAdvisories } from '../src/systems/MissionSystem';
-import { GarageSystem } from '../src/systems/GarageSystem';
+import {
+  MissionSystem,
+  MISSION_TEMPLATES,
+  getMissionBiomeAdvisories,
+  getMissionBiomeCoverage,
+  requiresFerryCrossing,
+} from '../src/systems/MissionSystem';
+import { GarageSystem, ISLAND_HUB_IDS, OFFICIAL_HUB_IDS } from '../src/systems/GarageSystem';
 import {
   isOccludingWorldObject,
   extractWorldObjectOccluder,
@@ -84,7 +90,7 @@ import {
   radToDeg,
 } from '../src/physics/kingpinMath';
 import { SaveManager, SAVE_KEYS, PREFERENCE_KEYS, SAVE_SCHEMA_VERSION } from '../src/systems/SaveManager';
-import { GpsSystem } from '../src/systems/GpsSystem';
+import { GpsSystem, resolveCrossWaterFerryStep } from '../src/systems/GpsSystem';
 import { SCHOOL_TRUCK_LIST } from '../src/systems/SchoolTruckCatalog';
 import {
   TRUCK_CATALOG,
@@ -153,6 +159,18 @@ import {
   supportsSpriteVisualStyle,
   writeSpriteVisualStyle,
 } from '../src/systems/SpriteStylePresets';
+import {
+  FERRY_ROUTES,
+  FERRY_TERMINAL_IDS,
+  computeFerryDisembarkPose,
+  computeFerryFareEur,
+  evaluateFerryBoarding,
+  formatCrossingDuration,
+  getRoutesFromTerminal,
+  isFerryTerminalId,
+  worldToBerthLocal,
+  type FerryBerthZone,
+} from '../src/systems/FerrySystem';
 import fs from 'fs';
 
 let failures = 0;
@@ -502,7 +520,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   check(
     'GarageSystem: survives malformed JSON in localStorage with valid default hubs',
-    freshGarage.getHubs().length === 7 && freshGarage.getActiveModifier() === 'clear',
+    freshGarage.getHubs().length === 12 && freshGarage.getActiveModifier() === 'clear',
   );
   check(
     'LicenseSystem: filters invalid entries from localStorage without crashing',
@@ -2549,6 +2567,272 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       bitremImpulse <= 20 * 0.016,
     `calm=${calmGust}, desertPeak=${desertStormGustPeak.toFixed(2)}, serraPeak=${serraRidgeGustPeak.toFixed(2)}, solo=${soloTractorImpulse}, rigid=${rigidImpulse.toFixed(4)}, flat=${flatbedImpulse.toFixed(4)}, box=${boxTrailerImpulse.toFixed(4)}, bitrem=${bitremImpulse.toFixed(4)}`,
   );
+  // Ro-Ro Ferry System: boarding alignment, bitrem deck bounds, fares, disembark pose & rigworld v15 integrity
+  {
+    const berthEast: FerryBerthZone = {
+      objectId: 'wo_test_berth',
+      terminalId: 'atlantic_island',
+      name: 'Teste Ilha',
+      color: '#10b981',
+      x: 1000,
+      y: 2000,
+      w: 640,
+      h: 210,
+      angleDeg: 0, // bow = +X (East), stern ramp = -X (West)
+    };
+
+    // RigMaster heading: fwd = (sin a, -cos a); facing East (+X) is a = PI/2
+    const soloReady = evaluateFerryBoarding({
+      berth: berthEast,
+      truckX: 1000,
+      truckY: 2000,
+      truckAngleRad: Math.PI / 2,
+      speedKmh: 0,
+      hasTrailer: false,
+    });
+    const movingTooFast = evaluateFerryBoarding({
+      berth: berthEast,
+      truckX: 1000,
+      truckY: 2000,
+      truckAngleRad: Math.PI / 2,
+      speedKmh: 12,
+      hasTrailer: false,
+    });
+    const misaligned45 = evaluateFerryBoarding({
+      berth: berthEast,
+      truckX: 1000,
+      truckY: 2000,
+      truckAngleRad: Math.PI / 2 + Math.PI / 4,
+      speedKmh: 0,
+      hasTrailer: false,
+    });
+    const trailerHangingOut = evaluateFerryBoarding({
+      berth: berthEast,
+      truckX: 1000,
+      truckY: 2000,
+      truckAngleRad: Math.PI / 2,
+      speedKmh: 0,
+      hasTrailer: true,
+      trailerX: 1000 - 420,
+      trailerY: 2000,
+    });
+    const bitremReady = evaluateFerryBoarding({
+      berth: berthEast,
+      truckX: 1000 + 160,
+      truckY: 2000,
+      truckAngleRad: Math.PI / 2,
+      speedKmh: 2,
+      hasTrailer: true,
+      trailerX: 1000 + 22,
+      trailerY: 2000,
+      hasPupTrailer: true,
+      pupX: 1000 - 140,
+      pupY: 2000,
+    });
+
+    check(
+      'FerrySystem: evaluateFerryBoarding validates deck bounds, alignment (±24°), full stop, trailer overhang & full Bitrem',
+      soloReady.readyToBoard &&
+        soloReady.inProximity &&
+        !movingTooFast.stopped &&
+        !movingTooFast.readyToBoard &&
+        !misaligned45.aligned &&
+        !misaligned45.readyToBoard &&
+        !trailerHangingOut.trailerOnDeck &&
+        !trailerHangingOut.readyToBoard &&
+        bitremReady.readyToBoard &&
+        bitremReady.truckOnDeck &&
+        bitremReady.trailerOnDeck,
+      `solo=${soloReady.readyToBoard}, moving=${movingTooFast.stopped}, misalign=${misaligned45.aligned}, overhang=${trailerHangingOut.trailerOnDeck}, bitrem=${bitremReady.readyToBoard}`,
+    );
+
+    const sampleRoute = FERRY_ROUTES[0]; // baseFareEur = 110
+    const fareSolo = computeFerryFareEur(sampleRoute, false, false, false);
+    const fareTrailer = computeFerryFareEur(sampleRoute, true, false, false);
+    const fareBitrem = computeFerryFareEur(sampleRoute, true, true, false);
+    const fareSandbox = computeFerryFareEur(sampleRoute, true, true, true);
+
+    check(
+      'FerrySystem: computeFerryFareEur applies realistic trailer/bitrem surcharges in Career and 0 € in Sandbox',
+      fareSolo === 110 &&
+        fareTrailer === 175 &&
+        fareBitrem === 230 &&
+        fareSandbox === 0 &&
+        formatCrossingDuration(35) === '35 min' &&
+        formatCrossingDuration(95) === '1h 35m',
+      `solo=${fareSolo}, trailer=${fareTrailer}, bitrem=${fareBitrem}, sandbox=${fareSandbox}`,
+    );
+
+    let allDisembarkOutward = true;
+    for (const deg of [0, 90, -90, 180]) {
+      const b = { x: 2000, y: 3000, w: 640, angleDeg: deg };
+      const pose = computeFerryDisembarkPose(b, {
+        hasTrailer: true,
+        hasPupTrailer: true,
+        leadSpacingPx: 138,
+        pupSpacingPx: 162,
+      });
+      const rad = (deg * Math.PI) / 180;
+      const exitX = -Math.cos(rad);
+      const exitY = -Math.sin(rad);
+      const fwdX = Math.sin(pose.truckAngleRad);
+      const fwdY = -Math.cos(pose.truckAngleRad);
+      const dotOut = fwdX * exitX + fwdY * exitY;
+      const localTruck = worldToBerthLocal(pose.truckX, pose.truckY, b);
+      const localTrailer = worldToBerthLocal(pose.trailerX, pose.trailerY, b);
+      const localPup = worldToBerthLocal(pose.pupX, pose.pupY, b);
+      if (
+        dotOut < 0.999 ||
+        localTruck.lx >= localTrailer.lx ||
+        localTrailer.lx >= localPup.lx ||
+        Math.abs(localTruck.ly) > 0.01 ||
+        Math.abs(localPup.ly) > 0.01 ||
+        localPup.lx > b.w * 0.36
+      ) {
+        allDisembarkOutward = false;
+      }
+    }
+
+    check(
+      'FerrySystem: computeFerryDisembarkPose faces straight out stern ramp (-X) with trailers aligned inside car deck for all berth headings',
+      allDisembarkOutward,
+      'headings=[0°,90°,-90°,180°]',
+    );
+
+    // rigworld.json v16 integrity: 9 connected ferry terminals, 12 HUBs & 5 island road networks
+    const rawWorldV16 = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+      version?: number;
+      roads: Array<{ id: string }>;
+      objects: Array<{
+        id: string;
+        type: string;
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        angle?: number;
+        params?: Record<string, unknown>;
+      }>;
+    };
+    const worldBerths: FerryBerthZone[] = rawWorldV16.objects
+      .filter((o) => o.type === 'ferry_berth' && isFerryTerminalId(o.params?.terminalId))
+      .map((o) => ({
+        objectId: o.id,
+        terminalId: o.params!.terminalId as FerryBerthZone['terminalId'],
+        name: String(o.params?.label ?? o.id),
+        color: '#06b6d4',
+        x: o.x,
+        y: o.y,
+        w: o.w,
+        h: o.h,
+        angleDeg: Number(o.angle) || 0,
+      }));
+    const allTerminalsPresent =
+      FERRY_TERMINAL_IDS.length === 9 &&
+      FERRY_TERMINAL_IDS.every((tid) => worldBerths.some((b) => b.terminalId === tid));
+    const allTerminalsHaveRoutes = FERRY_TERMINAL_IDS.every(
+      (tid) =>
+        getRoutesFromTerminal(tid, worldBerths, {
+          hasTrailer: false,
+          hasPupTrailer: false,
+          moneyEur: 1000,
+          isSandbox: false,
+        }).length >= 1,
+    );
+    const hasAllIslandRings = [
+      'rd_island_ring',
+      'rd_island_quay',
+      'rd_isl_frost_ring',
+      'rd_isl_dunes_ring',
+      'rd_isl_emerald_ring',
+      'rd_isl_south_ring',
+    ].every((id) => rawWorldV16.roads.some((r) => r.id === id));
+    const hubSignCount = rawWorldV16.objects.filter((o) => o.type === 'hub_sign').length;
+
+    // TimeOfDaySystem.advanceMinutes advances simulated world clock during sea crossings
+    const tod = TimeOfDaySystem.getInstance();
+    tod.setRealTime(false);
+    tod.setAutoCycle(false);
+    tod.setPeriod('day', true);
+    const beforeHour = tod.getSnapshot(false).dayProgress * 24;
+    tod.advanceMinutes(90);
+    const afterHour = tod.getSnapshot(false).dayProgress * 24;
+    const expectedHour = (beforeHour + 1.5) % 24;
+    const clockAdvanced = Math.abs(afterHour - expectedHour) < 0.02;
+
+    check(
+      'FerrySystem: rigworld.json v16 contains all 9 connected ferry terminals, 12 hubs, 5 island road loops & crossing clock advance',
+      rawWorldV16.version === 16 &&
+        allTerminalsPresent &&
+        allTerminalsHaveRoutes &&
+        hasAllIslandRings &&
+        hubSignCount === 12 &&
+        clockAdvanced,
+      `ver=${rawWorldV16.version}, berths=${worldBerths.length}, hubs=${hubSignCount}, islandRings=${hasAllIslandRings}, clock=${beforeHour.toFixed(1)}->${afterHour.toFixed(1)}`,
+    );
+
+    // Archipelago Mission Matrix: EVERY island (5) must appear in >= 5 missions in EVERY HUB (12)
+    let minIslandCountPerHub = Infinity;
+    let worstPair = '';
+    for (const hubId of OFFICIAL_HUB_IDS) {
+      const hubTemplates = MISSION_TEMPLATES.filter((m) => m.originHub === hubId);
+      for (const islandId of ISLAND_HUB_IDS) {
+        const count = hubTemplates.filter(
+          (m) => m.targetHub === islandId || m.originHub === islandId,
+        ).length;
+        if (count < minIslandCountPerHub) {
+          minIslandCountPerHub = count;
+          worstPair = `${hubId}->${islandId}=${count}`;
+        }
+      }
+    }
+    const frostCov = getMissionBiomeCoverage({ originHub: 'harbor', targetHub: 'island_frost' });
+    const dunesCov = getMissionBiomeCoverage({ originHub: 'harbor', targetHub: 'island_dunes' });
+    const ferryFlag =
+      requiresFerryCrossing({ originHub: 'harbor', targetHub: 'island_frost' }) &&
+      requiresFerryCrossing({ originHub: 'island_frost', targetHub: 'island_dunes' }) &&
+      !requiresFerryCrossing({ originHub: 'harbor', targetHub: 'shipyard' });
+
+    check(
+      'MissionSystem: every one of the 5 islands is included in >= 5 missions across ALL 12 HUBs with biome & ferry flags',
+      minIslandCountPerHub >= 5 &&
+        frostCov.includesArctic &&
+        !frostCov.includesDesert &&
+        dunesCov.includesDesert &&
+        !dunesCov.includesArctic &&
+        ferryFlag,
+      `totalMissions=${MISSION_TEMPLATES.length}, minPerIslandPerHub=${minIslandCountPerHub} (${worstPair})`,
+    );
+
+    // Cross-water Ferry GPS routing (direct & multi-hop sea itineraries)
+    const toFrost = resolveCrossWaterFerryStep(11000, 1200, 8900, -9620);
+    const toDunes = resolveCrossWaterFerryStep(22600, 10800, 23500, 20620);
+    const emeraldToFrost = resolveCrossWaterFerryStep(-8550, 4920, 8900, -9620);
+    const frostToDunes = resolveCrossWaterFerryStep(8900, -9620, 23500, 20620);
+    const sameLand = resolveCrossWaterFerryStep(8900, -9620, 10650, -12780);
+    check(
+      'GpsSystem: resolveCrossWaterFerryStep routes cross-island targets (direct & multi-hop) to optimal departure Ferry ramp',
+      Boolean(
+        toFrost &&
+          toFrost.departureTerminalId === 'shipyard_north' &&
+          toFrost.nextTerminalId === 'frost_island' &&
+          toFrost.isDirect &&
+          toDunes &&
+          toDunes.departureTerminalId === 'desert_fjord' &&
+          toDunes.nextTerminalId === 'dunes_island' &&
+          toDunes.isDirect &&
+          emeraldToFrost &&
+          emeraldToFrost.departureTerminalId === 'emerald_island' &&
+          emeraldToFrost.nextTerminalId === 'frost_island' &&
+          emeraldToFrost.isDirect &&
+          frostToDunes &&
+          frostToDunes.departureTerminalId === 'frost_island' &&
+          !frostToDunes.isDirect &&
+          sameLand === null,
+      ),
+      `toFrost=${toFrost?.departureTerminalId}->${toFrost?.nextTerminalId}, toDunes=${toDunes?.departureTerminalId}->${toDunes?.nextTerminalId}, emeraldToFrost=${emeraldToFrost?.departureTerminalId}->${emeraldToFrost?.nextTerminalId}, frostToDunes=${frostToDunes?.departureTerminalId}->${frostToDunes?.nextTerminalId}(direct=${frostToDunes?.isDirect})`,
+    );
+  }
 }
 
 console.log(`\nCore systems suite finished: ${passed} passed, ${failures} failed.`);

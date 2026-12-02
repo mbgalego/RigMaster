@@ -61,6 +61,16 @@ import { WeatherRenderer } from '../systems/WeatherRenderer';
 import { ExamController, type ExamNavTarget } from '../systems/ExamController';
 import { TrafficSystem, type MinimapTrafficDot } from '../systems/TrafficSystem';
 import {
+  FERRY_TERMINAL_CATALOG,
+  computeFerryDisembarkPose,
+  evaluateFerryBoarding,
+  formatCrossingDuration,
+  getRoutesFromTerminal,
+  type FerryBerthZone,
+  type FerryRouteOption,
+  type FerryTerminalId,
+} from '../systems/FerrySystem';
+import {
   GpsSystem,
   collectWorldPois,
   type GpsHudState,
@@ -211,6 +221,39 @@ export class MainScene extends Phaser.Scene {
     y: number;
     dist: number;
     buildingId: string;
+  } | null = null;
+  /** Nearest Ro-Ro Ferry berth when the truck is approaching or parked on the car deck. */
+  private nearbyFerry: {
+    terminalId: FerryTerminalId;
+    terminalName: string;
+    shortName: string;
+    color: string;
+    x: number;
+    y: number;
+    dist: number;
+    truckOnDeck: boolean;
+    trailerOnDeck: boolean;
+    aligned: boolean;
+    stopped: boolean;
+    readyToBoard: boolean;
+    hint: string;
+  } | null = null;
+  /** Active maritime crossing sequence (smooth fade + progress bar + destination disembarkation). */
+  private activeFerryCrossing: {
+    routeId: string;
+    fromId: FerryTerminalId;
+    fromName: string;
+    toId: FerryTerminalId;
+    toName: string;
+    toBiomeLabel: string;
+    distanceNm: number;
+    crossingMinutes: number;
+    fareEur: number;
+    destBerth: FerryBerthZone;
+    elapsedMs: number;
+    durationMs: number;
+    progress: number;
+    teleported: boolean;
   } | null = null;
   /** Highlight pulse phase for the nearby pump/repair bay (0..1). */
   private static readonly REPAIR_BAY_RADIUS = 160;
@@ -398,6 +441,31 @@ export class MainScene extends Phaser.Scene {
       y: number;
       dist: number;
     } | null;
+    nearbyFerry: {
+      terminalId: FerryTerminalId;
+      terminalName: string;
+      shortName: string;
+      color: string;
+      x: number;
+      y: number;
+      dist: number;
+      truckOnDeck: boolean;
+      trailerOnDeck: boolean;
+      aligned: boolean;
+      stopped: boolean;
+      readyToBoard: boolean;
+      hint: string;
+    } | null;
+    activeFerryCrossing: {
+      routeId: string;
+      fromName: string;
+      toName: string;
+      toBiomeLabel: string;
+      distanceNm: number;
+      crossingMinutes: number;
+      fareEur: number;
+      progress: number;
+    } | null;
     gameMode: GameMode;
     activeTruckId: string;
     activeTruckType: TruckType;
@@ -494,6 +562,8 @@ export class MainScene extends Phaser.Scene {
     drivingSchoolPos: null,
     nearbyHubDispatch: null,
     nearbyDealership: null,
+    nearbyFerry: null,
+    activeFerryCrossing: null,
     gameMode: 'career',
     activeTruckId: 'truck_iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
@@ -1048,10 +1118,12 @@ export class MainScene extends Phaser.Scene {
         this.tryRefuel();
       });
 
-      // Repair at a garage service bay, open Driving School exams, HUB Dispatch missions, or Dealership Stand with E
+      // Repair at a garage service bay, open Ferry terminal, Driving School exams, HUB Dispatch missions, or Dealership Stand with E
       this.input.keyboard.on('keydown-E', (event: KeyboardEvent) => {
-        if (this.isTypingInInput(event) || this.isEditorMode) return;
-        if (this.nearbyRepairBay) {
+        if (this.isTypingInInput(event) || this.isEditorMode || this.activeFerryCrossing) return;
+        if (this.nearbyFerry?.readyToBoard) {
+          this.events.emit('open-ferry', this.nearbyFerry.terminalId);
+        } else if (this.nearbyRepairBay) {
           this.tryRepair();
         } else if (this.nearbyDrivingSchool) {
           this.events.emit('open-driving-school');
@@ -3998,8 +4070,28 @@ export class MainScene extends Phaser.Scene {
       this.bridgeShadowGraphics?.setAlpha(0.18 + 0.82 * ((this.bridgeUnderpassAlpha - 0.42) / 0.58));
     }
 
-    // When not in editor mode, update vehicle driving physics
-    if (!this.isEditorMode) {
+    // Advance active maritime ferry crossing sequence if underway and push live overlay telemetry
+    if (this.activeFerryCrossing) {
+      this.updateActiveFerryCrossing(delta);
+      this.nearbyFerry = null;
+      this.telemetry.nearbyFerry = null;
+      this.telemetry.activeFerryCrossing = this.activeFerryCrossing
+        ? {
+            routeId: this.activeFerryCrossing.routeId,
+            fromName: this.activeFerryCrossing.fromName,
+            toName: this.activeFerryCrossing.toName,
+            toBiomeLabel: this.activeFerryCrossing.toBiomeLabel,
+            distanceNm: this.activeFerryCrossing.distanceNm,
+            crossingMinutes: this.activeFerryCrossing.crossingMinutes,
+            fareEur: this.activeFerryCrossing.fareEur,
+            progress: this.activeFerryCrossing.progress,
+          }
+        : null;
+      this.telemetry.timeClock = this.timeOfDaySystem.getSnapshot(false).clockText;
+    }
+
+    // When not in editor mode (and not mid-voyage on a ferry), update vehicle driving physics
+    if (!this.isEditorMode && !this.activeFerryCrossing) {
       this.truck.trailerRollingDragFactor = Math.max(
         this.trailer?.rollingDragFactor ?? 1.0,
         this.pupTrailer?.rollingDragFactor ?? 1.0,
@@ -4267,6 +4359,7 @@ export class MainScene extends Phaser.Scene {
       this.nearbyDrivingSchool = null;
       this.nearbyHubDispatch = null;
       this.nearbyDealership = null;
+      this.nearbyFerry = null;
       this.nearbySwapTruck = null;
       const tx = this.truck.body.position.x;
       const ty = this.truck.body.position.y;
@@ -4337,6 +4430,45 @@ export class MainScene extends Phaser.Scene {
             dist: Math.round(d),
             buildingId: stand.buildingId,
           };
+        }
+      }
+      if (this.truck.layer === 0 && !this.activeFerryCrossing) {
+        let bestFerryDist = Infinity;
+        for (const berth of this.world.ferryBerths) {
+          const quickDist = Phaser.Math.Distance.Between(tx, ty, berth.x, berth.y);
+          if (quickDist > berth.w * 0.95) continue;
+          const evalRes = evaluateFerryBoarding({
+            berth,
+            truckX: tx,
+            truckY: ty,
+            truckAngleRad: this.truck.body.angle,
+            speedKmh: this.truck.speedKmh,
+            hasTrailer: Boolean(this.trailer),
+            trailerX: this.trailer?.body.position.x,
+            trailerY: this.trailer?.body.position.y,
+            hasPupTrailer: Boolean(this.pupTrailer),
+            pupX: this.pupTrailer?.body.position.x,
+            pupY: this.pupTrailer?.body.position.y,
+          });
+          if (evalRes.inProximity && evalRes.distPx < bestFerryDist) {
+            bestFerryDist = evalRes.distPx;
+            const spec = FERRY_TERMINAL_CATALOG[berth.terminalId];
+            this.nearbyFerry = {
+              terminalId: berth.terminalId,
+              terminalName: berth.name,
+              shortName: spec.shortName,
+              color: berth.color,
+              x: berth.x,
+              y: berth.y,
+              dist: Math.round(evalRes.distPx),
+              truckOnDeck: evalRes.truckOnDeck,
+              trailerOnDeck: evalRes.trailerOnDeck,
+              aligned: evalRes.aligned,
+              stopped: evalRes.stopped,
+              readyToBoard: evalRes.readyToBoard,
+              hint: evalRes.hint,
+            };
+          }
         }
       }
       const nearbyFleet = this.parkedTruckManager?.findNearby(
@@ -4697,6 +4829,8 @@ export class MainScene extends Phaser.Scene {
               dist: this.nearbyDealership.dist,
             }
           : null,
+        nearbyFerry: this.nearbyFerry ? { ...this.nearbyFerry } : null,
+        activeFerryCrossing: null,
         gameMode: this.reputationSystem.getGameMode(),
         activeTruckId: activeFleetRec.id,
         activeTruckType: this.truck.truckType,
@@ -5404,6 +5538,174 @@ export class MainScene extends Phaser.Scene {
     if (!this.world || !this.garageSystem) return [];
     const activeTruckId = this.reputationSystem?.getActiveTruck()?.id ?? this.telemetry.activeTruckId;
     return collectWorldPois(this.world, this.garageSystem, this.reputationSystem ?? null, activeTruckId);
+  }
+
+  /** Returns available maritime crossings from the terminal the player is currently docked at. */
+  public getFerryRoutesForActiveTerminal(overrideTerminalId?: FerryTerminalId): {
+    terminalId: FerryTerminalId;
+    terminalName: string;
+    subtitle: string;
+    routes: FerryRouteOption[];
+    hasTrailer: boolean;
+    hasPupTrailer: boolean;
+    moneyEur: number;
+    isSandbox: boolean;
+    readyToBoard: boolean;
+    hint: string;
+  } | null {
+    if (!this.world) return null;
+    const terminalId = overrideTerminalId ?? this.nearbyFerry?.terminalId;
+    if (!terminalId) return null;
+    const spec = FERRY_TERMINAL_CATALOG[terminalId];
+    const hasTrailer = Boolean(this.trailer);
+    const hasPupTrailer = Boolean(this.pupTrailer);
+    const isSandbox = this.reputationSystem?.isSandbox() === true;
+    const moneyEur = this.reputationSystem?.getMoney() ?? 0;
+    const routes = getRoutesFromTerminal(terminalId, this.world.ferryBerths, {
+      hasTrailer,
+      hasPupTrailer,
+      moneyEur,
+      isSandbox,
+    });
+    return {
+      terminalId,
+      terminalName: spec.name,
+      subtitle: spec.subtitle,
+      routes,
+      hasTrailer,
+      hasPupTrailer,
+      moneyEur,
+      isSandbox,
+      readyToBoard: Boolean(this.nearbyFerry?.readyToBoard && this.nearbyFerry.terminalId === terminalId),
+      hint: this.nearbyFerry?.hint ?? 'Estacione o conjunto no convés do ferry para zarpar',
+    };
+  }
+
+  /** Initiates a Ro-Ro ferry crossing from the currently boarded terminal along `routeId`. */
+  public boardFerry(routeId: string): { ok: boolean; reason?: string } {
+    if (this.activeFerryCrossing) {
+      return { ok: false, reason: 'Travessia marítima já em curso.' };
+    }
+    if (!this.nearbyFerry || !this.nearbyFerry.readyToBoard) {
+      return {
+        ok: false,
+        reason: this.nearbyFerry?.hint ?? 'Estacione o camião dentro do convés do ferry primeiro.',
+      };
+    }
+    const info = this.getFerryRoutesForActiveTerminal(this.nearbyFerry.terminalId);
+    const chosen = info?.routes.find((r) => r.route.id === routeId);
+    if (!chosen) {
+      return { ok: false, reason: 'Rota marítima indisponível a partir deste terminal.' };
+    }
+    if (!chosen.isSandbox && !chosen.canAfford) {
+      return {
+        ok: false,
+        reason: `Saldo insuficiente: precisa de ${chosen.fareEur} € para o bilhete do ferry.`,
+      };
+    }
+    if (!chosen.isSandbox && chosen.fareEur > 0) {
+      const paid = this.reputationSystem.spendMoney(chosen.fareEur);
+      if (!paid) {
+        return { ok: false, reason: `Saldo insuficiente para o bilhete (${chosen.fareEur} €).` };
+      }
+    }
+
+    const originSpec = FERRY_TERMINAL_CATALOG[this.nearbyFerry.terminalId];
+    this.activeFerryCrossing = {
+      routeId: chosen.route.id,
+      fromId: originSpec.id,
+      fromName: originSpec.shortName,
+      toId: chosen.destination.id,
+      toName: chosen.destination.shortName,
+      toBiomeLabel: chosen.destination.biomeLabel,
+      distanceNm: chosen.route.distanceNm,
+      crossingMinutes: chosen.route.crossingMinutes,
+      fareEur: chosen.fareEur,
+      destBerth: chosen.destBerth,
+      elapsedMs: 0,
+      durationMs: 2600,
+      progress: 0,
+      teleported: false,
+    };
+
+    // Freeze rig immediately for departure and sound ship's foghorn
+    this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
+    this.matter.body.setAngularVelocity(this.truck.body, 0);
+    if (this.trailer) {
+      this.matter.body.setVelocity(this.trailer.body, { x: 0, y: 0 });
+      this.matter.body.setAngularVelocity(this.trailer.body, 0);
+    }
+    if (this.pupTrailer) {
+      this.matter.body.setVelocity(this.pupTrailer.body, { x: 0, y: 0 });
+      this.matter.body.setAngularVelocity(this.pupTrailer.body, 0);
+    }
+    this.audio.playFerryHorn();
+    return { ok: true };
+  }
+
+  /** Advances the smooth Ro-Ro sea crossing sequence and places the rig cleanly on the destination deck. */
+  private updateActiveFerryCrossing(delta: number): void {
+    const c = this.activeFerryCrossing;
+    if (!c) return;
+
+    c.elapsedMs += Math.min(delta, 60);
+    c.progress = Phaser.Math.Clamp(c.elapsedMs / c.durationMs, 0, 1);
+
+    // Keep truck & trailers stationary during transit
+    this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
+    this.matter.body.setAngularVelocity(this.truck.body, 0);
+    if (this.trailer) {
+      this.matter.body.setVelocity(this.trailer.body, { x: 0, y: 0 });
+      this.matter.body.setAngularVelocity(this.trailer.body, 0);
+    }
+    if (this.pupTrailer) {
+      this.matter.body.setVelocity(this.pupTrailer.body, { x: 0, y: 0 });
+      this.matter.body.setAngularVelocity(this.pupTrailer.body, 0);
+    }
+
+    if (!c.teleported && c.progress >= 0.5) {
+      c.teleported = true;
+      const leadOffset = this.trailer ? this.getSingleRigOffset(this.currentVehicleConfig) : 138;
+      const pose = computeFerryDisembarkPose(c.destBerth, {
+        hasTrailer: Boolean(this.trailer),
+        hasPupTrailer: Boolean(this.pupTrailer),
+        leadSpacingPx: leadOffset,
+        pupSpacingPx: 112,
+      });
+
+      this.truck.setPosition(pose.truckX, pose.truckY, pose.truckAngleRad);
+      this.truck.setElevation(0, 0, false);
+      if (this.trailer) {
+        this.trailer.setPosition(pose.trailerX, pose.trailerY, pose.truckAngleRad);
+        this.trailer.setElevation(0, 0, false);
+      }
+      if (this.pupTrailer) {
+        this.pupTrailer.setPosition(pose.pupX, pose.pupY, pose.truckAngleRad);
+        this.pupTrailer.setElevation(0, 0, false);
+      }
+
+      // Advance world clock & cool brakes/engine naturally during sea voyage
+      this.timeOfDaySystem.advanceMinutes(c.crossingMinutes);
+      this.truck.brakeHeat = Math.max(0, this.truck.brakeHeat - 0.65);
+      this.truck.engineHeat = Math.max(0, this.truck.engineHeat - 0.55);
+      this.resetCameraLookAhead();
+      this.cameras.main.centerOn(pose.truckX, pose.truckY);
+      this.world.updateActiveChunks(pose.truckX, pose.truckY, this.getCameraView(this.cameras.main));
+      this.syncActiveTruckStateToFleet(true);
+    }
+
+    if (c.progress >= 1) {
+      const destName = c.toName;
+      const durText = formatCrossingDuration(c.crossingMinutes);
+      const fareNote = c.fareEur > 0 ? ` · ${c.fareEur} €` : '';
+      this.activeFerryCrossing = null;
+      this.playAirBrakeHiss();
+      this.setCouplingNotice(
+        `Chegada ao ${destName} (${durText}${fareNote}) — acelere em frente para desembarcar`,
+        'success',
+        5500,
+      );
+    }
   }
 
 
@@ -6423,6 +6725,44 @@ export class MainScene extends Phaser.Scene {
         g.lineStyle(isNear ? 3 : 2, stand.accentHex, isNear ? 0.95 : 0.6);
         g.beginPath();
         g.arc(stand.x, stand.y, ringR, 0, Math.PI * 2);
+        g.strokePath();
+      }
+
+      // Ro-Ro Ferry car-deck boarding zone highlights & readiness feedback
+      for (const berth of this.world.ferryBerths) {
+        if (berth.x + 440 < view.x - M || berth.x - 440 > view.x + view.width + M ||
+            berth.y + 440 < view.y - M || berth.y - 440 > view.y + view.height + M) continue;
+        ensureCleared();
+        const isCurrent = this.nearbyFerry?.terminalId === berth.terminalId;
+        const isReady = Boolean(isCurrent && this.nearbyFerry?.readyToBoard);
+        const rad = (berth.angleDeg * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const toW = (lx: number, ly: number) => ({ x: berth.x + lx * c - ly * s, y: berth.y + lx * s + ly * c });
+        const minX = -berth.w * 0.46;
+        const maxX = berth.w * 0.34;
+        const halfY = berth.h * 0.34;
+        const corners = [toW(minX, -halfY), toW(maxX, -halfY), toW(maxX, halfY), toW(minX, halfY)];
+        const pulse = Math.sin(this.pumpPulsePhase * Math.PI * 2) * 0.5 + 0.5;
+        const spec = FERRY_TERMINAL_CATALOG[berth.terminalId];
+        const col = isReady ? 0x10b981 : isCurrent ? 0x38bdf8 : spec.colorHex;
+        const alpha = isReady ? 0.85 + pulse * 0.15 : isCurrent ? 0.68 + pulse * 0.2 : 0.38 + pulse * 0.18;
+
+        g.lineStyle(isReady ? 4 : isCurrent ? 3 : 2, col, alpha);
+        g.beginPath();
+        g.moveTo(corners[0].x, corners[0].y);
+        g.lineTo(corners[1].x, corners[1].y);
+        g.lineTo(corners[2].x, corners[2].y);
+        g.lineTo(corners[3].x, corners[3].y);
+        g.closePath();
+        g.strokePath();
+
+        // Pulsing boarding beacon at deck center
+        const centerPt = toW(-berth.w * 0.06, 0);
+        const ringR = isReady ? 34 + pulse * 10 : 24 + pulse * 6;
+        g.lineStyle(isReady ? 3.5 : 2, col, isReady ? 0.95 : 0.6);
+        g.beginPath();
+        g.arc(centerPt.x, centerPt.y, ringR, 0, Math.PI * 2);
         g.strokePath();
       }
     }

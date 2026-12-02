@@ -1,5 +1,14 @@
 import type { TrailerType } from '../entities/Trailer';
-import { GarageSystem, type HubDockSpec, type HubId, type WeatherModifier } from './GarageSystem';
+import {
+  GarageSystem,
+  ISLAND_HUB_IDS,
+  isIslandHub,
+  MAINLAND_HUB_IDS,
+  type HubDockSpec,
+  type HubId,
+  type IslandHubId,
+  type WeatherModifier,
+} from './GarageSystem';
 import { LicenseSystem, type LicenseId } from './LicenseSystem';
 import {
   ReputationSystem,
@@ -967,6 +976,577 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
   },
 ];
 
+interface IslandMetaInfo {
+  shortName: string;
+  articleTo: string;
+  articleFrom: string;
+  biomeNote: string;
+  offroad: boolean;
+  baseTimeBonus: number;
+  repBonus: number;
+  cargoFlavors: Array<{
+    suffix: string;
+    titlePrefix: string;
+    descCargo: string;
+    trailerType: TrailerType;
+    requiredLicense: LicenseId;
+    requiredAxleConfig: AxleConfig;
+    requiredCertificates: CertificateId[];
+    dockIndex: number;
+    baseRep: number;
+    timeSec: number;
+    nightRecommended?: boolean;
+    weatherHazard?: WeatherModifier;
+    isOffroad?: boolean;
+  }>;
+}
+
+const HUB_SHORT_NAMES: Record<string, string> = {
+  harbor: 'Porto Comercial',
+  shipyard: 'Estaleiro Logístico',
+  industrial: 'Zona Industrial',
+  historic: 'Centro Histórico',
+  serra: 'Serra dos Ventos',
+  arctic: 'Base Ártica',
+  desert: 'Oásis do Deserto',
+  island_atlantic: 'Ilha Atlântica',
+  island_frost: 'Ilha Glacial',
+  island_dunes: 'Ilha do Saara',
+  island_emerald: 'Ilha Esmeralda',
+  island_south: 'Ilha Sul',
+};
+
+const ISLAND_MISSION_PROFILES: Record<IslandHubId, IslandMetaInfo> = {
+  island_atlantic: {
+    shortName: 'Ilha Atlântica',
+    articleTo: 'à Ilha Atlântica',
+    articleFrom: 'da Ilha Atlântica',
+    biomeNote: 'Travessia marítima Ro-Ro pelo estreito atlântico.',
+    offroad: false,
+    baseTimeBonus: 0,
+    repBonus: 40,
+    cargoFlavors: [
+      {
+        suffix: 'supply',
+        titlePrefix: 'Abastecimento Insular',
+        descCargo: 'Paletes de abastecimento geral por ferry Ro-Ro',
+        trailerType: 'standard',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 410,
+        timeSec: 330,
+      },
+      {
+        suffix: 'reefer',
+        titlePrefix: 'Cadeia de Frio Atlântica',
+        descCargo: 'Frigorífico de pescado e frescos marítimos',
+        trailerType: 'reefer',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 460,
+        timeSec: 340,
+      },
+      {
+        suffix: 'fuel',
+        titlePrefix: 'Gasóleo Marítimo do Farol',
+        descCargo: 'Cisterna de combustível para os depósitos portuários da ilha',
+        trailerType: 'tanker_fuel',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 2,
+        baseRep: 560,
+        timeSec: 360,
+      },
+      {
+        suffix: 'heavy',
+        titlePrefix: 'Grua Portuária — Prancha Pesada',
+        descCargo: 'Maquinaria pesada de manutenção do cais insular (6×4)',
+        trailerType: 'flatbed_heavy',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 640,
+        timeSec: 375,
+      },
+      {
+        suffix: 'optics',
+        titlePrefix: 'Lentes de Farol & Eletrónica',
+        descCargo: 'Carga frágil de equipamento náutico em travessia noturna',
+        trailerType: 'fragile_glass',
+        requiredLicense: 'H',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 720,
+        timeSec: 365,
+        nightRecommended: true,
+      },
+    ],
+  },
+  island_frost: {
+    shortName: 'Ilha Glacial',
+    articleTo: 'à Ilha Glacial',
+    articleFrom: 'da Ilha Glacial',
+    biomeNote: 'Bioma polar com neve espessa e lago gelado — recomendam-se Correntes ou Pneus de Gelo.',
+    offroad: true,
+    baseTimeBonus: 55,
+    repBonus: 110,
+    cargoFlavors: [
+      {
+        suffix: 'polar_provisions',
+        titlePrefix: 'Provisões Polares — Travessia Ártica',
+        descCargo: 'Contentor isotérmico de víveres e equipamento científico',
+        trailerType: 'container',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 480,
+        timeSec: 390,
+        isOffroad: true,
+      },
+      {
+        suffix: 'cryo_reefer',
+        titlePrefix: 'Comboio Criogénico Glacial',
+        descCargo: 'Frigorífico técnico para o observatório do gelo norte',
+        trailerType: 'reefer',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 520,
+        timeSec: 400,
+        isOffroad: true,
+      },
+      {
+        suffix: 'winter_fuel',
+        titlePrefix: 'Gasóleo Invernal — Lago Gelado',
+        descCargo: 'Cisterna de gasóleo ártico para geradores da estação polar',
+        trailerType: 'tanker_fuel',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 2,
+        baseRep: 630,
+        timeSec: 420,
+        isOffroad: true,
+      },
+      {
+        suffix: 'ice_driller',
+        titlePrefix: 'Perfuradora Glacial 42t (6×4)',
+        descCargo: 'Prancha pesada com equipamento de sondagem para a calota polar',
+        trailerType: 'flatbed_heavy',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 740,
+        timeSec: 440,
+        isOffroad: true,
+      },
+      {
+        suffix: 'polar_adr',
+        titlePrefix: 'Expedição Polar ADR — Tempestade',
+        descCargo: 'Cisterna química pressurizada atravessando o estreito norte e estradas geladas',
+        trailerType: 'tanker_hazmat',
+        requiredLicense: 'X',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: ['ADR_Basic'],
+        dockIndex: 2,
+        baseRep: 890,
+        timeSec: 460,
+        isOffroad: true,
+        nightRecommended: true,
+      },
+    ],
+  },
+  island_dunes: {
+    shortName: 'Ilha do Saara',
+    articleTo: 'à Ilha do Saara',
+    articleFrom: 'da Ilha do Saara',
+    biomeNote: 'Bioma desértico com dunas, cânion vermelho e calor extremo — recomenda-se Kit Deserto e Pneus Mistos.',
+    offroad: true,
+    baseTimeBonus: 55,
+    repBonus: 110,
+    cargoFlavors: [
+      {
+        suffix: 'oasis_water',
+        titlePrefix: 'Cisterna de Água — Oásis Insular',
+        descCargo: 'Abastecimento vital de água potável pelas dunas da ilha',
+        trailerType: 'tanker_milk',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 480,
+        timeSec: 390,
+        isOffroad: true,
+      },
+      {
+        suffix: 'desert_cargo',
+        titlePrefix: 'Suprimentos do Cânion Vermelho',
+        descCargo: 'Contentor logístico de campo para a base solar das dunas',
+        trailerType: 'container',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 510,
+        timeSec: 400,
+        isOffroad: true,
+      },
+      {
+        suffix: 'solar_glass',
+        titlePrefix: 'Painéis Solares — Parque Fotovoltaico',
+        descCargo: 'Módulos fotovoltaicos frágeis expostos a rajadas de areia',
+        trailerType: 'fragile_glass',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 2,
+        baseRep: 640,
+        timeSec: 420,
+        isOffroad: true,
+      },
+      {
+        suffix: 'mining_rig',
+        titlePrefix: 'Escavadora de Cânion 42t (6×4)',
+        descCargo: 'Prancha pesada de extração mineira pelo anel de areia do Saara',
+        trailerType: 'flatbed_heavy',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 750,
+        timeSec: 440,
+        isOffroad: true,
+      },
+      {
+        suffix: 'desert_bitrem',
+        titlePrefix: 'Bitrem de Combustível — Rota das Dunas',
+        descCargo: 'Comboio duplo de cisterna para o terminal solar da ilha desértica',
+        trailerType: 'bitrem_tanker_lead',
+        requiredLicense: 'H',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: ['ADR_Basic'],
+        dockIndex: 1,
+        baseRep: 880,
+        timeSec: 465,
+        isOffroad: true,
+      },
+    ],
+  },
+  island_emerald: {
+    shortName: 'Ilha Esmeralda',
+    articleTo: 'à Ilha Esmeralda',
+    articleFrom: 'da Ilha Esmeralda',
+    biomeNote: 'Ilha montanhosa com florestas de pinheiros, serração e parque eólico.',
+    offroad: true,
+    baseTimeBonus: 45,
+    repBonus: 90,
+    cargoFlavors: [
+      {
+        suffix: 'forest_supply',
+        titlePrefix: 'Abastecimento da Floresta Esmeralda',
+        descCargo: 'Lona comercial destinada ao terminal verde do Atlântico Oeste',
+        trailerType: 'standard',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 460,
+        timeSec: 375,
+      },
+      {
+        suffix: 'dairy_express',
+        titlePrefix: 'Laticínios dos Vales Verdes',
+        descCargo: 'Cisterna alimentar pelas curvas panorâmicas da Ilha Esmeralda',
+        trailerType: 'tanker_milk',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 490,
+        timeSec: 385,
+      },
+      {
+        suffix: 'timber_haul',
+        titlePrefix: 'Toros Florestais — Serração Oeste',
+        descCargo: 'Transporte de madeira serrada pela pista florestal de terra batida',
+        trailerType: 'timber',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 2,
+        baseRep: 590,
+        timeSec: 405,
+        isOffroad: true,
+      },
+      {
+        suffix: 'wind_blade',
+        titlePrefix: 'Pá Eólica 62m — Cume Esmeralda',
+        descCargo: 'Carga ultra-longa indivisível para o parque eólico insular',
+        trailerType: 'long_cargo',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 710,
+        timeSec: 430,
+        isOffroad: true,
+      },
+      {
+        suffix: 'emerald_bitrem',
+        titlePrefix: 'Bitrem Florestal — Madeira & Aço',
+        descCargo: 'Comboio articulado duplo 25.25m para a plataforma logística da ilha',
+        trailerType: 'bitrem_lead',
+        requiredLicense: 'H',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 2,
+        baseRep: 790,
+        timeSec: 445,
+        isOffroad: true,
+      },
+    ],
+  },
+  island_south: {
+    shortName: 'Ilha Sul',
+    articleTo: 'à Ilha Sul',
+    articleFrom: 'da Ilha Sul',
+    biomeNote: 'Grande polo marítimo-industrial a sul com anel viário e porto de águas profundas.',
+    offroad: false,
+    baseTimeBonus: 35,
+    repBonus: 80,
+    cargoFlavors: [
+      {
+        suffix: 'south_teu',
+        titlePrefix: 'Contentor 40ft — Porto da Ilha Sul',
+        descCargo: 'Contentor intermodal de longo curso via ligação Ro-Ro sul',
+        trailerType: 'container',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 450,
+        timeSec: 365,
+      },
+      {
+        suffix: 'south_reefer',
+        titlePrefix: 'Exportação Agrícola — Frigorífico Sul',
+        descCargo: 'Cadeia de frio controlada para o mercado portuário da Ilha Sul',
+        trailerType: 'reefer',
+        requiredLicense: 'C',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 485,
+        timeSec: 375,
+      },
+      {
+        suffix: 'south_fuel',
+        titlePrefix: 'Refinaria Sul — Cisterna Marítima',
+        descCargo: 'Abastecimento petroquímico do cais de contentores da Ilha Sul',
+        trailerType: 'tanker_fuel',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '4x2',
+        requiredCertificates: [],
+        dockIndex: 2,
+        baseRep: 585,
+        timeSec: 395,
+      },
+      {
+        suffix: 'south_heavy',
+        titlePrefix: 'Turbina Naval 42t — Estaleiro Sul',
+        descCargo: 'Prancha pesada de componentes navais para a zona industrial sul',
+        trailerType: 'flatbed_heavy',
+        requiredLicense: 'CE',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 0,
+        baseRep: 690,
+        timeSec: 415,
+      },
+      {
+        suffix: 'south_bitrem',
+        titlePrefix: 'Bitrem Intermodal — Corredor Oceânico',
+        descCargo: 'Comboio duplo consolidado em operação noturna para a Ilha Sul',
+        trailerType: 'bitrem_lead',
+        requiredLicense: 'H',
+        requiredAxleConfig: '6x4',
+        requiredCertificates: [],
+        dockIndex: 1,
+        baseRep: 775,
+        timeSec: 430,
+        nightRecommended: true,
+      },
+    ],
+  },
+};
+
+function buildArchipelagoIslandMissions(): MissionTemplate[] {
+  const generated: MissionTemplate[] = [];
+
+  // 1. Every mainland HUB (7) × Every island HUB (5) × 5 missions = 175 missions
+  for (const originHub of MAINLAND_HUB_IDS) {
+    const originName = HUB_SHORT_NAMES[originHub] ?? originHub;
+    for (const targetIsland of ISLAND_HUB_IDS) {
+      const info = ISLAND_MISSION_PROFILES[targetIsland];
+      for (let i = 0; i < info.cargoFlavors.length; i++) {
+        const flavor = info.cargoFlavors[i];
+        generated.push({
+          id: `ferry_${originHub}_to_${targetIsland}_${i + 1}_${flavor.suffix}`,
+          title: `${flavor.titlePrefix} (${info.shortName})`,
+          description: `${flavor.descCargo}, partindo de ${originName} com destino ${info.articleTo}. ${info.biomeNote}`,
+          originHub,
+          targetHub: targetIsland,
+          targetDockIndex: flavor.dockIndex,
+          trailerType: flavor.trailerType,
+          requiredLicense: flavor.requiredLicense,
+          requiredAxleConfig: flavor.requiredAxleConfig,
+          requiredCertificates: [...flavor.requiredCertificates],
+          baseReputation: flavor.baseRep,
+          targetTimeSec: flavor.timeSec,
+          isOffroadRoute: flavor.isOffroad || originHub === 'arctic' || originHub === 'desert' ? true : undefined,
+          nightRecommended: flavor.nightRecommended,
+          weatherHazard: flavor.weatherHazard,
+        });
+      }
+    }
+  }
+
+  // 2. Every island HUB (5) × Every OTHER island HUB (4) × 5 missions = 100 inter-island missions
+  for (const originIsland of ISLAND_HUB_IDS) {
+    const originInfo = ISLAND_MISSION_PROFILES[originIsland];
+    for (const targetIsland of ISLAND_HUB_IDS) {
+      if (originIsland === targetIsland) continue;
+      const targetInfo = ISLAND_MISSION_PROFILES[targetIsland];
+      for (let i = 0; i < targetInfo.cargoFlavors.length; i++) {
+        const flavor = targetInfo.cargoFlavors[i];
+        generated.push({
+          id: `interisland_${originIsland}_to_${targetIsland}_${i + 1}_${flavor.suffix}`,
+          title: `Rota Inter-Ilhas: ${flavor.titlePrefix}`,
+          description: `${flavor.descCargo} em ligação marítima ${originInfo.articleFrom} até ${targetInfo.articleTo}. ${targetInfo.biomeNote}`,
+          originHub: originIsland,
+          targetHub: targetIsland,
+          targetDockIndex: flavor.dockIndex,
+          trailerType: flavor.trailerType,
+          requiredLicense: flavor.requiredLicense,
+          requiredAxleConfig: flavor.requiredAxleConfig,
+          requiredCertificates: [...flavor.requiredCertificates],
+          baseReputation: flavor.baseRep + 60,
+          targetTimeSec: flavor.timeSec + 45,
+          isOffroadRoute: flavor.isOffroad || originInfo.offroad ? true : undefined,
+          nightRecommended: flavor.nightRecommended,
+          weatherHazard: flavor.weatherHazard,
+        });
+      }
+    }
+
+    // 3. Every island HUB (5) × 5 return missions to mainland HUBs = 25 return missions
+    const mainlandTargets: Array<{
+      hub: HubId;
+      dockIndex: number;
+      trailerType: TrailerType;
+      license: LicenseId;
+      axle: AxleConfig;
+      title: string;
+      cargo: string;
+      baseRep: number;
+      timeSec: number;
+    }> = [
+      {
+        hub: 'harbor',
+        dockIndex: 0,
+        trailerType: 'container',
+        license: 'C',
+        axle: '4x2',
+        title: `Exportação ${originInfo.shortName} → Porto Comercial`,
+        cargo: 'Contentor marítimo 40ft de regresso ao continente',
+        baseRep: 440 + originInfo.repBonus,
+        timeSec: 340 + originInfo.baseTimeBonus,
+      },
+      {
+        hub: 'shipyard',
+        dockIndex: 1,
+        trailerType: 'reefer',
+        license: 'C',
+        axle: '4x2',
+        title: `Carga Refrigerada ${originInfo.shortName} → Estaleiro`,
+        cargo: 'Frigorífico regional via ferry Ro-Ro até ao Estaleiro Logístico',
+        baseRep: 470 + originInfo.repBonus,
+        timeSec: 350 + originInfo.baseTimeBonus,
+      },
+      {
+        hub: 'industrial',
+        dockIndex: 0,
+        trailerType: 'tanker_fuel',
+        license: 'CE',
+        axle: '4x2',
+        title: `Retorno Cisterna ${originInfo.shortName} → Zona Industrial`,
+        cargo: 'Cisterna logística em travessia de regresso à Zona Industrial Sul',
+        baseRep: 560 + originInfo.repBonus,
+        timeSec: 370 + originInfo.baseTimeBonus,
+      },
+      {
+        hub: 'historic',
+        dockIndex: 1,
+        trailerType: 'standard',
+        license: 'C',
+        axle: '4x2',
+        title: `Distribuição Continental ${originInfo.shortName} → Centro Histórico`,
+        cargo: 'Paletes de mercadoria insular até às docas do Centro Histórico',
+        baseRep: 450 + originInfo.repBonus,
+        timeSec: 345 + originInfo.baseTimeBonus,
+      },
+      {
+        hub: originIsland === 'island_frost' ? 'desert' : originIsland === 'island_dunes' ? 'arctic' : 'serra',
+        dockIndex: 0,
+        trailerType: 'flatbed_heavy',
+        license: 'CE',
+        axle: '6x4',
+        title: `Grande Expedição ${originInfo.shortName} → ${
+          HUB_SHORT_NAMES[
+            originIsland === 'island_frost' ? 'desert' : originIsland === 'island_dunes' ? 'arctic' : 'serra'
+          ]
+        }`,
+        cargo: 'Prancha pesada de equipamento especial combinando ferry e estrada continental (6×4)',
+        baseRep: 720 + originInfo.repBonus,
+        timeSec: 440 + originInfo.baseTimeBonus,
+      },
+    ];
+
+    for (let i = 0; i < mainlandTargets.length; i++) {
+      const m = mainlandTargets[i];
+      generated.push({
+        id: `return_${originIsland}_to_${m.hub}_${i + 1}`,
+        title: m.title,
+        description: `${m.cargo}, partindo ${originInfo.articleFrom}. ${originInfo.biomeNote}`,
+        originHub: originIsland,
+        targetHub: m.hub,
+        targetDockIndex: m.dockIndex,
+        trailerType: m.trailerType,
+        requiredLicense: m.license,
+        requiredAxleConfig: m.axle,
+        requiredCertificates: [],
+        baseReputation: m.baseRep,
+        targetTimeSec: m.timeSec,
+        isOffroadRoute: originInfo.offroad || m.hub === 'arctic' || m.hub === 'desert' || m.hub === 'serra' ? true : undefined,
+      });
+    }
+  }
+
+  return generated;
+}
+
+MISSION_TEMPLATES.push(...buildArchipelagoIslandMissions());
+
 export class MissionSystem {
   private static instance: MissionSystem | null = null;
   private static readonly DOCK_HOLD_REQUIRED_SEC = 1.5;
@@ -1933,9 +2513,28 @@ export function getMissionBiomeCoverage(
   const stopHubs = mission.resolvedStops?.map((s) => s.hubId) ?? [];
   const allHubs: HubId[] = [mission.originHub, mission.targetHub, ...stopHubs];
   return {
-    includesArctic: allHubs.includes('arctic'),
-    includesDesert: allHubs.includes('desert'),
+    includesArctic: allHubs.includes('arctic') || allHubs.includes('island_frost'),
+    includesDesert: allHubs.includes('desert') || allHubs.includes('island_dunes'),
   };
+}
+
+/** Returns true whenever a mission requires a Ro-Ro Ferry sea crossing between landmasses. */
+export function requiresFerryCrossing(
+  mission: Pick<MissionTemplate, 'originHub' | 'targetHub'> & {
+    resolvedStops?: Array<{ hubId: HubId }>;
+  },
+): boolean {
+  const hubs: HubId[] = [
+    mission.originHub,
+    mission.targetHub,
+    ...(mission.resolvedStops?.map((s) => s.hubId) ?? []),
+  ];
+  const originLand = isIslandHub(mission.originHub) ? mission.originHub : 'mainland';
+  for (const h of hubs) {
+    const land = isIslandHub(h) ? h : 'mainland';
+    if (land !== originLand) return true;
+  }
+  return false;
 }
 
 /**

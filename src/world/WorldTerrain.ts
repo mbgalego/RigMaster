@@ -964,11 +964,11 @@ export class WorldTerrain {
   /** Original RigWorld island dimensions (kept intact so existing terrain/hubs stay 100% preserved). */
   public static get ORIG_W() { return 13824; }
   public static get ORIG_H() { return 10240; }
-  /** Expanded continent bounds: NW Serra + Original Island + NE Snow + SE Desert + South Downtown NY. */
-  public static get WORLD_MIN_X() { return -6144; }
-  public static get WORLD_MIN_Y() { return -6144; }
-  public static get WORLD_W() { return 31744; }
-  public static get WORLD_H() { return 19456; }
+  /** Expanded archipelago continent + 5 offshore islands bounds. */
+  public static get WORLD_MIN_X() { return -15360; }
+  public static get WORLD_MIN_Y() { return -15360; }
+  public static get WORLD_W() { return 34816; }
+  public static get WORLD_H() { return 29696; }
   public static get WORLD_SPAN_W() { return WorldTerrain.WORLD_W - WorldTerrain.WORLD_MIN_X; }
   public static get WORLD_SPAN_H() { return WorldTerrain.WORLD_H - WorldTerrain.WORLD_MIN_Y; }
 
@@ -1130,8 +1130,6 @@ export class WorldTerrain {
     // 9. Scenic offshore rocky islets in the outer bays (including Liberty Islet off South Downtown)
     const isletNE1 = this.ellipseMetric(x, y, 10550, -2550, 640, 340);
     const isletNE2 = this.ellipseMetric(x, y, 11420, -2050, 260, 190);
-    const isletSW1 = this.ellipseMetric(x, y, -4250, 4850, 480, 340);
-    const isletSW2 = this.ellipseMetric(x, y, -3650, 5650, 230, 180);
     const isletW1 = this.ellipseMetric(x, y, -4780, 1520, 310, 230);
     const isletArctic = this.ellipseMetric(x, y, 29400, -4550, 520, 310);
     const isletFjord = this.ellipseMetric(x, y, 25400, 4850, 360, 210);
@@ -1140,8 +1138,6 @@ export class WorldTerrain {
     const islets = Math.max(
       isletNE1,
       isletNE2,
-      isletSW1,
-      isletSW2,
       isletW1,
       isletArctic,
       isletFjord,
@@ -1149,7 +1145,44 @@ export class WorldTerrain {
       isletLiberty,
     );
 
-    const combined = Math.max(land - outerEdgeGuard, islets);
+    // 9b. Ilha Atlântica — offshore ocean island in SW open sea (reachable exclusively by Ro-Ro Ferry)
+    const atlanticCore = this.ellipseMetric(x, y, -2250, 14400, 1980, 1620);
+    const atlanticQuayNose = this.capsuleMetric(x, y, -1100, 14400, -340, 14400, 320);
+    const atlanticIsland = smoothMax(atlanticCore, atlanticQuayNose, 280);
+
+    // 9c. Ilha Glacial (Snow & Ice Mega-Island, >3.6x Ilha Atlântica — Far North Ocean)
+    const frostCore = this.ellipseMetric(x, y, 8900, -11200, 3750, 2950);
+    const frostEastCape = this.ellipseMetric(x, y, 11700, -11400, 1550, 1300);
+    const frostQuayNose = this.capsuleMetric(x, y, 8900, -8600, 8900, -7920, 360);
+    const frostIsland = smoothMax(smoothMax(frostCore, frostEastCape, 420), frostQuayNose, 320);
+
+    // 9d. Ilha do Saara (Desert & Red Canyon Mega-Island, >3.7x Ilha Atlântica — Far South-East Ocean)
+    const dunesCore = this.ellipseMetric(x, y, 23500, 22100, 3850, 2950);
+    const dunesWestCape = this.ellipseMetric(x, y, 20500, 22450, 1550, 1300);
+    const dunesQuayNose = this.capsuleMetric(x, y, 23500, 19500, 23500, 18820, 360);
+    const dunesIsland = smoothMax(smoothMax(dunesCore, dunesWestCape, 420), dunesQuayNose, 320);
+
+    // 9e. Ilha Esmeralda (Forest & Highland Mega-Island, >3.65x Ilha Atlântica — Far West Ocean)
+    const emeraldCore = this.ellipseMetric(x, y, -10550, 4900, 3750, 3000);
+    const emeraldNorthCape = this.ellipseMetric(x, y, -11450, 2650, 1600, 1250);
+    const emeraldQuayNose = this.capsuleMetric(x, y, -7300, 4900, -6620, 4900, 360);
+    const emeraldIsland = smoothMax(smoothMax(emeraldCore, emeraldNorthCape, 420), emeraldQuayNose, 320);
+
+    // 9f. Ilha Sul / Arquipélago Sul (Port, Urban & Farmland Mega-Island, >3.7x Ilha Atlântica — Far South Ocean)
+    const southCore = this.ellipseMetric(x, y, 6300, 25250, 3850, 2950);
+    const southEastCape = this.ellipseMetric(x, y, 9150, 25450, 1550, 1250);
+    const southQuayNose = this.capsuleMetric(x, y, 6300, 22650, 6300, 21970, 360);
+    const southIsland = smoothMax(smoothMax(southCore, southEastCape, 420), southQuayNose, 320);
+
+    const combined = Math.max(
+      land - outerEdgeGuard,
+      islets,
+      atlanticIsland,
+      frostIsland,
+      dunesIsland,
+      emeraldIsland,
+      southIsland,
+    );
     const applyFine = x < 0 || y < 0 || x > WorldTerrain.ORIG_W || y > WorldTerrain.ORIG_H;
     return combined + wiggle + (applyFine ? fineWiggle : 0);
   }
@@ -1175,8 +1208,45 @@ export class WorldTerrain {
    * - Red Canyon Mesas (SE Desert, ~195m flat plateaus) with flat Oásis do Deserto (0m).
    */
   public elevationAt(x: number, y: number): number {
-    // Fast-path: original RigWorld island & Southern Downtown peninsula stay strictly flat at 0m
+    // Fast-path: original RigWorld island, Southern Downtown peninsula, Ilha Atlântica & Ilha Sul stay flat at 0m
     if (x >= 50 && x <= 13400 && y >= 50 && y <= 19400) return 0;
+    if (x < 900 && x > -5200 && y > 11200 && y < 17600) return 0;
+    if (y > 20200 && x > 1000 && x < 13000) return 0;
+
+    // Offshore Mega-Island #1: Ilha Glacial (Far North Snow Island — polar ridge in West, flat port/lake/hub)
+    if (y < -6600 && x > 3600 && x < 14800) {
+      const peakDist = Math.hypot((x - 6750) / 1850, (y - (-11600)) / 1450);
+      let ih = 255 * (1 - smoothstep(0.18, 1.08, peakDist));
+      const flatHub = 1 - smoothstep(1000, 1850, Math.hypot(x - 8900, y - (-9600)));
+      const flatLake = 1 - smoothstep(0.8, 1.15, Math.hypot((x - 10300) / 1700, (y - (-11800)) / 1100));
+      ih *= (1 - Math.max(flatHub, flatLake));
+      if (ih <= 0.2) return 0;
+      const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+      return Math.max(0, ih * coastTaper);
+    }
+
+    // Offshore Mega-Island #2: Ilha do Saara (Far SE Desert Island — red canyon mesas in West, flat oasis/hub)
+    if (y > 17400 && x > 17600) {
+      const mesaDist = Math.hypot((x - 20850) / 2050, (y - 22450) / 1450);
+      let ih = 185 * (1 - smoothstep(0.42, 1.04, mesaDist));
+      const flatHub = 1 - smoothstep(1050, 1850, Math.hypot(x - 23500, y - 20600));
+      const flatOasis = 1 - smoothstep(900, 1650, Math.hypot(x - 24500, y - 22700));
+      ih *= (1 - Math.max(flatHub, flatOasis));
+      if (ih <= 0.2) return 0;
+      const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+      return Math.max(0, ih * coastTaper);
+    }
+
+    // Offshore Mega-Island #3: Ilha Esmeralda (Far West Forest/Highlands Island — western crest, flat port/hub)
+    if (x < -5600 && y > 400 && y < 9400) {
+      const ridgeDist = Math.hypot((x - (-11900)) / 1950, (y - 4950) / 1650);
+      let ih = 285 * (1 - smoothstep(0.22, 1.10, ridgeDist));
+      const flatHub = 1 - smoothstep(1050, 1950, Math.hypot(x - (-8550), y - 4900));
+      ih *= (1 - flatHub);
+      if (ih <= 0.2) return 0;
+      const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+      return Math.max(0, ih * coastTaper);
+    }
 
     // Eastern Continent Elevation (Pico Branco snow peaks + Desert Red Canyon Mesas + Pass)
     if (x > 13400) {
@@ -1352,6 +1422,13 @@ export class WorldTerrain {
 
   /** High-level climate/biome classification used by physics, weather, and HUD. */
   public biomeAt(x: number, y: number): WorldBiome {
+    // Offshore Mega-Islands explicit biomes
+    if (y < -6600 && x > 3600 && x < 14800) return 'snow';
+    if (y > 17400 && x > 17600) return 'desert';
+    if (y > 20200 && x > 1000 && x < 13000) return 'temperate';
+    if (x < -5600 && y > 400 && y < 9400) return this.elevationAt(x, y) >= 55 ? 'alpine' : 'temperate';
+    if (x < 900 && x > -5200 && y > 11200 && y < 17600) return 'temperate';
+
     if (x > 13000) {
       const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;
       const ySplit = 4850 + (this.fbm(x * 0.0005 + 51, y * 0.0005 + 17, 3) - 0.5) * 880;
@@ -1372,6 +1449,48 @@ export class WorldTerrain {
    * 15 red sandstone canyon mesa, 16 desert oasis
    */
   public regionAt(x: number, y: number): number {
+    // Offshore Mega-Island #1: Ilha Glacial (Snowfields, Glacial Ice Lake, Polar Harbor)
+    if (y < -6600 && x > 3600 && x < 14800) {
+      const alt = this.elevationAt(x, y);
+      if (y > -8900 && Math.abs(x - 8900) < 1100) return 10; // Frosted polar harbor apron
+      const lakeNoise = (this.fbm(x * 0.0015 + 13, y * 0.0015 + 29, 3) - 0.5) * 0.24;
+      if (Math.hypot((x - 10300) / 1600, (y - (-11800)) / 980) + lakeNoise < 1.0) return 12; // Frozen glacial lake
+      if (alt >= 210) return 12;
+      return 11; // Deep snowfields
+    }
+
+    // Offshore Mega-Island #2: Ilha do Saara (Golden Dunes, Red Sandstone Mesas, Desert Oasis)
+    if (y > 17400 && x > 17600) {
+      const alt = this.elevationAt(x, y);
+      const oasisNoise = (this.fbm(x * 0.0017 + 7, y * 0.0017 + 41, 2) - 0.5) * 260;
+      if (Math.hypot(x - 24500, y - 22700) + oasisNoise < 1150) return 16; // Lush island oasis
+      if (alt >= 55) return 15; // Red sandstone mesa plateau
+      const canyonNoise = this.fbm(x * 0.0009 + 19, y * 0.0009 + 53, 3);
+      if (canyonNoise > 0.64) return 15;
+      if (y < 19900 && Math.abs(x - 23500) < 1150) return 13; // Hard-packed desert port roadbed
+      return 14; // Golden desert dunes
+    }
+
+    // Offshore Mega-Island #3: Ilha Esmeralda (Lush Forest, Alpine Highlands, Harbor)
+    if (x < -5600 && y > 400 && y < 9400) {
+      const alt = this.elevationAt(x, y);
+      if (alt >= 220) return 8; // Highland basalt crest
+      if (alt >= 55) return 7; // Emerald alpine pine forest
+      if (x > -8100 && Math.abs(y - 4900) < 1200) return 6; // Eastern ferry harbor & sawmill port
+      const forestPatch = this.fbm(x * 0.0012 + 31, y * 0.0012 + 11, 3);
+      return forestPatch > 0.45 ? 1 : 0;
+    }
+
+    // Offshore Mega-Island #4: Ilha Sul (Deep-Water Port, Urban Boulevard, Industrial Cape & Farmland)
+    if (y > 20200 && x > 1000 && x < 13000) {
+      if (y < 23400 && Math.abs(x - 6300) < 1500) return 6; // Northern ferry port
+      if (x > 8000 && y > 24000 && y < 26800) return 4; // Eastern industrial refinery cape
+      if (x > 4600 && x < 7600 && y > 23600 && y < 25800) return 3; // Central urban town
+      if (y > 25800 && x > 3800 && x < 8400) return 2; // Southern agricultural valley
+      const f = this.fbm(x * 0.0012 + 43, y * 0.0012 + 19, 3);
+      return f > 0.56 ? 1 : 0;
+    }
+
     // Eastern expansion biomes (smooth organic noise-perturbed landscape transitions)
     if (x > 12500) {
       const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;
@@ -1431,6 +1550,13 @@ export class WorldTerrain {
     if (x > 3600 && x < 8200 && y > 2400 && y < 7600) return 3;
     // Farmland belt south of centre
     if (y > 7400 && x > 2600 && x < 9200) return 2;
+    // Offshore Ilha Atlântica (SW ocean — temperate harbor, lighthouse village & green coastal interior)
+    if (x < 900 && y > 11200) {
+      if (x > -960 && y > 13700 && y < 15100) return 6; // Ferry harbor quay
+      if (x < -3050 && y > 13600 && y < 15200) return 5; // Western lighthouse cape
+      const islandForest = this.fbm(x * 0.0014 + 23, y * 0.0014 + 67, 3);
+      return islandForest > 0.54 ? 1 : 0;
+    }
     // Foothills of Serra dos Ventos (x < 0 || y < 0): dense pine forest
     if (x < -100 || y < -100) return 7;
     // Forest patches on the remaining countryside (noise-driven)
@@ -1632,9 +1758,9 @@ export class WorldTerrain {
         } else if (m < 40) {
           r = 17; g = 53; b = 79; // #11354f
         } else if (m < 130) {
-          if (wx > 15200 && wy < 4850) { r = 169; g = 196; b = 214; }
-          else if (wx > 15200 && wy >= 4850) { r = 204; g = 160; b = 93; }
-          else if (wx < -1200 || wy < -1200) { r = 83; g = 91; b = 99; }
+          if ((wx > 15200 && wy < 4850) || (wy < -6600 && wx > 3600 && wx < 14800)) { r = 169; g = 196; b = 214; }
+          else if ((wx > 15200 && wy >= 4850) || (wy > 17400 && wx > 17600)) { r = 204; g = 160; b = 93; }
+          else if (wx < -1200 && wy < 800) { r = 83; g = 91; b = 99; }
           else { r = 138; g = 116; b = 77; }
         } else {
           const region = this.regionAt(wx, wy);

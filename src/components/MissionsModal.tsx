@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Award, CheckCircle, ClipboardList, Compass, Snowflake, Sun, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Award, CheckCircle, ClipboardList, Compass, Ship, Snowflake, Sun, Wrench, X } from 'lucide-react';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
 import {
   getMissionBiomeAdvisories,
   getMissionBiomeCoverage,
   isNightMissionTemplate,
   MissionSystem,
+  requiresFerryCrossing,
   TRAILER_TYPE_LABELS,
   type ActiveMissionState,
   type MissionOffer,
@@ -61,6 +62,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   const [section, setSection] = useState<'missions' | 'certificates'>('missions');
   const [selectedHub, setSelectedHub] = useState<HubId>(dispatchHubId ?? currentHubId);
   const [showLocked, setShowLocked] = useState<boolean>(false);
+  const [routeScope, setRouteScope] = useState<'all' | 'mainland' | 'ferry'>('all');
 
   // M6: Always open on the physical dispatch HUB (if present) or player's current hub
   useEffect(() => {
@@ -125,7 +127,15 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
   const selectedHubObj = hubs.find((h) => h.id === selectedHub) ?? hubs[0];
   const availableIds = new Set(availableMissions.map((m) => m.id));
-  const displayedMissions: MissionOffer[] = showLocked ? allHubMissions : availableMissions;
+  const baseDisplayedMissions: MissionOffer[] = showLocked ? allHubMissions : availableMissions;
+  const ferryMissionCount = baseDisplayedMissions.filter((m) => requiresFerryCrossing(m)).length;
+  const mainlandMissionCount = baseDisplayedMissions.length - ferryMissionCount;
+  const displayedMissions: MissionOffer[] =
+    routeScope === 'ferry'
+      ? baseDisplayedMissions.filter((m) => requiresFerryCrossing(m))
+      : routeScope === 'mainland'
+        ? baseDisplayedMissions.filter((m) => !requiresFerryCrossing(m))
+        : baseDisplayedMissions;
   const lockedCount = Math.max(0, allHubMissions.length - availableMissions.length);
 
   const getLockReasons = (offer: MissionOffer): string[] => {
@@ -416,6 +426,53 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
               );
             })()}
 
+            {/* Route Scope Filter (All / Mainland / Ferry Islands) */}
+            {baseDisplayedMissions.length > 0 && ferryMissionCount > 0 && (
+              <div className="px-3.5 sm:px-6 py-2 border-b border-slate-800/70 bg-slate-950/90 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRouteScope('all')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                      routeScope === 'all'
+                        ? 'bg-slate-200 text-slate-950'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                    }`}
+                  >
+                    Todas ({baseDisplayedMissions.length})
+                  </button>
+                  {mainlandMissionCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRouteScope('mainland')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        routeScope === 'mainland'
+                          ? 'bg-slate-200 text-slate-950'
+                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                      }`}
+                    >
+                      Continente ({mainlandMissionCount})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRouteScope('ferry')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                      routeScope === 'ferry'
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'bg-slate-900 text-cyan-300 hover:bg-slate-800 border border-cyan-500/30'
+                    }`}
+                  >
+                    <Ship className="w-3 h-3" />
+                    Ilhas · Ferry ({ferryMissionCount})
+                  </button>
+                </div>
+                <span className="hidden sm:inline text-[11px] text-slate-500">
+                  5 ilhas · 5+ missões/ilha por HUB
+                </span>
+              </div>
+            )}
+
             {/* Mission List */}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-3 sm:py-4 divide-y divide-slate-800/80">
               {displayedMissions.length === 0 ? (
@@ -500,6 +557,12 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           <h3 className="text-sm font-semibold text-white">
                             {offer.title}
                           </h3>
+                          {requiresFerryCrossing(offer) && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/35 text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-semibold">
+                              <Ship className="w-2.5 h-2.5" />
+                              Ferry
+                            </span>
+                          )}
                           {isRigidOffer && (
                             <span className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
                               Rígido

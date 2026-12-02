@@ -3,7 +3,7 @@ import type { WorldObjects } from '../world/WorldObjects';
 import { SaveManager, SAVE_KEYS } from './SaveManager';
 import { ReputationSystem } from './ReputationSystem';
 
-export const OFFICIAL_HUB_IDS = [
+export const MAINLAND_HUB_IDS = [
   'harbor',
   'shipyard',
   'industrial',
@@ -12,12 +12,31 @@ export const OFFICIAL_HUB_IDS = [
   'arctic',
   'desert',
 ] as const;
+
+export const ISLAND_HUB_IDS = [
+  'island_atlantic',
+  'island_frost',
+  'island_dunes',
+  'island_emerald',
+  'island_south',
+] as const;
+export type IslandHubId = (typeof ISLAND_HUB_IDS)[number];
+
+export const OFFICIAL_HUB_IDS = [
+  ...MAINLAND_HUB_IDS,
+  ...ISLAND_HUB_IDS,
+] as const;
 export type OfficialHubId = (typeof OFFICIAL_HUB_IDS)[number];
 export type HubId = string;
 export type FutureHubId = HubId;
 export type WeatherModifier = 'clear' | 'rain' | 'fog' | 'storm' | 'night';
 
 const OFFICIAL_HUB_SET = new Set<string>(OFFICIAL_HUB_IDS);
+const ISLAND_HUB_SET = new Set<string>(ISLAND_HUB_IDS);
+
+export function isIslandHub(hubId: HubId): hubId is IslandHubId {
+  return ISLAND_HUB_SET.has(hubId);
+}
 
 export function parseHexColor(color: string | undefined, fallback: number = 0x38bdf8): number {
   if (typeof color !== 'string') return fallback;
@@ -376,6 +395,181 @@ export class GarageSystem {
             completed: false,
             targetX: 12288,
             targetY: 8650,
+          },
+        ],
+      },
+      island_atlantic: {
+        id: 'island_atlantic',
+        name: 'Ilha Atlântica',
+        badge: 'ATLÂNTICA',
+        color: '#10b981',
+        neonColorHex: 0x10b981,
+        locationWorld: { x: -1240, y: 14780 },
+        regionRadius: 2600,
+        specialization: 'Ilha Oceânica · Abastecimento & Farol (Ferry)',
+        exclusiveTrailers: ['standard', 'container', 'reefer', 'tanker_milk', 'fragile_glass'],
+        garageIds: ['wo_island_garage'],
+        docks: [
+          { id: 'wo_island_dock_1', label: 'Ilha Atlântica — Cais 1', x: -1368, y: 14780, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_island_dock_2', label: 'Ilha Atlântica — Cais 2', x: -1240, y: 14780, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_island_dock_3', label: 'Ilha Atlântica — Cais 3', x: -1112, y: 14780, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['port_crane', 'dock_water_edge'],
+        unlockedModifier: 'rain',
+        description: 'Ilha costeira do Farol no Oceano Sudoeste, acessível exclusivamente por Ferry Ro-Ro.',
+        contracts: [
+          {
+            id: 'isl_atl_01',
+            title: 'Abastecimento do Farol da Ilha Atlântica',
+            sourceHub: 'harbor',
+            targetHub: 'island_atlantic',
+            cargoDescription: 'Contentores e mantimentos transportados por ferry.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: -1240,
+            targetY: 14780,
+          },
+        ],
+      },
+      island_frost: {
+        id: 'island_frost',
+        name: 'Ilha Glacial',
+        badge: 'GLACIAL',
+        color: '#7dd3fc',
+        neonColorHex: 0x7dd3fc,
+        locationWorld: { x: 8900, y: -9600 },
+        regionRadius: 4600,
+        specialization: 'Mega-Ilha Polar · Neve, Lago Gelado & Correntes (Ferry)',
+        exclusiveTrailers: ['reefer', 'tanker_fuel', 'timber', 'flatbed_heavy', 'container', 'bitrem_lead'],
+        garageIds: ['wo_isl_frost_garage'],
+        docks: [
+          { id: 'wo_isl_frost_dock_1', label: 'Ilha Glacial — Doca Polar 1', x: 8772, y: -9620, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_frost_dock_2', label: 'Ilha Glacial — Doca Polar 2', x: 8900, y: -9620, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_frost_dock_3', label: 'Ilha Glacial — Doca Polar 3', x: 9028, y: -9620, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['pine_snow', 'arctic_outpost'],
+        unlockedModifier: 'storm',
+        description: 'Grande ilha polar a norte com estradas de neve compacta, lago gelado atravessável e estação científica.',
+        contracts: [
+          {
+            id: 'isl_frost_01',
+            title: 'Expedição Polar da Ilha Glacial',
+            sourceHub: 'shipyard',
+            targetHub: 'island_frost',
+            cargoDescription: 'Combustível ártico e equipamento científico via ferry norte.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: 8900,
+            targetY: -9620,
+          },
+        ],
+      },
+      island_dunes: {
+        id: 'island_dunes',
+        name: 'Ilha do Saara',
+        badge: 'SAARA',
+        color: '#fbbf24',
+        neonColorHex: 0xfbbf24,
+        locationWorld: { x: 23500, y: 20600 },
+        regionRadius: 4600,
+        specialization: 'Mega-Ilha Desértica · Dunas, Cânion & Oásis (Ferry)',
+        exclusiveTrailers: ['tanker_fuel', 'tanker_hazmat', 'flatbed_heavy', 'bitrem_lead', 'container', 'bitrem_tanker_lead'],
+        garageIds: ['wo_isl_dunes_garage'],
+        docks: [
+          { id: 'wo_isl_dunes_dock_1', label: 'Ilha do Saara — Doca Dunas 1', x: 23372, y: 20620, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_dunes_dock_2', label: 'Ilha do Saara — Doca Dunas 2', x: 23500, y: 20620, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_dunes_dock_3', label: 'Ilha do Saara — Doca Dunas 3', x: 23628, y: 20620, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['desert_rock_cactus', 'desert_oasis_palms', 'desert_outpost'],
+        unlockedModifier: 'clear',
+        description: 'Vasta ilha desértica no oceano sudeste com dunas douradas, mesas de cânion vermelho, oásis e calor extremo.',
+        contracts: [
+          {
+            id: 'isl_dunes_01',
+            title: 'Comboio de Cisternas — Ilha do Saara',
+            sourceHub: 'desert',
+            targetHub: 'island_dunes',
+            cargoDescription: 'Água dessalinizada e gasóleo para a refinaria insular.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: 23500,
+            targetY: 20620,
+          },
+        ],
+      },
+      island_emerald: {
+        id: 'island_emerald',
+        name: 'Ilha Esmeralda',
+        badge: 'ESMERALDA',
+        color: '#34d399',
+        neonColorHex: 0x34d399,
+        locationWorld: { x: -8550, y: 4900 },
+        regionRadius: 4600,
+        specialization: 'Mega-Ilha Florestal · Serra, Madeireiros & Eólicas (Ferry)',
+        exclusiveTrailers: ['timber', 'long_cargo', 'flatbed_heavy', 'standard', 'reefer', 'bitrem_lead'],
+        garageIds: ['wo_isl_emerald_garage'],
+        docks: [
+          { id: 'wo_isl_emerald_dock_1', label: 'Ilha Esmeralda — Doca 1', x: -8678, y: 4920, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_emerald_dock_2', label: 'Ilha Esmeralda — Doca 2', x: -8550, y: 4920, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_emerald_dock_3', label: 'Ilha Esmeralda — Doca 3', x: -8422, y: 4920, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['wind_turbine', 'log_pile', 'pine_tree'],
+        unlockedModifier: 'fog',
+        description: 'Grande ilha atlântica de florestas densas, serras costeiras, trilhos de terra batida e parque eólico.',
+        contracts: [
+          {
+            id: 'isl_emerald_01',
+            title: 'Extração Madeireira da Ilha Esmeralda',
+            sourceHub: 'serra',
+            targetHub: 'island_emerald',
+            cargoDescription: 'Maquinaria florestal e toros para exportação marítima.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: -8550,
+            targetY: 4920,
+          },
+        ],
+      },
+      island_south: {
+        id: 'island_south',
+        name: 'Ilha Sul',
+        badge: 'ILHA SUL',
+        color: '#a78bfa',
+        neonColorHex: 0xa78bfa,
+        locationWorld: { x: 6300, y: 23600 },
+        regionRadius: 4600,
+        specialization: 'Mega-Ilha Austral · Porto, Indústria & Vale Agrícola (Ferry)',
+        exclusiveTrailers: ['container', 'bitrem_lead', 'tanker_milk', 'fragile_glass', 'tanker_hazmat', 'standard'],
+        garageIds: ['wo_isl_south_garage'],
+        docks: [
+          { id: 'wo_isl_south_dock_1', label: 'Ilha Sul — Terminal 1', x: 6172, y: 23620, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_south_dock_2', label: 'Ilha Sul — Terminal 2', x: 6300, y: 23620, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_isl_south_dock_3', label: 'Ilha Sul — Terminal 3', x: 6428, y: 23620, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['port_crane', 'factory_dock', 'chemical_silo'],
+        unlockedModifier: 'clear',
+        description: 'Grande ilha do Arquipélago Sul com porto de águas profundas, avenida urbana, polo industrial e vale agrícola.',
+        contracts: [
+          {
+            id: 'isl_south_01',
+            title: 'Contentores Expressos para a Ilha Sul',
+            sourceHub: 'industrial',
+            targetHub: 'island_south',
+            cargoDescription: 'Logística intermodal via Shuttle Sul de Downtown.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: 6300,
+            targetY: 23620,
           },
         ],
       },

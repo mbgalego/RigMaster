@@ -1196,6 +1196,54 @@ export class AudioEngine {
     }
   }
 
+  /** Deep dual-tone maritime Ro-Ro ship foghorn played when a ferry departs port. */
+  public playFerryHorn(): void {
+    if (!this.enabled) return;
+    if (!this.ctx) this.init();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const duration = 2.35;
+
+      const master = this.ctx.createGain();
+      master.gain.setValueAtTime(0.001, now);
+      master.gain.linearRampToValueAtTime(0.24, now + 0.16);
+      master.gain.setValueAtTime(0.22, now + 1.45);
+      master.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(420, now);
+      filter.frequency.linearRampToValueAtTime(560, now + 0.25);
+      filter.frequency.exponentialRampToValueAtTime(240, now + duration);
+      filter.Q.setValueAtTime(2.2, now);
+
+      filter.connect(master);
+      master.connect(this.ctx.destination);
+
+      const freqs = [108, 136, 216];
+      const types: OscillatorType[] = ['sawtooth', 'sawtooth', 'triangle'];
+      const gains = [0.55, 0.45, 0.18];
+
+      for (let i = 0; i < freqs.length; i++) {
+        const osc = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        osc.type = types[i];
+        osc.frequency.setValueAtTime(freqs[i] * 0.985, now);
+        osc.frequency.linearRampToValueAtTime(freqs[i], now + 0.18);
+        osc.frequency.setValueAtTime(freqs[i], now + 1.5);
+        osc.frequency.linearRampToValueAtTime(freqs[i] * 0.96, now + duration);
+        og.gain.setValueAtTime(gains[i], now);
+        osc.connect(og);
+        og.connect(filter);
+        osc.start(now);
+        osc.stop(now + duration + 0.04);
+      }
+    } catch {
+      // Ignore audio failures
+    }
+  }
+
   /**
    * Starts the player's truck air horn (sustained while held via H key or HUD Horn button).
    * Uses the uploaded `horn_truck` recording with seamless sustain looping, or dual-tone synth fallback.

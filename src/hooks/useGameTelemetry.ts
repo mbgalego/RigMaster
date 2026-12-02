@@ -65,6 +65,8 @@ export function createInitialTelemetry(): GameTelemetry {
     drivingSchoolPos: null,
     nearbyHubDispatch: null,
     nearbyDealership: null,
+    nearbyFerry: null,
+    activeFerryCrossing: null,
     gameMode: 'career',
     activeTruckId: 'iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
@@ -125,6 +127,8 @@ export function cloneTelemetrySnapshot(t: GameTelemetry): GameTelemetry {
     drivingSchoolPos: t.drivingSchoolPos ? { ...t.drivingSchoolPos } : null,
     nearbyHubDispatch: t.nearbyHubDispatch ? { ...t.nearbyHubDispatch } : null,
     nearbyDealership: t.nearbyDealership ? { ...t.nearbyDealership } : null,
+    nearbyFerry: t.nearbyFerry ? { ...t.nearbyFerry } : null,
+    activeFerryCrossing: t.activeFerryCrossing ? { ...t.activeFerryCrossing } : null,
     activeTruckUpgrades: { ...t.activeTruckUpgrades },
     truckWear: { ...t.truckWear },
     nearbySwapTruck: t.nearbySwapTruck ? { ...t.nearbySwapTruck } : null,
@@ -303,6 +307,29 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
       (prev.nearbyDealership.dealershipId !== next.nearbyDealership.dealershipId ||
         prev.nearbyDealership.x !== next.nearbyDealership.x ||
         prev.nearbyDealership.y !== next.nearbyDealership.y))
+  ) {
+    return true;
+  }
+  if (
+    (prev.nearbyFerry === null) !== (next.nearbyFerry === null) ||
+    (prev.nearbyFerry &&
+      next.nearbyFerry &&
+      (prev.nearbyFerry.terminalId !== next.nearbyFerry.terminalId ||
+        prev.nearbyFerry.readyToBoard !== next.nearbyFerry.readyToBoard ||
+        prev.nearbyFerry.truckOnDeck !== next.nearbyFerry.truckOnDeck ||
+        prev.nearbyFerry.trailerOnDeck !== next.nearbyFerry.trailerOnDeck ||
+        prev.nearbyFerry.aligned !== next.nearbyFerry.aligned ||
+        prev.nearbyFerry.stopped !== next.nearbyFerry.stopped ||
+        prev.nearbyFerry.hint !== next.nearbyFerry.hint))
+  ) {
+    return true;
+  }
+  if (
+    (prev.activeFerryCrossing === null) !== (next.activeFerryCrossing === null) ||
+    (prev.activeFerryCrossing &&
+      next.activeFerryCrossing &&
+      (prev.activeFerryCrossing.routeId !== next.activeFerryCrossing.routeId ||
+        Math.round(prev.activeFerryCrossing.progress * 50) !== Math.round(next.activeFerryCrossing.progress * 50)))
   ) {
     return true;
   }

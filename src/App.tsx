@@ -52,7 +52,9 @@ import {
 const MissionsModal = lazy(() => import('./components/MissionsModal').then((m) => ({ default: m.MissionsModal })));
 const FleetGarageModal = lazy(() => import('./components/FleetGarageModal').then((m) => ({ default: m.FleetGarageModal })));
 const DealershipModal = lazy(() => import('./components/DealershipModal').then((m) => ({ default: m.DealershipModal })));
+const FerryModal = lazy(() => import('./components/FerryModal').then((m) => ({ default: m.FerryModal })));
 const WorkshopUpgradesModal = lazy(() => import('./components/WorkshopUpgradesModal').then((m) => ({ default: m.WorkshopUpgradesModal })));
+import type { FerryTerminalId } from './systems/FerrySystem';
 const WorldMapModal = lazy(() => import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })));
 const MissionEditorModal = lazy(() => import('./components/MissionEditorModal').then((m) => ({ default: m.MissionEditorModal })));
 const LicensesModal = lazy(() => import('./components/LicensesModal').then((m) => ({ default: m.LicensesModal })));
@@ -153,6 +155,7 @@ export default function App() {
   const [customMissionCount, setCustomMissionCount] = useState<number>(0);
   const [showFleetModal, setShowFleetModal] = useState<boolean>(false);
   const [activeDealershipId, setActiveDealershipId] = useState<DealershipId | null>(null);
+  const [activeFerryTerminalId, setActiveFerryTerminalId] = useState<FerryTerminalId | null>(null);
   const [showWorkshopModal, setShowWorkshopModal] = useState<boolean>(false);
   const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTab>('repairs');
   const [showWorldMapModal, setShowWorldMapModal] = useState<boolean>(false);
@@ -367,6 +370,7 @@ export default function App() {
       showMissionEditorModal ||
       showFleetModal ||
       Boolean(activeDealershipId) ||
+      Boolean(activeFerryTerminalId) ||
       showWorkshopModal ||
       showWorldMapModal ||
       showJsonModal ||
@@ -473,6 +477,10 @@ export default function App() {
       setIsMenuOpen(false);
       setActiveDealershipId(dealershipId);
     };
+    const onOpenFerry = (terminalId: FerryTerminalId) => {
+      setIsMenuOpen(false);
+      setActiveFerryTerminalId(terminalId);
+    };
     const onOpenWorkshop = (tab?: WorkshopTab) => {
       setIsMenuOpen(false);
       setWorkshopInitialTab(tab === 'upgrades' ? 'upgrades' : 'repairs');
@@ -494,6 +502,7 @@ export default function App() {
       boundScene?.events.off('open-driving-school', onOpenDrivingSchool);
       boundScene?.events.off('open-hub-missions', onOpenHubMissions);
       boundScene?.events.off('open-dealership', onOpenDealership);
+      boundScene?.events.off('open-ferry', onOpenFerry);
       boundScene?.events.off('open-workshop', onOpenWorkshop);
       boundScene = null;
     };
@@ -506,6 +515,7 @@ export default function App() {
       scene.events.on('open-driving-school', onOpenDrivingSchool);
       scene.events.on('open-hub-missions', onOpenHubMissions);
       scene.events.on('open-dealership', onOpenDealership);
+      scene.events.on('open-ferry', onOpenFerry);
       scene.events.on('open-workshop', onOpenWorkshop);
 
       unsubSceneTelemetry = scene.subscribeTelemetry((snap) => {
@@ -1690,6 +1700,10 @@ export default function App() {
         onOpenDealership={(dealershipId) => {
           setIsMenuOpen(false);
           setActiveDealershipId(dealershipId);
+        }}
+        onOpenFerry={(terminalId) => {
+          setIsMenuOpen(false);
+          setActiveFerryTerminalId(terminalId);
         }}
         onToggleRigidPto={() => getMainScene()?.toggleRigidPto()}
         onToggleSnowChains={() => getMainScene()?.toggleSnowChains()}
@@ -3173,6 +3187,22 @@ export default function App() {
               setMapFocusPoint(null);
               setMapInitialPoiFilter('dealership');
               setShowWorldMapModal(true);
+            }}
+          />
+        )}
+
+        {Boolean(activeFerryTerminalId) && (
+          <FerryModal
+            open={Boolean(activeFerryTerminalId)}
+            info={getMainScene()?.getFerryRoutesForActiveTerminal(activeFerryTerminalId!) ?? null}
+            onClose={() => setActiveFerryTerminalId(null)}
+            onBoardRoute={(routeId) => {
+              const res = getMainScene()?.boardFerry(routeId);
+              if (res?.ok) {
+                setActiveFerryTerminalId(null);
+              } else if (res?.reason) {
+                addToast(res.reason, 'blocked', 3600);
+              }
             }}
           />
         )}
