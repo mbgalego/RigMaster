@@ -12,6 +12,8 @@
 9. **Workshop**: Biome accessories (snow chains kit, desert cooling kit)
 10. **Build config**: Vendor chunking, ETag/304 caching
 
+**Follow-up PR** (merged after initial review): Adds **Ferry System** + **5 Offshore Mega-Islands** + **300 Ferry Missions**
+
 ---
 
 ## 🎯 High-Level Assessment
@@ -37,11 +39,11 @@ const mesaEDist = Math.hypot((x - 26800) / 2600, (y - 8000) / 1650);
 // Downtown
 const dtCoreX = Math.min(x - 1950, 11850 - x);
 ```
-**Problem**: Dozens of hardcoded coordinates, radii, thresholds. Impossible to maintain or tweak without visual regression.
+**Problem**: Dozens of hardcoded coordinates, radii, thresholds. Impossible to maintain or tweak without visual regression. **Now even worse** with 5 new offshore islands adding ~200 more magic numbers.
 **Fix**: Extract to a `WorldGeographyConfig` object with named regions, or at minimum `const` groups with comments.
 
-### 2. `WorldTerrain.ts` — Single File Too Large (2,600+ lines)
-**Problem**: Terrain generation, biome logic, chunk rendering, detail painting, overview, paint strokes — all in one class.
+### 2. `WorldTerrain.ts` — Single File Too Large (2,600+ → **3,000+ lines**)
+**Problem**: Terrain generation, biome logic, chunk rendering, detail painting, overview, paint strokes — all in one class. Now with island logic added.
 **Fix**: Split into:
 - `WorldTerrainCore` (elevation, landmass, coast)
 - `WorldBiomeSystem` (biomeAt, regionAt, biome colors)
@@ -56,10 +58,9 @@ const clampedAccel = Math.max(-20, Math.min(20, rawAccel));
 **Problem**: Aerodynamic coefficients hardcoded. No config, no tuning knob.
 **Fix**: Move to `CrosswindPhysicsConfig` with named constants.
 
-### 4. `rigworld.json` — Downtown Replaced Entire Object Layout with Lamp Grid
-**Problem**: The diff shows ALL previous downtown objects (hospital, fire station, police, schools, dealerships, trailers, walls, signs, driving school) **deleted** and replaced with 100+ `lamp` objects in a grid.
-**Risk**: This looks like accidental data loss or incomplete WIP. The downtown area now has only lamps — no buildings, no dealerships, no mission hubs.
-**Action Required**: **Verify this is intentional.** If WIP, revert or complete the downtown rebuild.
+### 4. ~~`rigworld.json` — Downtown Replaced with Lamp Grid~~ ✅ **FIXED in Follow-up PR**
+**Previous Problem**: All downtown objects deleted, replaced with 100+ `lamp` grid.
+**Resolution**: Follow-up PR properly populates downtown + adds 5 offshore islands with full content (ferry terminals, hubs, buildings, roads, props). **Issue resolved.**
 
 ### 5. `SpriteRegistry.ts` — `ResilientImageFile` Extension Hardcoded to 'webp' (Line ~763)
 ```typescript
@@ -84,8 +85,8 @@ const rawMaterial = r.material === 'flower_garden' ? 'city_garden' : r.material;
 { id: 'storm-arctic-ne', x: 21800, y: -700, ... }
 { id: 'storm-desert-se', x: 24200, y: 11400, ... }
 ```
-**Problem**: Original island (where 90% of gameplay happens) has no dynamic storm cells — only forced modifiers.
-**Fix**: Add 2-3 storm cells over original island (Serra, Atlantic coast, Industrial zone).
+**Problem**: Original island (where 90% of gameplay happens) has no dynamic storm cells — only forced modifiers. **Now 5 new islands also lack storm cells.**
+**Fix**: Add 2-3 storm cells over original island (Serra, Atlantic coast, Industrial) + 1-2 per offshore island.
 
 ### 8. `MissionSystem.ts` / `MissionsModal.tsx` — Biome Advisory Logic Duplicated
 - `getMissionBiomeCoverage()` / `getMissionBiomeAdvisories()` in `MissionSystem.ts`
@@ -122,27 +123,46 @@ maxParallelDownloads: 10,
 **Problem**: Dev server (Vite) uses HTTP/1.1; production may be behind CDN/HTTP/2. 10 may exceed browser per-origin limit (6 for HTTP/1.1).
 **Fix**: Keep at 6 for compatibility, or detect protocol.
 
+### 13. `FerrySystem.ts` — Magic Numbers in Boarding Geometry (Lines ~400-500)
+```typescript
+const minDeckX = -berth.w * 0.48;
+const maxDeckX = berth.w * 0.36;
+const maxDeckY = berth.h * 0.36;
+// Proximity envelope covers the ramp throat (-0.75*w) through the deck
+const inProximity = localTruck.lx >= -berth.w * 0.78 && ...
+```
+**Problem**: Geometric thresholds hardcoded (0.48, 0.36, 0.78, 0.68, 0.56, 0.38, 0.62, 0.40, 0.42). No config, hard to tune for different berth sizes.
+**Fix**: Extract to `FerryBoardingConfig` with named constants per berth class.
+
+### 14. `FerrySystem.ts` — `FERRY_ROUTES` Array Hardcoded (20 routes, ~300 lines)
+**Problem**: All route data (distances, times, fares, scenic notes) inline. Adding new islands requires editing this massive array.
+**Fix**: Move to JSON data file (`ferry-routes.json`) loaded at runtime, or generate from terminal positions.
+
+### 15. `MissionSystem.ts` — `buildArchipelagoIslandMissions()` Generates 300 Missions Inline (~600 lines)
+**Problem**: Mission templates for 5 islands × 7 mainland hubs × 5 flavors + inter-island + returns all generated in one massive function. Cargo flavor data duplicated in `ISLAND_MISSION_PROFILES`.
+**Fix**: Move island mission profiles to JSON data file; keep generator but make it data-driven.
+
 ---
 
 ## 🟡 Minor Issues (Nice to Fix)
 
-### 13. `WorldTerrain.ts` — Overview Step Doubled (40 → 80) with Comment "Fast Overview"
+### 16. `WorldTerrain.ts` — Overview Step Doubled (40 → 80) with Comment "Fast Overview"
 ```typescript
 const step = 80; // 80 world px per texel (fast overview underlay beneath crisp chunks)
 ```
 **Trade-off**: Overview texture now 4× smaller (faster to generate) but blurrier at high zoom. Acceptable if chunks render on top, but verify no visible seam at chunk boundaries.
 
-### 14. `WeatherSystem.ts` — `computeWindGustIntensity` Returns Quantized Value
+### 17. `WeatherSystem.ts` — `computeWindGustIntensity` Returns Quantized Value
 ```typescript
 return Math.round(clamp01(basePotential * gustEnvelope) * 1000) / 1000;
 ```
 **Why**: Quantization to 0.001? Adds determinism but reduces smoothness. Remove unless needed for network sync.
 
-### 15. `SpriteRegistry.ts` — `BASE_CRITICAL_SPRITE_KEYS` Hardcoded List (Lines ~550-620)
+### 18. `SpriteRegistry.ts` — `BASE_CRITICAL_SPRITE_KEYS` Hardcoded List (Lines ~550-620)
 **Problem**: 70+ keys manually maintained. If new critical sprite added, easy to forget.
 **Fix**: Generate from category tags (`'critical': true` in `AVAILABLE_SPRITES` entries) or use glob pattern.
 
-### 16. `vite.config.ts` — Manual Chunks Only for 3 Vendors
+### 19. `vite.config.ts` — Manual Chunks Only for 3 Vendors
 ```typescript
 manualChunks(id) {
   if (id.includes('node_modules/phaser')) return 'vendor-phaser';
@@ -152,12 +172,15 @@ manualChunks(id) {
 ```
 **Problem**: Other large deps (if any) not chunked. Consider `splitVendorChunkPlugin` or regex.
 
-### 17. `scripts/test-core-systems.ts` / `test-phase1-systems.ts` — No New Biome/Weather Tests
-**Problem**: Added massive world/biome/weather systems but tests only cover existing systems.
+### 20. `scripts/test-core-systems.ts` / `test-phase1-systems.ts` — No New Biome/Weather/Ferry Tests
+**Problem**: Added massive world/biome/weather/ferry systems but tests only cover existing systems.
 **Fix**: Add tests for:
-- `WorldTerrain.biomeAt()` across zone boundaries
+- `WorldTerrain.biomeAt()` across zone boundaries (including 5 new islands)
 - `WeatherSystem.computeWindGustIntensity()` edge cases
 - `MissionSystem.getMissionBiomeAdvisories()` with/without kits
+- `FerrySystem.evaluateFerryBoarding()` geometric edge cases
+- `FerrySystem.computeFerryDisembarkPose()` with/without trailers
+- `FerrySystem.getRoutesFromTerminal()` affordability filtering
 
 ---
 
@@ -189,6 +212,37 @@ if (x >= 50 && x <= 13400 && y >= 50 && y <= 19400) return 0;
 - Crosswind physics respects trailer type (sail factor)
 - **Cohesive feature vertical slice.**
 
+### ✅ Ferry System — Comprehensive & Well-Designed (`FerrySystem.ts`, `FerryModal.tsx`)
+- **9 terminals** (3 mainland + 5 offshore islands + 1 original Atlantic island)
+- **20 routes** including mainland↔island, inter-island, coastal expresses
+- Full boarding evaluation (truck+trailer+pup geometric checks, alignment, stopped)
+- Disembark pose computation (faces stern ramp, trailers lined up)
+- Fare calculation with trailer/bitrem surcharges
+- Route filtering by affordability & active berths
+- **Excellent geometric logic** for Ro-Ro ferry operations
+
+### ✅ 5 Offshore Mega-Islands Properly Populated (Follow-up PR)
+Each island is a **distinct gameplay zone** with:
+| Island | Biome | Size | Key Features |
+|--------|-------|------|--------------|
+| **Ilha Atlântica** | Temperate | ~1× | Harbor, lighthouse cape, green interior |
+| **Ilha Glacial** | Snow/Ice | ~3.6× | Polar ridge, frozen lake, snowfields, arctic harbor |
+| **Ilha do Saara** | Desert | ~3.7× | Red canyon mesas, golden dunes, oasis, desert harbor |
+| **Ilha Esmeralda** | Forest/Alpine | ~3.65× | Basalt crest, pine forest, sawmill, ferry port |
+| **Ilha Sul** | Industrial/Urban/Farm | ~3.7× | Deep-water port, urban town, refinery cape, agricultural valley |
+
+- Each has: ferry berth + ramp + staging + pier + office + fenders + bollards + lamps
+- Each has: hub HQ, garage, fuel, parking pads, unique buildings (warehouses, church, villas)
+- Each has: distinct hub sign with badge/color
+
+### ✅ 300 New Ferry/Inter-Island Missions (`MissionSystem.ts`)
+- 175 mainland → island (7 hubs × 5 islands × 5 cargo flavors)
+- 100 inter-island (5 islands × 4 others × 5 flavors)
+- 25 return island → mainland (5 islands × 5 targets)
+- Biome-specific cargo: polar provisions, cryo reefers, desert water, solar glass, timber, wind blades, bitrems
+- Proper license/axle/certificate requirements per flavor
+- `requiresFerryCrossing()` helper for GPS/routing
+
 ### ✅ Sprite Style Presets (`SpriteStylePresets.ts`)
 - Sparse storage in `params` (zero JSON bloat for defaults)
 - Canvas2D chunk baking applies once (zero runtime cost)
@@ -205,27 +259,31 @@ if (x >= 50 && x <= 13400 && y >= 50 && y <= 19400) return 0;
 
 ## 📋 Suggested PR Split (For Reviewability)
 
-This PR should be **3-4 separate PRs**:
+This PR should be **5-6 separate PRs**:
 
 | PR | Scope | Files |
 |----|-------|-------|
 | **1** | Asset Migration (PNG→WebP) + SpriteRegistry updates | All `public/assets/**`, `SpriteRegistry.ts`, `config.ts` (loader) |
-| **2** | World Expansion + Terrain/Biome Systems | `WorldTerrain.ts`, `WorldObjects.ts`, `rigworld.json`, `WorldMapModal.tsx` |
+| **2** | World Expansion (Mainland) + Terrain/Biome Systems | `WorldTerrain.ts`, `WorldObjects.ts`, `rigworld.json` (mainland), `WorldMapModal.tsx` |
 | **3** | Audio System | `AudioCatalog.ts`, `AudioEngine.ts`, `Truck.ts` (ignition/horn), `TouchControls.tsx` (ignition/horn) |
-| **4** | Weather + Crosswind + Biome Advisories + Workshop | `WeatherSystem.ts`, `MissionSystem.ts`, `MissionsModal.tsx`, `WorkshopUpgradesModal.tsx`, `SpriteStylePresets.ts` |
+| **4** | Weather + Crosswind + Biome Advisories + Workshop | `WeatherSystem.ts`, `MissionSystem.ts` (biome), `MissionsModal.tsx`, `WorkshopUpgradesModal.tsx`, `SpriteStylePresets.ts` |
+| **5** | Ferry System (Core) | `FerrySystem.ts`, `FerryModal.tsx`, `GarageSystem.ts` (island hubs) |
+| **6** | Offshore Islands + Ferry Missions | `WorldTerrain.ts` (islands), `rigworld.json` (islands), `MissionSystem.ts` (ferry missions) |
 
 ---
 
 ## ✅ Approval Checklist
 
-- [ ] **Critical**: Verify `rigworld.json` downtown lamp grid is intentional (not data loss)
 - [ ] **Critical**: Fix `ResilientImageFile` extension inference
-- [ ] **Critical**: Extract magic numbers in `WorldTerrain` to config
+- [ ] **Critical**: Extract magic numbers in `WorldTerrain` to config (now **~500 magic numbers** with islands)
+- [ ] **Critical**: Extract magic numbers in `FerrySystem` boarding geometry to config
+- [ ] **Critical**: Move `FERRY_ROUTES` and `ISLAND_MISSION_PROFILES` to JSON data files
 - [ ] **Major**: Split `WorldTerrain.ts` into 3-4 classes
-- [ ] **Major**: Add storm cells over original island
+- [ ] **Major**: Add storm cells over original island + 5 offshore islands
 - [ ] **Major**: Deduplicate biome advisory logic
 - [ ] **Major**: Split `TouchControls` / `WorkshopUpgradesModal` into sub-components
-- [ ] **Minor**: Add integration tests for new biome/weather systems
+- [ ] **Major**: Move `buildArchipelagoIslandMissions()` to data-driven generator
+- [ ] **Minor**: Add integration tests for new biome/weather/ferry systems
 - [ ] **Minor**: Document `blendRgbTint` vs CSS filter mismatch
 - [ ] **Process**: Split into multiple PRs for review
 
@@ -235,6 +293,13 @@ This PR should be **3-4 separate PRs**:
 
 **This is a feature-rich, ambitious PR with excellent architectural direction** (tiered loading, biome-aware systems, progressive enhancement). The WebP migration alone is a huge win.
 
-**However, the monolithic `WorldTerrain.ts`, hardcoded geography, and the suspicious `rigworld.json` downtown replacement need attention before merge.** Recommend splitting into focused PRs and addressing the critical issues above.
+**The follow-up PR (Ferry + 5 Islands) is exceptionally well done:**
+- Fixed the critical `rigworld.json` downtown issue completely
+- Added a full Ro-Ro ferry system with geometric boarding logic
+- 5 distinct offshore islands, each a full gameplay zone with unique biome
+- 300 missions integrating ferry travel with biome-specific cargo
+- All systems interconnected (weather, missions, GPS, garage, UI)
 
-**Estimated effort to address critical/major issues**: ~2-3 days of focused refactoring.
+**Remaining critical work**: Extract the **~500 magic numbers** in `WorldTerrain.ts` and **~50 in `FerrySystem.ts`** to config objects, and move the large static data arrays (`FERRY_ROUTES`, `ISLAND_MISSION_PROFILES`) to JSON files. This would make the world/ferry systems maintainable and extensible.
+
+**Estimated effort to address critical/major issues**: ~3-4 days of focused refactoring.
