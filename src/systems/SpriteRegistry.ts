@@ -3,6 +3,9 @@ import type { CertificateId, TruckType, UpgradeSlot } from './TruckCatalog';
 import type { TrailerType } from '../entities/Trailer';
 import type { LicenseId } from './LicenseSystem';
 import type { RepairPartId } from './EconomyMath';
+import { inferImageExtension } from './SpriteUrlUtils';
+
+export { inferImageExtension };
 
 /**
  * Central manifest & safe preloader for RigMaster 2D sprites & seamless tiles (Phase D).
@@ -347,6 +350,8 @@ export interface SpriteAssetEntry {
   key: SpriteAssetKey;
   url: string;
   category: 'tile' | 'truck' | 'trailer' | 'building' | 'prop' | 'traffic';
+  /** When true, preloaded in Tier-1 boot pack before the first interactive frame. */
+  critical?: boolean;
 }
 
 /**
@@ -356,26 +361,27 @@ export interface SpriteAssetEntry {
  */
 export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   // Phase D1 — Seamless Surface Tiles (17/17 — 512×512 WebP, no chroma key)
-  { key: 'tile_road_asphalt', url: '/assets/sprites/tiles/road_asphalt.webp', category: 'tile' },
-  { key: 'tile_road_cobble', url: '/assets/sprites/tiles/road_cobble.webp', category: 'tile' },
-  { key: 'tile_road_dirt', url: '/assets/sprites/tiles/road_dirt.webp', category: 'tile' },
-  { key: 'tile_pad_concrete', url: '/assets/sprites/tiles/pad_concrete.webp', category: 'tile' },
-  { key: 'tile_terrain_grass', url: '/assets/sprites/tiles/terrain_grass.webp', category: 'tile' },
-  { key: 'tile_terrain_forest', url: '/assets/sprites/tiles/terrain_forest.webp', category: 'tile' },
-  { key: 'tile_terrain_sand', url: '/assets/sprites/tiles/terrain_sand.webp', category: 'tile' },
-  { key: 'tile_terrain_alpine_rock', url: '/assets/sprites/tiles/terrain_alpine_rock.webp', category: 'tile' },
-  { key: 'tile_terrain_alpine_summit', url: '/assets/sprites/tiles/terrain_alpine_summit.webp', category: 'tile' },
-  { key: 'tile_terrain_water', url: '/assets/sprites/tiles/terrain_water.webp', category: 'tile' },
-  { key: 'tile_terrain_city_garden', url: '/assets/sprites/tiles/terrain_city_garden.webp', category: 'tile' },
+  { key: 'tile_road_asphalt', url: '/assets/sprites/tiles/road_asphalt.webp', category: 'tile', critical: true },
+  { key: 'tile_road_cobble', url: '/assets/sprites/tiles/road_cobble.webp', category: 'tile', critical: true },
+  { key: 'tile_road_dirt', url: '/assets/sprites/tiles/road_dirt.webp', category: 'tile', critical: true },
+  { key: 'tile_pad_concrete', url: '/assets/sprites/tiles/pad_concrete.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_grass', url: '/assets/sprites/tiles/terrain_grass.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_forest', url: '/assets/sprites/tiles/terrain_forest.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_sand', url: '/assets/sprites/tiles/terrain_sand.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_alpine_rock', url: '/assets/sprites/tiles/terrain_alpine_rock.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_alpine_summit', url: '/assets/sprites/tiles/terrain_alpine_summit.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_water', url: '/assets/sprites/tiles/terrain_water.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_city_garden', url: '/assets/sprites/tiles/terrain_city_garden.webp', category: 'tile', critical: true },
+  // Deprecated legacy tile kept in manifest for backward compatibility, excluded from Tier-1 critical boot pack
   { key: 'tile_terrain_flower_garden', url: '/assets/sprites/tiles/terrain_flower_garden.webp', category: 'tile' },
-  { key: 'tile_terrain_snow', url: '/assets/sprites/tiles/terrain_snow.webp', category: 'tile' },
-  { key: 'tile_road_snow', url: '/assets/sprites/tiles/road_snow.webp', category: 'tile' },
-  { key: 'tile_road_ice', url: '/assets/sprites/tiles/road_ice.webp', category: 'tile' },
-  { key: 'tile_terrain_desert_dunes', url: '/assets/sprites/tiles/terrain_desert_dunes.webp', category: 'tile' },
-  { key: 'tile_terrain_desert_mesa', url: '/assets/sprites/tiles/terrain_desert_mesa.webp', category: 'tile' },
+  { key: 'tile_terrain_snow', url: '/assets/sprites/tiles/terrain_snow.webp', category: 'tile', critical: true },
+  { key: 'tile_road_snow', url: '/assets/sprites/tiles/road_snow.webp', category: 'tile', critical: true },
+  { key: 'tile_road_ice', url: '/assets/sprites/tiles/road_ice.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_desert_dunes', url: '/assets/sprites/tiles/terrain_desert_dunes.webp', category: 'tile', critical: true },
+  { key: 'tile_terrain_desert_mesa', url: '/assets/sprites/tiles/terrain_desert_mesa.webp', category: 'tile', critical: true },
 
   // Phase D1 + v2.29 — Drivable Fleet Trucks (23/23 — 100% complete! RGBA WebP, facing UP / North)
-  { key: 'truck_iveco_daily_4x2', url: '/assets/sprites/vehicles/trucks/iveco_daily_4x2.webp', category: 'truck' },
+  { key: 'truck_iveco_daily_4x2', url: '/assets/sprites/vehicles/trucks/iveco_daily_4x2.webp', category: 'truck', critical: true },
   { key: 'truck_scania_r_4x2', url: '/assets/sprites/vehicles/trucks/scania_r_4x2.webp', category: 'truck' },
   { key: 'truck_man_tgx_6x4', url: '/assets/sprites/vehicles/trucks/man_tgx_6x4.webp', category: 'truck' },
   { key: 'truck_volvo_fh_6x4', url: '/assets/sprites/vehicles/trucks/volvo_fh_6x4.webp', category: 'truck' },
@@ -400,9 +406,9 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'truck_scania_torpedo_t730_6x4', url: '/assets/sprites/vehicles/trucks/scania_torpedo_t730_6x4.webp', category: 'truck' },
 
   // Phase D2 — Semi-Trailers (14/14 — 100% complete! RGBA WebP, facing UP / North)
-  { key: 'trailer_standard', url: '/assets/sprites/vehicles/trailers/standard.webp', category: 'trailer' },
-  { key: 'trailer_reefer', url: '/assets/sprites/vehicles/trailers/reefer.webp', category: 'trailer' },
-  { key: 'trailer_container', url: '/assets/sprites/vehicles/trailers/container.webp', category: 'trailer' },
+  { key: 'trailer_standard', url: '/assets/sprites/vehicles/trailers/standard.webp', category: 'trailer', critical: true },
+  { key: 'trailer_reefer', url: '/assets/sprites/vehicles/trailers/reefer.webp', category: 'trailer', critical: true },
+  { key: 'trailer_container', url: '/assets/sprites/vehicles/trailers/container.webp', category: 'trailer', critical: true },
   { key: 'trailer_tanker_milk', url: '/assets/sprites/vehicles/trailers/tanker_milk.webp', category: 'trailer' },
   { key: 'trailer_long_cargo', url: '/assets/sprites/vehicles/trailers/long_cargo.webp', category: 'trailer' },
   { key: 'trailer_flatbed_heavy', url: '/assets/sprites/vehicles/trailers/flatbed_heavy.webp', category: 'trailer' },
@@ -416,34 +422,34 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'trailer_tanker_hazmat', url: '/assets/sprites/vehicles/trailers/tanker_hazmat.webp', category: 'trailer' },
 
   // Phase D3.1 — Building Roofs & City/Civic Architecture (22/22 — RGBA WebP, top-down 90°)
-  { key: 'building_warehouse_big', url: '/assets/sprites/buildings/warehouse_big.webp', category: 'building' },
-  { key: 'building_warehouse_docks', url: '/assets/sprites/buildings/warehouse_docks.webp', category: 'building' },
-  { key: 'building_shed', url: '/assets/sprites/buildings/shed.webp', category: 'building' },
-  { key: 'building_garage', url: '/assets/sprites/buildings/garage.webp', category: 'building' },
-  { key: 'building_warehouse', url: '/assets/sprites/buildings/warehouse.webp', category: 'building' },
+  { key: 'building_warehouse_big', url: '/assets/sprites/buildings/warehouse_big.webp', category: 'building', critical: true },
+  { key: 'building_warehouse_docks', url: '/assets/sprites/buildings/warehouse_docks.webp', category: 'building', critical: true },
+  { key: 'building_shed', url: '/assets/sprites/buildings/shed.webp', category: 'building', critical: true },
+  { key: 'building_garage', url: '/assets/sprites/buildings/garage.webp', category: 'building', critical: true },
+  { key: 'building_warehouse', url: '/assets/sprites/buildings/warehouse.webp', category: 'building', critical: true },
   { key: 'building_gabled', url: '/assets/sprites/buildings/gabled.webp', category: 'building' },
   { key: 'building_church', url: '/assets/sprites/buildings/church.webp', category: 'building' },
-  { key: 'building_convenience_store', url: '/assets/sprites/buildings/convenience_store.webp', category: 'building' },
-  { key: 'building_restaurant', url: '/assets/sprites/buildings/restaurant.webp', category: 'building' },
-  { key: 'building_fuel_kiosk', url: '/assets/sprites/buildings/fuel_kiosk.webp', category: 'building' },
-  { key: 'building_house_traditional', url: '/assets/sprites/buildings/house_traditional.webp', category: 'building' },
-  { key: 'building_house_townhouse', url: '/assets/sprites/buildings/house_townhouse.webp', category: 'building' },
+  { key: 'building_convenience_store', url: '/assets/sprites/buildings/convenience_store.webp', category: 'building', critical: true },
+  { key: 'building_restaurant', url: '/assets/sprites/buildings/restaurant.webp', category: 'building', critical: true },
+  { key: 'building_fuel_kiosk', url: '/assets/sprites/buildings/fuel_kiosk.webp', category: 'building', critical: true },
+  { key: 'building_house_traditional', url: '/assets/sprites/buildings/house_traditional.webp', category: 'building', critical: true },
+  { key: 'building_house_townhouse', url: '/assets/sprites/buildings/house_townhouse.webp', category: 'building', critical: true },
   { key: 'building_villa_classic', url: '/assets/sprites/buildings/villa_classic.webp', category: 'building' },
   { key: 'building_villa_modern', url: '/assets/sprites/buildings/villa_modern.webp', category: 'building' },
-  { key: 'building_apartment_block', url: '/assets/sprites/buildings/apartment_block.webp', category: 'building' },
-  { key: 'building_apartment_modern', url: '/assets/sprites/buildings/apartment_modern.webp', category: 'building' },
-  { key: 'building_fire_station', url: '/assets/sprites/buildings/fire_station.webp', category: 'building' },
-  { key: 'building_police_station', url: '/assets/sprites/buildings/police_station.webp', category: 'building' },
-  { key: 'building_hospital', url: '/assets/sprites/buildings/hospital.webp', category: 'building' },
+  { key: 'building_apartment_block', url: '/assets/sprites/buildings/apartment_block.webp', category: 'building', critical: true },
+  { key: 'building_apartment_modern', url: '/assets/sprites/buildings/apartment_modern.webp', category: 'building', critical: true },
+  { key: 'building_fire_station', url: '/assets/sprites/buildings/fire_station.webp', category: 'building', critical: true },
+  { key: 'building_police_station', url: '/assets/sprites/buildings/police_station.webp', category: 'building', critical: true },
+  { key: 'building_hospital', url: '/assets/sprites/buildings/hospital.webp', category: 'building', critical: true },
   { key: 'building_school', url: '/assets/sprites/buildings/school.webp', category: 'building' },
-  { key: 'building_supermarket', url: '/assets/sprites/buildings/supermarket.webp', category: 'building' },
-  { key: 'building_town_hall', url: '/assets/sprites/buildings/town_hall.webp', category: 'building' },
+  { key: 'building_supermarket', url: '/assets/sprites/buildings/supermarket.webp', category: 'building', critical: true },
+  { key: 'building_town_hall', url: '/assets/sprites/buildings/town_hall.webp', category: 'building', critical: true },
   // Phase D3.3 — Expanded City, Plazas, Monuments, Waterfront Dock & Rural Farms (15/15 — RGBA WebP)
-  { key: 'building_house_urban_corner', url: '/assets/sprites/buildings/house_urban_corner.webp', category: 'building' },
+  { key: 'building_house_urban_corner', url: '/assets/sprites/buildings/house_urban_corner.webp', category: 'building', critical: true },
   { key: 'building_house_duplex', url: '/assets/sprites/buildings/house_duplex.webp', category: 'building' },
   { key: 'building_apartment_2f', url: '/assets/sprites/buildings/apartment_2f.webp', category: 'building' },
-  { key: 'building_apartment_4f', url: '/assets/sprites/buildings/apartment_4f.webp', category: 'building' },
-  { key: 'building_apartment_10f', url: '/assets/sprites/buildings/apartment_10f.webp', category: 'building' },
+  { key: 'building_apartment_4f', url: '/assets/sprites/buildings/apartment_4f.webp', category: 'building', critical: true },
+  { key: 'building_apartment_10f', url: '/assets/sprites/buildings/apartment_10f.webp', category: 'building', critical: true },
   { key: 'building_hypermarket', url: '/assets/sprites/buildings/hypermarket.webp', category: 'building' },
   { key: 'building_esplanade', url: '/assets/sprites/buildings/esplanade.webp', category: 'building' },
   { key: 'building_plaza_statue', url: '/assets/sprites/buildings/plaza_statue.webp', category: 'building' },
@@ -455,7 +461,7 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_crop_field', url: '/assets/sprites/buildings/crop_field.webp', category: 'building' },
   { key: 'building_crop_wheat', url: '/assets/sprites/buildings/crop_wheat.webp', category: 'building' },
   { key: 'building_driving_school', url: '/assets/sprites/buildings/driving_school.webp', category: 'building' },
-  { key: 'building_hub_hq_harbor', url: '/assets/sprites/buildings/hub_hq_harbor.webp', category: 'building' },
+  { key: 'building_hub_hq_harbor', url: '/assets/sprites/buildings/hub_hq_harbor.webp', category: 'building', critical: true },
   { key: 'building_hub_hq_shipyard', url: '/assets/sprites/buildings/hub_hq_shipyard.webp', category: 'building' },
   { key: 'building_hub_hq_industrial', url: '/assets/sprites/buildings/hub_hq_industrial.webp', category: 'building' },
   { key: 'building_hub_hq_historic', url: '/assets/sprites/buildings/hub_hq_historic.webp', category: 'building' },
@@ -481,18 +487,18 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_downtown_library', url: '/assets/sprites/buildings/downtown_library.webp', category: 'building' },
 
   // Phase D3.2 — Containers, Vegetation, Rocks & Industrial/Service Station Props (12/12 — RGBA WebP)
-  { key: 'prop_container_base', url: '/assets/sprites/props/container_base.webp', category: 'prop' },
-  { key: 'prop_tree_deciduous_1', url: '/assets/sprites/props/tree_deciduous_1.webp', category: 'prop' },
-  { key: 'prop_tree_deciduous_2', url: '/assets/sprites/props/tree_deciduous_2.webp', category: 'prop' },
+  { key: 'prop_container_base', url: '/assets/sprites/props/container_base.webp', category: 'prop', critical: true },
+  { key: 'prop_tree_deciduous_1', url: '/assets/sprites/props/tree_deciduous_1.webp', category: 'prop', critical: true },
+  { key: 'prop_tree_deciduous_2', url: '/assets/sprites/props/tree_deciduous_2.webp', category: 'prop', critical: true },
   { key: 'prop_pine_alpine_1', url: '/assets/sprites/props/pine_alpine_1.webp', category: 'prop' },
   { key: 'prop_pine_alpine_2', url: '/assets/sprites/props/pine_alpine_2.webp', category: 'prop' },
   { key: 'prop_rock_outcrop', url: '/assets/sprites/props/rock_outcrop.webp', category: 'prop' },
   { key: 'prop_log_pile', url: '/assets/sprites/props/log_pile.webp', category: 'prop' },
   { key: 'prop_wind_turbine_rotor', url: '/assets/sprites/props/wind_turbine_rotor.webp', category: 'prop' },
-  { key: 'prop_gas_canopy', url: '/assets/sprites/props/gas_canopy.webp', category: 'prop' },
-  { key: 'prop_gas_pump', url: '/assets/sprites/props/gas_pump.webp', category: 'prop' },
-  { key: 'prop_price_sign', url: '/assets/sprites/props/price_sign.webp', category: 'prop' },
-  { key: 'prop_air_water', url: '/assets/sprites/props/air_water.webp', category: 'prop' },
+  { key: 'prop_gas_canopy', url: '/assets/sprites/props/gas_canopy.webp', category: 'prop', critical: true },
+  { key: 'prop_gas_pump', url: '/assets/sprites/props/gas_pump.webp', category: 'prop', critical: true },
+  { key: 'prop_price_sign', url: '/assets/sprites/props/price_sign.webp', category: 'prop', critical: true },
+  { key: 'prop_air_water', url: '/assets/sprites/props/air_water.webp', category: 'prop', critical: true },
 
   // Jardim & Parque Urbano Props (18/18 — RGBA WebP)
   { key: 'prop_tree_jacaranda', url: '/assets/sprites/props/tree_jacaranda.webp', category: 'prop' },
@@ -536,10 +542,10 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_desert_oasis_palms', url: '/assets/sprites/props/desert_oasis_palms.webp', category: 'prop' },
 
   // Phase D4 — AI Traffic Vehicles (4/4 — 100% complete! Neutral RGBA WebPs facing UP / North for GPU tinting)
-  { key: 'traffic_car_compact', url: '/assets/sprites/vehicles/traffic/car_compact.webp', category: 'traffic' },
-  { key: 'traffic_car_sedan', url: '/assets/sprites/vehicles/traffic/car_sedan.webp', category: 'traffic' },
-  { key: 'traffic_van_delivery', url: '/assets/sprites/vehicles/traffic/van_delivery.webp', category: 'traffic' },
-  { key: 'traffic_truck_rigid', url: '/assets/sprites/vehicles/traffic/truck_rigid.webp', category: 'traffic' },
+  { key: 'traffic_car_compact', url: '/assets/sprites/vehicles/traffic/car_compact.webp', category: 'traffic', critical: true },
+  { key: 'traffic_car_sedan', url: '/assets/sprites/vehicles/traffic/car_sedan.webp', category: 'traffic', critical: true },
+  { key: 'traffic_van_delivery', url: '/assets/sprites/vehicles/traffic/van_delivery.webp', category: 'traffic', critical: true },
+  { key: 'traffic_truck_rigid', url: '/assets/sprites/vehicles/traffic/truck_rigid.webp', category: 'traffic', critical: true },
 
   // Driving School Specialized Trucks (RGBA WebP, facing UP / North — ready for future driving)
   { key: 'static_truck_school_rigid_4x2', url: '/assets/sprites/vehicles/trucks/school_rigid_4x2.webp', category: 'truck' },
@@ -551,72 +557,13 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
 
 /**
  * Tier-1 Critical Boot Sprite Pack:
- * Loaded before entering the game so frame 1 around the starting harbor/city has crisp terrain,
- * roads, player vehicle, AI traffic, and surrounding buildings. All remaining sprites (~120 files:
- * distant biomes, dealership trucks, specialized trailers, decorative props) stream in Tier 2
- * asynchronously right after boot becomes interactive.
+ * Derived directly from `critical: true` tags on `AVAILABLE_SPRITES` so the boot set never
+ * drifts from active catalog entries. Loaded before frame 1 around the starting harbor/city;
+ * all remaining sprites (~120 files) stream in Tier 2 asynchronously right after boot.
  */
-const BASE_CRITICAL_SPRITE_KEYS: readonly SpriteAssetKey[] = [
-  // All 17 seamless surface/terrain tiles (needed for WorldTerrain & StaticWorldChunks patterns)
-  'tile_road_asphalt',
-  'tile_road_cobble',
-  'tile_road_dirt',
-  'tile_pad_concrete',
-  'tile_terrain_grass',
-  'tile_terrain_forest',
-  'tile_terrain_sand',
-  'tile_terrain_alpine_rock',
-  'tile_terrain_alpine_summit',
-  'tile_terrain_water',
-  'tile_terrain_city_garden',
-  'tile_terrain_flower_garden',
-  'tile_terrain_snow',
-  'tile_road_snow',
-  'tile_road_ice',
-  'tile_terrain_desert_dunes',
-  'tile_terrain_desert_mesa',
-  // Starter player truck (active player truck is always added dynamically as well)
-  'truck_iveco_daily_4x2',
-  // Core trailers
-  'trailer_standard',
-  'trailer_reefer',
-  'trailer_container',
-  // All 4 AI traffic vehicles
-  'traffic_car_compact',
-  'traffic_car_sedan',
-  'traffic_van_delivery',
-  'traffic_truck_rigid',
-  // Core spawn-area props
-  'prop_container_base',
-  'prop_tree_deciduous_1',
-  'prop_tree_deciduous_2',
-  'prop_gas_canopy',
-  'prop_gas_pump',
-  'prop_price_sign',
-  'prop_air_water',
-  // Core spawn-area harbor & city buildings
-  'building_warehouse',
-  'building_warehouse_big',
-  'building_warehouse_docks',
-  'building_garage',
-  'building_shed',
-  'building_house_traditional',
-  'building_house_townhouse',
-  'building_house_urban_corner',
-  'building_apartment_block',
-  'building_apartment_modern',
-  'building_apartment_4f',
-  'building_apartment_10f',
-  'building_supermarket',
-  'building_convenience_store',
-  'building_restaurant',
-  'building_fuel_kiosk',
-  'building_town_hall',
-  'building_police_station',
-  'building_fire_station',
-  'building_hospital',
-  'building_hub_hq_harbor',
-] as const;
+const BASE_CRITICAL_SPRITE_KEYS: readonly SpriteAssetKey[] = AVAILABLE_SPRITES
+  .filter((entry) => entry.critical)
+  .map((entry) => entry.key);
 
 export function getCriticalSpriteSet(activeTruckType?: TruckType): Set<SpriteAssetKey> {
   const set = new Set<SpriteAssetKey>(BASE_CRITICAL_SPRITE_KEYS);
@@ -760,7 +707,7 @@ class ResilientImageFile extends Phaser.Loader.File {
     super(loader, {
       type: 'image',
       cache: false,
-      extension: 'webp',
+      extension: inferImageExtension(url),
       key,
       url,
     });

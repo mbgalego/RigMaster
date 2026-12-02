@@ -82,9 +82,10 @@ export function createGameConfig(options: GameConfigOptions): Phaser.Types.Core.
       activePointers: 3,
     },
     loader: {
-      // Modern HTTP/2 multiplexing handles 10 parallel WebP sprite fetches cleanly
-      // while ResilientImageFile retries any transient proxy errors automatically.
-      maxParallelDownloads: 10,
+      // Cap at 6 concurrent fetches to align with standard browser per-origin HTTP/1.1
+      // connection limits (including local dev servers) while ResilientImageFile retries
+      // any transient proxy errors automatically.
+      maxParallelDownloads: 6,
       timeout: 20000,
     },
     fps: {

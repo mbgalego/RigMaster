@@ -7,6 +7,9 @@
  * every rule is deterministically unit-testable in Node.
  */
 
+import ferryRoutesData from '../data/ferryRoutes.json';
+import { getOffshoreIslandAt } from '../world/WorldGeographyConfig';
+
 export type FerryTerminalId =
   | 'shipyard_north'
   | 'downtown_south'
@@ -226,175 +229,55 @@ export const FERRY_TERMINAL_IDS: readonly FerryTerminalId[] = [
   'south_island',
 ];
 
-export const FERRY_ROUTES: readonly FerryRouteSpec[] = [
-  // Mainland <-> Ilha Atlântica
-  {
-    id: 'downtown_atlantic',
-    from: 'downtown_south',
-    to: 'atlantic_island',
-    name: 'Travessia da Baía — Ilha Atlântica',
-    distanceNm: 22,
-    crossingMinutes: 55,
-    baseFareEur: 110,
-    scenicNote: 'Acesso marítimo direto à Ilha Atlântica e ao Farol do Cabo.',
+export const FERRY_ROUTES: readonly FerryRouteSpec[] = ferryRoutesData as FerryRouteSpec[];
+
+/**
+ * Named Ro-Ro ferry boarding geometry ratios, alignment/speed thresholds,
+ * deck-length fare surcharges, and disembarkation offsets.
+ */
+export const FERRY_BOARDING_CONFIG = {
+  /** Career-mode EUR surcharges for coupled trailers occupying extra car-deck length. */
+  fareSurchargesEur: {
+    leadTrailer: 65,
+    pupTrailer: 55,
   },
-  {
-    id: 'shipyard_atlantic',
-    from: 'shipyard_north',
-    to: 'atlantic_island',
-    name: 'Linha Atlântica Oeste',
-    distanceNm: 46,
-    crossingMinutes: 105,
-    baseFareEur: 210,
-    scenicNote: 'Ligação costeira direta entre o Estaleiro Norte e a Ilha Atlântica.',
+  /** Tractor usable car-deck bounds as fractions of berth width/height (+X bow, -X stern ramp). */
+  truckDeckBounds: {
+    minXRatio: -0.48,
+    maxXRatio: 0.36,
+    maxAbsYRatio: 0.36,
   },
-  // Mainland <-> Ilha Glacial (Snow Mega-Island)
-  {
-    id: 'shipyard_frost',
-    from: 'shipyard_north',
-    to: 'frost_island',
-    name: 'Linha Polar Norte — Ilha Glacial',
-    distanceNm: 28,
-    crossingMinutes: 65,
-    baseFareEur: 135,
-    scenicNote: 'Travessia direta pelo Mar do Norte até ao grande porto polar da Ilha Glacial.',
+  /** Proximity detection envelope covering the ramp throat through the car deck. */
+  proximityBounds: {
+    minXRatio: -0.78,
+    maxXRatio: 0.45,
+    maxAbsYRatio: 0.68,
   },
-  {
-    id: 'arctic_frost',
-    from: 'arctic_fjord',
-    to: 'frost_island',
-    name: 'Expresso Ártico — Ilha Glacial',
-    distanceNm: 38,
-    crossingMinutes: 85,
-    baseFareEur: 175,
-    scenicNote: 'Ligação polar entre a Base Ártica e as estradas geladas da Ilha Glacial.',
+  /** Lead trailer car-deck bounds (allows slight overhang over the stern ramp joint). */
+  leadTrailerDeckBounds: {
+    minXRatio: -0.56,
+    maxXRatio: 0.38,
+    maxAbsYRatio: 0.40,
   },
-  // Mainland <-> Ilha do Saara (Desert Mega-Island)
-  {
-    id: 'desert_dunes',
-    from: 'desert_fjord',
-    to: 'dunes_island',
-    name: 'Linha Dourada — Ilha do Saara',
-    distanceNm: 34,
-    crossingMinutes: 75,
-    baseFareEur: 160,
-    scenicNote: 'Travessia oceânica até às dunas, cânions e oásis da Ilha do Saara.',
+  /** Bitrem pup trailer car-deck bounds. */
+  pupTrailerDeckBounds: {
+    minXRatio: -0.62,
+    maxXRatio: 0.38,
+    maxAbsYRatio: 0.42,
   },
-  {
-    id: 'downtown_dunes',
-    from: 'downtown_south',
-    to: 'dunes_island',
-    name: 'Expresso Sul — Ilha do Saara',
-    distanceNm: 45,
-    crossingMinutes: 100,
-    baseFareEur: 205,
-    scenicNote: 'Rota direta de longo curso entre Downtown Sul e a Ilha do Saara.',
+  /** Maximum angular deviation from the berth centerline (degrees, nose-in or tail-in). */
+  maxAlignmentDeviationDeg: 24,
+  /** Maximum tractor speed (km/h) considered safely stopped on the car deck. */
+  maxBoardingSpeedKmh: 6,
+  /** Default disembarkation pose parameters (tractor faces stern ramp `-X` to drive straight off). */
+  disembark: {
+    defaultLeadSpacingPx: 138,
+    defaultPupSpacingPx: 162,
+    soloTruckLocalXRatio: -0.08,
+    trailerTruckLocalXRatio: -0.24,
+    pupTruckLocalXRatio: -0.34,
   },
-  // Mainland <-> Ilha Esmeralda (Forest/Highlands Mega-Island)
-  {
-    id: 'shipyard_emerald',
-    from: 'shipyard_north',
-    to: 'emerald_island',
-    name: 'Linha Atlântico Noroeste — Ilha Esmeralda',
-    distanceNm: 44,
-    crossingMinutes: 95,
-    baseFareEur: 195,
-    scenicNote: 'Acesso marítimo às serras verdes e serrarias da Ilha Esmeralda.',
-  },
-  {
-    id: 'downtown_emerald',
-    from: 'downtown_south',
-    to: 'emerald_island',
-    name: 'Linha Oceano Oeste — Ilha Esmeralda',
-    distanceNm: 42,
-    crossingMinutes: 90,
-    baseFareEur: 185,
-    scenicNote: 'Travessia direta de Downtown Sul até ao porto da Ilha Esmeralda.',
-  },
-  // Mainland <-> Ilha Sul (Industrial/Urban Mega-Island)
-  {
-    id: 'downtown_south_island',
-    from: 'downtown_south',
-    to: 'south_island',
-    name: 'Shuttle Sul — Grande Ilha Sul',
-    distanceNm: 18,
-    crossingMinutes: 45,
-    baseFareEur: 95,
-    scenicNote: 'Travessia frequente para o porto industrial e vale agrícola da Ilha Sul.',
-  },
-  // Mainland coastal express routes
-  {
-    id: 'shipyard_arctic',
-    from: 'shipyard_north',
-    to: 'arctic_fjord',
-    name: 'Expresso Marítimo do Norte',
-    distanceNm: 42,
-    crossingMinutes: 95,
-    baseFareEur: 195,
-    scenicNote: 'Atalho marítimo rápido evitando a longa estrada de montanha até ao Ártico.',
-  },
-  {
-    id: 'downtown_desert',
-    from: 'downtown_south',
-    to: 'desert_fjord',
-    name: 'Linha Costa Sul — Deserto',
-    distanceNm: 48,
-    crossingMinutes: 110,
-    baseFareEur: 225,
-    scenicNote: 'Ligação rápida pelo oceano sul diretamente para o Fiorde do Deserto.',
-  },
-  {
-    id: 'arctic_desert_fjord',
-    from: 'arctic_fjord',
-    to: 'desert_fjord',
-    name: 'Shuttle do Fiorde Leste',
-    distanceNm: 14,
-    crossingMinutes: 35,
-    baseFareEur: 85,
-    scenicNote: 'Travessia curta sobre o Fiorde Leste ligando o Ártico ao Deserto.',
-  },
-  // Inter-island maritime connections (direct island-hopping across the Archipelago!)
-  {
-    id: 'atlantic_emerald',
-    from: 'atlantic_island',
-    to: 'emerald_island',
-    name: 'Rota Insular Oeste (Atlântica ↔ Esmeralda)',
-    distanceNm: 28,
-    crossingMinutes: 65,
-    baseFareEur: 130,
-    scenicNote: 'Ligação direta entre a Ilha Atlântica e a Ilha Esmeralda.',
-  },
-  {
-    id: 'atlantic_south_island',
-    from: 'atlantic_island',
-    to: 'south_island',
-    name: 'Rota Insular Sul (Atlântica ↔ Ilha Sul)',
-    distanceNm: 32,
-    crossingMinutes: 75,
-    baseFareEur: 145,
-    scenicNote: 'Travessia inter-ilhas ligando a Ilha Atlântica ao grande porto da Ilha Sul.',
-  },
-  {
-    id: 'south_island_dunes',
-    from: 'south_island',
-    to: 'dunes_island',
-    name: 'Corredor Marítimo Austral (Ilha Sul ↔ Saara)',
-    distanceNm: 44,
-    crossingMinutes: 95,
-    baseFareEur: 195,
-    scenicNote: 'Rota oceânica sul entre o polo industrial da Ilha Sul e a Ilha do Saara.',
-  },
-  {
-    id: 'emerald_frost',
-    from: 'emerald_island',
-    to: 'frost_island',
-    name: 'Travessia Polar Oeste (Esmeralda ↔ Glacial)',
-    distanceNm: 54,
-    crossingMinutes: 120,
-    baseFareEur: 240,
-    scenicNote: 'Grande travessia marítima norte entre a Ilha Esmeralda e a Ilha Glacial.',
-  },
-];
+} as const;
 
 export type WorldLandmassId =
   | 'mainland'
@@ -406,12 +289,7 @@ export type WorldLandmassId =
 
 /** Classifies any world coordinate (x, y) into its disconnected landmass for Ferry-aware GPS routing. */
 export function getLandmassIdAt(x: number, y: number): WorldLandmassId {
-  if (y < -6600 && x > 3600 && x < 14800) return 'frost_island';
-  if (y > 17400 && x > 17600) return 'dunes_island';
-  if (y > 20200 && x > 1000 && x < 13000) return 'south_island';
-  if (x < -5600 && y > 400 && y < 9400) return 'emerald_island';
-  if (x < 900 && x > -5200 && y > 11200 && y < 17600) return 'atlantic_island';
-  return 'mainland';
+  return getOffshoreIslandAt(x, y)?.id ?? 'mainland';
 }
 
 export function getTerminalLandmass(terminalId: FerryTerminalId): WorldLandmassId {
@@ -443,8 +321,8 @@ export function computeFerryFareEur(
 ): number {
   if (isSandbox) return 0;
   let fare = route.baseFareEur;
-  if (hasTrailer) fare += 65;
-  if (hasPupTrailer) fare += 55;
+  if (hasTrailer) fare += FERRY_BOARDING_CONFIG.fareSurchargesEur.leadTrailer;
+  if (hasPupTrailer) fare += FERRY_BOARDING_CONFIG.fareSurchargesEur.pupTrailer;
   return Math.round(fare);
 }
 
@@ -523,17 +401,19 @@ export function evaluateFerryBoarding(input: FerryBoardingEvalInput): FerryBoard
   const { berth } = input;
   const localTruck = worldToBerthLocal(input.truckX, input.truckY, berth);
   const distPx = Math.hypot(localTruck.lx, localTruck.ly);
+  const { truckDeckBounds, proximityBounds, leadTrailerDeckBounds, pupTrailerDeckBounds } =
+    FERRY_BOARDING_CONFIG;
 
-  // Car deck interior usable bounds (bow tapers beyond +0.36*w; stern ramp opens at -0.50*w)
-  const minDeckX = -berth.w * 0.48;
-  const maxDeckX = berth.w * 0.36;
-  const maxDeckY = berth.h * 0.36;
+  // Car deck interior usable bounds (bow tapers beyond +maxXRatio*w; stern ramp opens at -0.50*w)
+  const minDeckX = berth.w * truckDeckBounds.minXRatio;
+  const maxDeckX = berth.w * truckDeckBounds.maxXRatio;
+  const maxDeckY = berth.h * truckDeckBounds.maxAbsYRatio;
 
-  // Proximity envelope covers the ramp throat (-0.75*w) through the deck
+  // Proximity envelope covers the ramp throat through the deck
   const inProximity =
-    localTruck.lx >= -berth.w * 0.78 &&
-    localTruck.lx <= berth.w * 0.45 &&
-    Math.abs(localTruck.ly) <= berth.h * 0.68;
+    localTruck.lx >= berth.w * proximityBounds.minXRatio &&
+    localTruck.lx <= berth.w * proximityBounds.maxXRatio &&
+    Math.abs(localTruck.ly) <= berth.h * proximityBounds.maxAbsYRatio;
 
   const truckOnDeck =
     localTruck.lx >= minDeckX &&
@@ -544,9 +424,9 @@ export function evaluateFerryBoarding(input: FerryBoardingEvalInput): FerryBoard
   if (input.hasTrailer && input.trailerX !== undefined && input.trailerY !== undefined) {
     const lt = worldToBerthLocal(input.trailerX, input.trailerY, berth);
     // Allow slight overhang over the stern ramp joint for long Bitrems/wind blades
-    const trailerMinX = -berth.w * 0.56;
-    const trailerMaxX = berth.w * 0.38;
-    const trailerMaxY = berth.h * 0.40;
+    const trailerMinX = berth.w * leadTrailerDeckBounds.minXRatio;
+    const trailerMaxX = berth.w * leadTrailerDeckBounds.maxXRatio;
+    const trailerMaxY = berth.h * leadTrailerDeckBounds.maxAbsYRatio;
     trailerOnDeck =
       lt.lx >= trailerMinX &&
       lt.lx <= trailerMaxX &&
@@ -560,9 +440,9 @@ export function evaluateFerryBoarding(input: FerryBoardingEvalInput): FerryBoard
   ) {
     const lp = worldToBerthLocal(input.pupX, input.pupY, berth);
     trailerOnDeck =
-      lp.lx >= -berth.w * 0.62 &&
-      lp.lx <= berth.w * 0.38 &&
-      Math.abs(lp.ly) <= berth.h * 0.42;
+      lp.lx >= berth.w * pupTrailerDeckBounds.minXRatio &&
+      lp.lx <= berth.w * pupTrailerDeckBounds.maxXRatio &&
+      Math.abs(lp.ly) <= berth.h * pupTrailerDeckBounds.maxAbsYRatio;
   }
 
   // Truck forward vector: (sin(a), -cos(a)); berth +X vector: (cos(rad), sin(rad))
@@ -570,10 +450,11 @@ export function evaluateFerryBoarding(input: FerryBoardingEvalInput): FerryBoard
   const fwdX = Math.sin(input.truckAngleRad);
   const fwdY = -Math.cos(input.truckAngleRad);
   const dotBow = fwdX * Math.cos(berthRad) + fwdY * Math.sin(berthRad);
-  // Accept both nose-in (drove forward onto deck) and tail-in (reversed onto deck) within ±24°
-  const aligned = Math.abs(dotBow) >= Math.cos((24 * Math.PI) / 180);
+  // Accept both nose-in (drove forward onto deck) and tail-in (reversed onto deck) within ±maxAlignmentDeviationDeg
+  const aligned =
+    Math.abs(dotBow) >= Math.cos((FERRY_BOARDING_CONFIG.maxAlignmentDeviationDeg * Math.PI) / 180);
 
-  const stopped = Math.abs(input.speedKmh) <= 6;
+  const stopped = Math.abs(input.speedKmh) <= FERRY_BOARDING_CONFIG.maxBoardingSpeedKmh;
   const readyToBoard = truckOnDeck && trailerOnDeck && aligned && stopped;
 
   let hint = 'Avance pela rampa para estacionar no convés do ferry';
@@ -624,17 +505,18 @@ export function computeFerryDisembarkPose(
   const exitY = -bowY;
   const truckAngleRad = Math.atan2(exitX, -exitY);
 
+  const { disembark } = FERRY_BOARDING_CONFIG;
   const hasTrailer = Boolean(options?.hasTrailer);
   const hasPupTrailer = Boolean(options?.hasPupTrailer);
-  const leadSpacing = options?.leadSpacingPx ?? 138;
-  const pupSpacing = options?.pupSpacingPx ?? 162;
+  const leadSpacing = options?.leadSpacingPx ?? disembark.defaultLeadSpacingPx;
+  const pupSpacing = options?.pupSpacingPx ?? disembark.defaultPupSpacingPx;
 
   // Position tractor closer to the stern ramp when hauling a trailer/bitrem so the entire rig fits inside the deck
   const truckLocalX = hasPupTrailer
-    ? -destBerth.w * 0.34
+    ? destBerth.w * disembark.pupTruckLocalXRatio
     : hasTrailer
-      ? -destBerth.w * 0.24
-      : -destBerth.w * 0.08;
+      ? destBerth.w * disembark.trailerTruckLocalXRatio
+      : destBerth.w * disembark.soloTruckLocalXRatio;
 
   const truckX = destBerth.x + bowX * truckLocalX;
   const truckY = destBerth.y + bowY * truckLocalX;

@@ -2,6 +2,14 @@ import Phaser from 'phaser';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
 import { type TreeWindFilterHandle, createTreeWindController } from '../systems/TreeWindFilter';
+import {
+  WORLD_GEOGRAPHY_CONFIG,
+  OFFSHORE_ISLAND_LIST,
+  getOffshoreIslandAt,
+  type CapsuleShape,
+  type ElevationPeakSpec,
+  type EllipseShape,
+} from './WorldGeographyConfig';
 
 /**
  * Procedural island terrain — the tile ground is GONE.
@@ -901,11 +909,14 @@ export class WorldTerrain {
     this.paintStrokes = [];
     this.paintGrid.clear();
     let maxNum = 0;
+    let migratedFlowerGardenCount = 0;
     if (Array.isArray(raw)) {
       for (const item of raw) {
         if (!item || typeof item !== 'object') continue;
         const r = item as Record<string, unknown>;
-        const rawMaterial = r.material === 'flower_garden' ? 'city_garden' : r.material;
+        const isLegacyFlowerGarden = r.material === 'flower_garden';
+        if (isLegacyFlowerGarden) migratedFlowerGardenCount += 1;
+        const rawMaterial = isLegacyFlowerGarden ? 'city_garden' : r.material;
         if (typeof rawMaterial !== 'string' || !VALID_PAINT_MATERIALS.has(rawMaterial)) continue;
         if (!Array.isArray(r.points) || r.points.length === 0) continue;
         const pts: TerrainPaintPoint[] = [];
@@ -929,6 +940,11 @@ export class WorldTerrain {
         };
         this.paintStrokes.push(stroke);
       }
+    }
+    if (migratedFlowerGardenCount > 0) {
+      console.warn(
+        `[WorldTerrain] Migrated ${migratedFlowerGardenCount} legacy "flower_garden" paint stroke(s) to "city_garden".`,
+      );
     }
     this.nextPaintId = Math.max(this.nextPaintId, maxNum + 1);
     this.rebuildPaintGrid();
@@ -962,13 +978,13 @@ export class WorldTerrain {
   }
 
   /** Original RigWorld island dimensions (kept intact so existing terrain/hubs stay 100% preserved). */
-  public static get ORIG_W() { return 13824; }
-  public static get ORIG_H() { return 10240; }
+  public static get ORIG_W() { return WORLD_GEOGRAPHY_CONFIG.bounds.origW; }
+  public static get ORIG_H() { return WORLD_GEOGRAPHY_CONFIG.bounds.origH; }
   /** Expanded archipelago continent + 5 offshore islands bounds. */
-  public static get WORLD_MIN_X() { return -15360; }
-  public static get WORLD_MIN_Y() { return -15360; }
-  public static get WORLD_W() { return 34816; }
-  public static get WORLD_H() { return 29696; }
+  public static get WORLD_MIN_X() { return WORLD_GEOGRAPHY_CONFIG.bounds.worldMinX; }
+  public static get WORLD_MIN_Y() { return WORLD_GEOGRAPHY_CONFIG.bounds.worldMinY; }
+  public static get WORLD_W() { return WORLD_GEOGRAPHY_CONFIG.bounds.worldW; }
+  public static get WORLD_H() { return WORLD_GEOGRAPHY_CONFIG.bounds.worldH; }
   public static get WORLD_SPAN_W() { return WorldTerrain.WORLD_W - WorldTerrain.WORLD_MIN_X; }
   public static get WORLD_SPAN_H() { return WorldTerrain.WORLD_H - WorldTerrain.WORLD_MIN_Y; }
 
@@ -1019,6 +1035,19 @@ export class WorldTerrain {
     return radius - Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
   }
 
+  private ellipseShapeMetric(x: number, y: number, shape: EllipseShape): number {
+    return this.ellipseMetric(x, y, shape.cx, shape.cy, shape.rx, shape.ry);
+  }
+
+  private capsuleShapeMetric(x: number, y: number, shape: CapsuleShape): number {
+    return this.capsuleMetric(x, y, shape.ax, shape.ay, shape.bx, shape.by, shape.radius);
+  }
+
+  private peakAltitude(x: number, y: number, peak: ElevationPeakSpec): number {
+    const dist = Math.hypot((x - peak.cx) / peak.rx, (y - peak.cy) / peak.ry);
+    return peak.heightM * (1 - smoothstep(peak.innerEdge, peak.outerEdge, dist));
+  }
+
   // ======================================================================
   // LAND SHAPE (organic island + complete 360° NW Mountain Range & Foothills)
   // ======================================================================
@@ -1037,86 +1066,110 @@ export class WorldTerrain {
     }
     const wiggle = (this.fbm(x * 0.0016, y * 0.0016, 3) - 0.5) * 380;
     const fineWiggle = (this.fbm(x * 0.0042 + 19, y * 0.0042 + 7, 2) - 0.5) * 120;
+    const cfg = WORLD_GEOGRAPHY_CONFIG.mainland;
 
     // 1. Original main island [0..ORIG_W, 0..ORIG_H]
     const dx1 = Math.min(x, WorldTerrain.ORIG_W - x);
     const dy1 = Math.min(y, WorldTerrain.ORIG_H - y);
     const d1 = Math.min(dx1, dy1);
-    const corner1 = Math.hypot(Math.max(0, 900 - dx1), Math.max(0, 900 - dy1));
-    const mainBase = d1 - corner1 * 0.35;
+    const corner1 = Math.hypot(
+      Math.max(0, cfg.origCornerMargin - dx1),
+      Math.max(0, cfg.origCornerMargin - dy1),
+    );
+    const mainBase = d1 - corner1 * cfg.origCornerFactor;
 
-    // 2. Complete Serra dos Ventos Alpine Massif (full N & W back-slopes inside [-6144..-5120])
-    const massifCore = this.ellipseMetric(x, y, -2950, -2050, 2550, 2450);
-    const massifSummitCape = this.ellipseMetric(x, y, -3520, -3080, 1980, 1520);
-    const massifSerraria = this.ellipseMetric(x, y, -2450, -350, 1850, 1380);
-    const nwCape = smoothMax(smoothMax(massifCore, massifSummitCape, 380), massifSerraria, 380);
+    // 2. Complete Serra dos Ventos Alpine Massif (full N & W back-slopes)
+    const massifCore = this.ellipseShapeMetric(x, y, cfg.nwMassif.core);
+    const massifSummitCape = this.ellipseShapeMetric(x, y, cfg.nwMassif.summitCape);
+    const massifSerraria = this.ellipseShapeMetric(x, y, cfg.nwMassif.serraria);
+    const nwCape = smoothMax(
+      smoothMax(massifCore, massifSummitCape, cfg.nwMassif.smoothK),
+      massifSerraria,
+      cfg.nwMassif.smoothK,
+    );
 
     // 3. Cordilheira Norte / Montes do Norte — rolling northern foothills curving east to Estaleiro
-    const northRidgeW = this.capsuleMetric(x, y, -1650, -2300, 2750, -1850, 1460);
-    const northRidgeE = this.capsuleMetric(x, y, 2750, -1850, 7450, -680, 1280);
-    const northNeck = this.capsuleMetric(x, y, -900, -450, 3456, -150, 950);
-    const northFoothills = smoothMax(smoothMax(northRidgeW, northRidgeE, 360), northNeck, 340);
+    const northRidgeW = this.capsuleShapeMetric(x, y, cfg.northFoothills.ridgeW);
+    const northRidgeE = this.capsuleShapeMetric(x, y, cfg.northFoothills.ridgeE);
+    const northNeck = this.capsuleShapeMetric(x, y, cfg.northFoothills.neck);
+    const northFoothills = smoothMax(
+      smoothMax(northRidgeW, northRidgeE, cfg.northFoothills.ridgeSmoothK),
+      northNeck,
+      cfg.northFoothills.neckSmoothK,
+    );
 
     // 4. Costa Atlântica Oeste — rolling western coastal hills curving south to Centro Histórico
-    const westUpper = this.capsuleMetric(x, y, -2250, -200, -1950, 2950, 1380);
-    const westNeck = this.capsuleMetric(x, y, -1250, 1200, 350, 3072, 1180);
-    const westLower = this.capsuleMetric(x, y, -1950, 2950, -1050, 6550, 1180);
-    const westJoin = this.capsuleMetric(x, y, -1050, 6550, 520, 7168, 920);
+    const westUpper = this.capsuleShapeMetric(x, y, cfg.westFoothills.upper);
+    const westNeck = this.capsuleShapeMetric(x, y, cfg.westFoothills.neck);
+    const westLower = this.capsuleShapeMetric(x, y, cfg.westFoothills.lower);
+    const westJoin = this.capsuleShapeMetric(x, y, cfg.westFoothills.join);
     const westFoothills = smoothMax(
-      smoothMax(smoothMax(westUpper, westNeck, 360), westLower, 360),
+      smoothMax(smoothMax(westUpper, westNeck, cfg.westFoothills.smoothK), westLower, cfg.westFoothills.smoothK),
       westJoin,
-      360,
+      cfg.westFoothills.smoothK,
     );
 
-    // 5. NE Terras Geladas / Pico Branco (Snow & Ice expansion, ~17,400 × 9,600 px)
-    const snowCore = this.ellipseMetric(x, y, 22400, -400, 8200, 4600);
-    const snowNorthCape = this.ellipseMetric(x, y, 24600, -2400, 5600, 2900);
-    const snowJoin = this.capsuleMetric(x, y, 12600, 1400, 17400, 1100, 2600);
-    const snowSouthLobe = this.ellipseMetric(x, y, 19800, 1850, 5400, 2250);
+    // 5. NE Terras Geladas / Pico Branco (Snow & Ice expansion)
+    const snowCore = this.ellipseShapeMetric(x, y, cfg.snowMass.core);
+    const snowNorthCape = this.ellipseShapeMetric(x, y, cfg.snowMass.northCape);
+    const snowJoin = this.capsuleShapeMetric(x, y, cfg.snowMass.join);
+    const snowSouthLobe = this.ellipseShapeMetric(x, y, cfg.snowMass.southLobe);
     const snowMass = smoothMax(
-      smoothMax(smoothMax(snowCore, snowNorthCape, 520), snowJoin, 520),
+      smoothMax(smoothMax(snowCore, snowNorthCape, cfg.snowMass.primarySmoothK), snowJoin, cfg.snowMass.primarySmoothK),
       snowSouthLobe,
-      480,
+      cfg.snowMass.lobeSmoothK,
     );
 
-    // 6. SE Deserto Dourado / Cânion Vermelho (Desert expansion, ~17,400 × 9,400 px)
-    const desertCore = this.ellipseMetric(x, y, 22400, 9900, 8200, 4500);
-    const desertSouthCape = this.ellipseMetric(x, y, 24400, 11800, 5600, 2700);
-    const desertJoin = this.capsuleMetric(x, y, 12600, 7900, 17400, 8200, 2500);
-    const desertNorthLobe = this.ellipseMetric(x, y, 20000, 7400, 5200, 2100);
+    // 6. SE Deserto Dourado / Cânion Vermelho (Desert expansion)
+    const desertCore = this.ellipseShapeMetric(x, y, cfg.desertMass.core);
+    const desertSouthCape = this.ellipseShapeMetric(x, y, cfg.desertMass.southCape);
+    const desertJoin = this.capsuleShapeMetric(x, y, cfg.desertMass.join);
+    const desertNorthLobe = this.ellipseShapeMetric(x, y, cfg.desertMass.northLobe);
     const desertMass = smoothMax(
-      smoothMax(smoothMax(desertCore, desertSouthCape, 520), desertJoin, 520),
+      smoothMax(
+        smoothMax(desertCore, desertSouthCape, cfg.desertMass.primarySmoothK),
+        desertJoin,
+        cfg.desertMass.primarySmoothK,
+      ),
       desertNorthLobe,
-      480,
+      cfg.desertMass.lobeSmoothK,
     );
 
     // 7. Eastern Rocky Highland Pass connecting Snow (N) and Desert (S) inland of the eastern fjord
-    const eastPass = this.capsuleMetric(x, y, 15800, 2400, 15800, 7200, 2200);
+    const eastPass = this.capsuleShapeMetric(x, y, cfg.eastPass.capsule);
 
-    // 8. Southern Downtown New York Metropolitan Peninsula (~50% of original main island area)
-    const dtCoreX = Math.min(x - 1950, 11850 - x);
-    const dtCoreY = Math.min(y - 9850, 16950 - y);
+    // 8. Southern Downtown New York Metropolitan Peninsula
+    const dtCoreX = Math.min(x - cfg.downtown.minX, cfg.downtown.maxX - x);
+    const dtCoreY = Math.min(y - cfg.downtown.minY, cfg.downtown.maxY - y);
     const dtRect = Math.min(dtCoreX, dtCoreY);
-    const dtCorner = Math.hypot(Math.max(0, 720 - dtCoreX), Math.max(0, 720 - dtCoreY));
-    const dtPeninsula = dtRect - dtCorner * 0.34;
-    const dtBatterySouth = this.ellipseMetric(x, y, 6850, 16650, 4100, 1080);
-    const dtNeck = this.capsuleMetric(x, y, 3200, 10200, 10200, 10200, 1320);
-    const downtownMass = smoothMax(smoothMax(dtPeninsula, dtBatterySouth, 420), dtNeck, 420);
+    const dtCorner = Math.hypot(
+      Math.max(0, cfg.downtown.cornerMargin - dtCoreX),
+      Math.max(0, cfg.downtown.cornerMargin - dtCoreY),
+    );
+    const dtPeninsula = dtRect - dtCorner * cfg.downtown.cornerFactor;
+    const dtBatterySouth = this.ellipseShapeMetric(x, y, cfg.downtown.batterySouth);
+    const dtNeck = this.capsuleShapeMetric(x, y, cfg.downtown.neck);
+    const downtownMass = smoothMax(
+      smoothMax(dtPeninsula, dtBatterySouth, cfg.downtown.smoothK),
+      dtNeck,
+      cfg.downtown.smoothK,
+    );
 
     // Smooth organic union of all landmass lobes (no 90° rectangular cuts)
-    let land = smoothMax(mainBase, nwCape, 480);
-    land = smoothMax(land, northFoothills, 440);
-    land = smoothMax(land, westFoothills, 440);
-    land = smoothMax(land, snowMass, 560);
-    land = smoothMax(land, desertMass, 560);
-    land = smoothMax(land, eastPass, 480);
-    land = smoothMax(land, downtownMass, 460);
+    let land = smoothMax(mainBase, nwCape, cfg.nwMassif.unionK);
+    land = smoothMax(land, northFoothills, cfg.northFoothills.unionK);
+    land = smoothMax(land, westFoothills, cfg.westFoothills.unionK);
+    land = smoothMax(land, snowMass, cfg.snowMass.unionK);
+    land = smoothMax(land, desertMass, cfg.desertMass.unionK);
+    land = smoothMax(land, eastPass, cfg.eastPass.unionK);
+    land = smoothMax(land, downtownMass, cfg.downtown.unionK);
 
     // Eastern Fjord separating the outer NE Snow coast from the outer SE Desert coast
-    if (x > 18400 && y > 3400 && y < 6400) {
-      const fjordCarve = this.capsuleMetric(x, y, 19400, 4850, 31600, 4850, 860);
+    const fjord = cfg.easternFjord;
+    if (x > fjord.minX && y > fjord.minY && y < fjord.maxY) {
+      const fjordCarve = this.capsuleShapeMetric(x, y, fjord.capsule);
       if (fjordCarve > 0) {
-        land -= fjordCarve * 1.45;
+        land -= fjordCarve * fjord.carveMultiplier;
       }
     }
 
@@ -1124,76 +1177,49 @@ export class WorldTerrain {
     const edgeX = Math.min(x - WorldTerrain.WORLD_MIN_X, WorldTerrain.WORLD_W - x);
     const edgeY = Math.min(y - WorldTerrain.WORLD_MIN_Y, WorldTerrain.WORLD_H - y);
     const outerEdgeGuard = (x < 0 || y < 0 || x > WorldTerrain.ORIG_W || y > WorldTerrain.ORIG_H)
-      ? smoothstep(520, 140, Math.min(edgeX, edgeY)) * 1100
+      ? smoothstep(cfg.outerEdgeGuard.fadeStart, cfg.outerEdgeGuard.fadeEnd, Math.min(edgeX, edgeY)) *
+        cfg.outerEdgeGuard.depthPenalty
       : 0;
 
-    // 9. Scenic offshore rocky islets in the outer bays (including Liberty Islet off South Downtown)
-    const isletNE1 = this.ellipseMetric(x, y, 10550, -2550, 640, 340);
-    const isletNE2 = this.ellipseMetric(x, y, 11420, -2050, 260, 190);
-    const isletW1 = this.ellipseMetric(x, y, -4780, 1520, 310, 230);
-    const isletArctic = this.ellipseMetric(x, y, 29400, -4550, 520, 310);
-    const isletFjord = this.ellipseMetric(x, y, 25400, 4850, 360, 210);
-    const isletDesert = this.ellipseMetric(x, y, 29400, 13800, 540, 300);
-    const isletLiberty = this.ellipseMetric(x, y, 4250, 17900, 360, 270);
-    const islets = Math.max(
-      isletNE1,
-      isletNE2,
-      isletW1,
-      isletArctic,
-      isletFjord,
-      isletDesert,
-      isletLiberty,
-    );
+    // 9. Scenic offshore rocky islets in the outer bays
+    let combined = land - outerEdgeGuard;
+    for (const islet of cfg.islets) {
+      const m = this.ellipseShapeMetric(x, y, islet);
+      if (m > combined) combined = m;
+    }
 
-    // 9b. Ilha Atlântica — offshore ocean island in SW open sea (reachable exclusively by Ro-Ro Ferry)
-    const atlanticCore = this.ellipseMetric(x, y, -2250, 14400, 1980, 1620);
-    const atlanticQuayNose = this.capsuleMetric(x, y, -1100, 14400, -340, 14400, 320);
-    const atlanticIsland = smoothMax(atlanticCore, atlanticQuayNose, 280);
+    // 9b–9f. All 5 Offshore Archipelago Islands (config-driven)
+    for (const island of OFFSHORE_ISLAND_LIST) {
+      let islandMetric = this.ellipseShapeMetric(x, y, island.core);
+      if (island.cape && island.capeSmoothK !== undefined) {
+        islandMetric = smoothMax(
+          islandMetric,
+          this.ellipseShapeMetric(x, y, island.cape),
+          island.capeSmoothK,
+        );
+      }
+      islandMetric = smoothMax(
+        islandMetric,
+        this.capsuleShapeMetric(x, y, island.quayNose),
+        island.quaySmoothK,
+      );
+      if (islandMetric > combined) combined = islandMetric;
+    }
 
-    // 9c. Ilha Glacial (Snow & Ice Mega-Island, >3.6x Ilha Atlântica — Far North Ocean)
-    const frostCore = this.ellipseMetric(x, y, 8900, -11200, 3750, 2950);
-    const frostEastCape = this.ellipseMetric(x, y, 11700, -11400, 1550, 1300);
-    const frostQuayNose = this.capsuleMetric(x, y, 8900, -8600, 8900, -7920, 360);
-    const frostIsland = smoothMax(smoothMax(frostCore, frostEastCape, 420), frostQuayNose, 320);
-
-    // 9d. Ilha do Saara (Desert & Red Canyon Mega-Island, >3.7x Ilha Atlântica — Far South-East Ocean)
-    const dunesCore = this.ellipseMetric(x, y, 23500, 22100, 3850, 2950);
-    const dunesWestCape = this.ellipseMetric(x, y, 20500, 22450, 1550, 1300);
-    const dunesQuayNose = this.capsuleMetric(x, y, 23500, 19500, 23500, 18820, 360);
-    const dunesIsland = smoothMax(smoothMax(dunesCore, dunesWestCape, 420), dunesQuayNose, 320);
-
-    // 9e. Ilha Esmeralda (Forest & Highland Mega-Island, >3.65x Ilha Atlântica — Far West Ocean)
-    const emeraldCore = this.ellipseMetric(x, y, -10550, 4900, 3750, 3000);
-    const emeraldNorthCape = this.ellipseMetric(x, y, -11450, 2650, 1600, 1250);
-    const emeraldQuayNose = this.capsuleMetric(x, y, -7300, 4900, -6620, 4900, 360);
-    const emeraldIsland = smoothMax(smoothMax(emeraldCore, emeraldNorthCape, 420), emeraldQuayNose, 320);
-
-    // 9f. Ilha Sul / Arquipélago Sul (Port, Urban & Farmland Mega-Island, >3.7x Ilha Atlântica — Far South Ocean)
-    const southCore = this.ellipseMetric(x, y, 6300, 25250, 3850, 2950);
-    const southEastCape = this.ellipseMetric(x, y, 9150, 25450, 1550, 1250);
-    const southQuayNose = this.capsuleMetric(x, y, 6300, 22650, 6300, 21970, 360);
-    const southIsland = smoothMax(smoothMax(southCore, southEastCape, 420), southQuayNose, 320);
-
-    const combined = Math.max(
-      land - outerEdgeGuard,
-      islets,
-      atlanticIsland,
-      frostIsland,
-      dunesIsland,
-      emeraldIsland,
-      southIsland,
-    );
     const applyFine = x < 0 || y < 0 || x > WorldTerrain.ORIG_W || y > WorldTerrain.ORIG_H;
     return combined + wiggle + (applyFine ? fineWiggle : 0);
   }
 
   public isWater(x: number, y: number): boolean {
-    return this.coastMetric(x, y) < 40;
+    return this.coastMetric(x, y) < WORLD_GEOGRAPHY_CONFIG.shoreThresholds.waterBelow;
   }
 
   public isBeach(x: number, y: number): boolean {
     const m = this.coastMetric(x, y);
-    return m >= 40 && m < 130;
+    return (
+      m >= WORLD_GEOGRAPHY_CONFIG.shoreThresholds.waterBelow &&
+      m < WORLD_GEOGRAPHY_CONFIG.shoreThresholds.beachBelow
+    );
   }
 
   // ======================================================================
@@ -1210,80 +1236,93 @@ export class WorldTerrain {
   public elevationAt(x: number, y: number): number {
     // Fast-path: original RigWorld island, Southern Downtown peninsula, Ilha Atlântica & Ilha Sul stay flat at 0m
     if (x >= 50 && x <= 13400 && y >= 50 && y <= 19400) return 0;
-    if (x < 900 && x > -5200 && y > 11200 && y < 17600) return 0;
-    if (y > 20200 && x > 1000 && x < 13000) return 0;
 
-    // Offshore Mega-Island #1: Ilha Glacial (Far North Snow Island — polar ridge in West, flat port/lake/hub)
-    if (y < -6600 && x > 3600 && x < 14800) {
-      const peakDist = Math.hypot((x - 6750) / 1850, (y - (-11600)) / 1450);
-      let ih = 255 * (1 - smoothstep(0.18, 1.08, peakDist));
-      const flatHub = 1 - smoothstep(1000, 1850, Math.hypot(x - 8900, y - (-9600)));
-      const flatLake = 1 - smoothstep(0.8, 1.15, Math.hypot((x - 10300) / 1700, (y - (-11800)) / 1100));
-      ih *= (1 - Math.max(flatHub, flatLake));
-      if (ih <= 0.2) return 0;
-      const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
-      return Math.max(0, ih * coastTaper);
-    }
-
-    // Offshore Mega-Island #2: Ilha do Saara (Far SE Desert Island — red canyon mesas in West, flat oasis/hub)
-    if (y > 17400 && x > 17600) {
-      const mesaDist = Math.hypot((x - 20850) / 2050, (y - 22450) / 1450);
-      let ih = 185 * (1 - smoothstep(0.42, 1.04, mesaDist));
-      const flatHub = 1 - smoothstep(1050, 1850, Math.hypot(x - 23500, y - 20600));
-      const flatOasis = 1 - smoothstep(900, 1650, Math.hypot(x - 24500, y - 22700));
-      ih *= (1 - Math.max(flatHub, flatOasis));
-      if (ih <= 0.2) return 0;
-      const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
-      return Math.max(0, ih * coastTaper);
-    }
-
-    // Offshore Mega-Island #3: Ilha Esmeralda (Far West Forest/Highlands Island — western crest, flat port/hub)
-    if (x < -5600 && y > 400 && y < 9400) {
-      const ridgeDist = Math.hypot((x - (-11900)) / 1950, (y - 4950) / 1650);
-      let ih = 285 * (1 - smoothstep(0.22, 1.10, ridgeDist));
-      const flatHub = 1 - smoothstep(1050, 1950, Math.hypot(x - (-8550), y - 4900));
-      ih *= (1 - flatHub);
-      if (ih <= 0.2) return 0;
-      const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
-      return Math.max(0, ih * coastTaper);
+    const elevCfg = WORLD_GEOGRAPHY_CONFIG.elevation;
+    const island = getOffshoreIslandAt(x, y);
+    if (island) {
+      if (island.id === 'atlantic_island' || island.id === 'south_island') return 0;
+      if (island.id === 'frost_island') {
+        const { peak, flatHub, flatLake } = elevCfg.islandProfiles.frost_island;
+        const peakDist = Math.hypot((x - peak.cx) / peak.rx, (y - peak.cy) / peak.ry);
+        let ih = peak.heightM * (1 - smoothstep(peak.innerEdge, peak.outerEdge, peakDist));
+        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.hypot(x - flatHub.cx, y - flatHub.cy));
+        const lakeMask =
+          1 -
+          smoothstep(
+            flatLake.innerEdge,
+            flatLake.outerEdge,
+            Math.hypot((x - flatLake.cx) / flatLake.rx, (y - flatLake.cy) / flatLake.ry),
+          );
+        ih *= 1 - Math.max(hubMask, lakeMask);
+        if (ih <= 0.2) return 0;
+        const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+        return Math.max(0, ih * coastTaper);
+      }
+      if (island.id === 'dunes_island') {
+        const { mesa, flatHub, flatOasis } = elevCfg.islandProfiles.dunes_island;
+        const mesaDist = Math.hypot((x - mesa.cx) / mesa.rx, (y - mesa.cy) / mesa.ry);
+        let ih = mesa.heightM * (1 - smoothstep(mesa.innerEdge, mesa.outerEdge, mesaDist));
+        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.hypot(x - flatHub.cx, y - flatHub.cy));
+        const oasisMask =
+          1 - smoothstep(flatOasis.innerR, flatOasis.outerR, Math.hypot(x - flatOasis.cx, y - flatOasis.cy));
+        ih *= 1 - Math.max(hubMask, oasisMask);
+        if (ih <= 0.2) return 0;
+        const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+        return Math.max(0, ih * coastTaper);
+      }
+      if (island.id === 'emerald_island') {
+        const { ridge, flatHub } = elevCfg.islandProfiles.emerald_island;
+        const ridgeDist = Math.hypot((x - ridge.cx) / ridge.rx, (y - ridge.cy) / ridge.ry);
+        let ih = ridge.heightM * (1 - smoothstep(ridge.innerEdge, ridge.outerEdge, ridgeDist));
+        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.hypot(x - flatHub.cx, y - flatHub.cy));
+        ih *= 1 - hubMask;
+        if (ih <= 0.2) return 0;
+        const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+        return Math.max(0, ih * coastTaper);
+      }
     }
 
     // Eastern Continent Elevation (Pico Branco snow peaks + Desert Red Canyon Mesas + Pass)
-    if (x > 13400) {
-      const eastMask = smoothstep(13400, 14650, x);
+    const eastCfg = elevCfg.eastContinent;
+    if (x > eastCfg.maskStartX) {
+      const eastMask = smoothstep(eastCfg.maskStartX, eastCfg.maskEndX, x);
       if (eastMask <= 0.0005) return 0;
 
-      // NE Snow Peaks (north of Base Ártica & glacial lake)
-      const picoDist = Math.hypot((x - 26200) / 2900, (y - (-2950)) / 1850);
-      const picoAlt = 440 * (1 - smoothstep(0.20, 1.12, picoDist));
+      const picoAlt = this.peakAltitude(x, y, eastCfg.picoBranco);
+      const snowWestAlt = this.peakAltitude(x, y, eastCfg.snowWest);
 
-      const snowWestDist = Math.hypot((x - 19000) / 2400, (y - (-3400)) / 1450);
-      const snowWestAlt = 265 * (1 - smoothstep(0.18, 1.08, snowWestDist));
+      const mesaEDist = Math.hypot(
+        (x - eastCfg.mesaEast.cx) / eastCfg.mesaEast.rx,
+        (y - eastCfg.mesaEast.cy) / eastCfg.mesaEast.ry,
+      );
+      const mesaEAlt = eastCfg.mesaEast.heightM * (1 - smoothstep(eastCfg.mesaEast.innerEdge, eastCfg.mesaEast.outerEdge, mesaEDist));
 
-      // SE Desert Sandstone Mesas (flat-topped canyon plateaus)
-      const mesaEDist = Math.hypot((x - 26800) / 2600, (y - 8000) / 1650);
-      const mesaEProfile = 1 - smoothstep(0.45, 1.02, mesaEDist);
-      const mesaEAlt = 205 * mesaEProfile;
+      const mesaSDist = Math.hypot(
+        (x - eastCfg.mesaSouth.cx) / eastCfg.mesaSouth.rx,
+        (y - eastCfg.mesaSouth.cy) / eastCfg.mesaSouth.ry,
+      );
+      const mesaSAlt = eastCfg.mesaSouth.heightM * (1 - smoothstep(eastCfg.mesaSouth.innerEdge, eastCfg.mesaSouth.outerEdge, mesaSDist));
 
-      const mesaSDist = Math.hypot((x - 18600) / 2300, (y - 12900) / 1450);
-      const mesaSProfile = 1 - smoothstep(0.42, 1.02, mesaSDist);
-      const mesaSAlt = 175 * mesaSProfile;
+      const passAlt = this.peakAltitude(x, y, eastCfg.rockyPass);
 
-      // Central Rocky Pass Ridge between Snow and Desert
-      const passDist = Math.hypot((x - 16000) / 1650, (y - 4850) / 1200);
-      const passAlt = 92 * (1 - smoothstep(0.15, 1.05, passDist));
-
-      let eh = smoothMax(picoAlt, snowWestAlt, 50);
-      eh = smoothMax(eh, mesaEAlt, 40);
-      eh = smoothMax(eh, mesaSAlt, 40);
-      eh = smoothMax(eh, passAlt, 30);
+      let eh = smoothMax(picoAlt, snowWestAlt, eastCfg.snowWest.smoothK);
+      eh = smoothMax(eh, mesaEAlt, eastCfg.mesaEast.smoothK);
+      eh = smoothMax(eh, mesaSAlt, eastCfg.mesaSouth.smoothK);
+      eh = smoothMax(eh, passAlt, eastCfg.rockyPass.smoothK);
 
       // Keep operational zones strictly flat: Base Ártica, Frozen Glacial Lake, Oásis do Deserto
-      const arcticFlat = 1 - smoothstep(900, 1850, Math.hypot(x - 22600, y - (-1400)));
-      const lakeFlat = 1 - smoothstep(0.82, 1.18, Math.hypot((x - 21400) / 2650, (y - 1250) / 1380));
-      const oasisFlat = 1 - smoothstep(950, 1950, Math.hypot(x - 22600, y - 10800));
-      const flatKeep = Math.max(arcticFlat, lakeFlat, oasisFlat);
-      eh *= (1 - flatKeep);
+      const arcticFlat =
+        1 - smoothstep(eastCfg.flatArctic.innerR, eastCfg.flatArctic.outerR, Math.hypot(x - eastCfg.flatArctic.cx, y - eastCfg.flatArctic.cy));
+      const lakeFlat =
+        1 -
+        smoothstep(
+          eastCfg.flatLake.innerEdge,
+          eastCfg.flatLake.outerEdge,
+          Math.hypot((x - eastCfg.flatLake.cx) / eastCfg.flatLake.rx, (y - eastCfg.flatLake.cy) / eastCfg.flatLake.ry),
+        );
+      const oasisFlat =
+        1 - smoothstep(eastCfg.flatOasis.innerR, eastCfg.flatOasis.outerR, Math.hypot(x - eastCfg.flatOasis.cx, y - eastCfg.flatOasis.cy));
+      eh *= 1 - Math.max(arcticFlat, lakeFlat, oasisFlat);
 
       if (eh <= 0.2) return 0;
       const noise = (this.fbm(x * 0.0013 + 31, y * 0.0013 + 17, 3) - 0.5) * 32;
@@ -1301,64 +1340,18 @@ export class WorldTerrain {
     const extMask = Math.max(westMask, northMask) * cornerGuard;
     if (extMask <= 0.0005) return 0;
 
-    // 1. Summit Massif — Parque Eólico do Cume centered at (-3350, -2950)
-    const sx = (x - (-3350)) / 2450;
-    const sy = (y - (-2950)) / 1850;
-    const sDist = Math.hypot(sx, sy);
-    const summitProfile = 1 - smoothstep(0.32, 1.18, sDist);
-    const summitAlt = 640 * summitProfile;
+    // Serra dos Ventos primary plateaus + secondary spurs/tails
+    const serraCfg = elevCfg.serraDosVentos;
+    const sDist = Math.hypot((x - serraCfg.summit.cx) / serraCfg.summit.rx, (y - serraCfg.summit.cy) / serraCfg.summit.ry);
+    const summitAlt = serraCfg.summit.heightM * (1 - smoothstep(serraCfg.summit.innerEdge, serraCfg.summit.outerEdge, sDist));
 
-    // 2. Mid-Mountain Timber Bench — Zona de Madeireiros centered at (-2350, -550)
-    const tx = (x - (-2350)) / 1380;
-    const ty = (y - (-550)) / 980;
-    const tDist = Math.hypot(tx, ty);
-    const timberProfile = 1 - smoothstep(0.42, 1.15, tDist);
-    const timberAlt = 210 * timberProfile;
+    const tDist = Math.hypot((x - serraCfg.timber.cx) / serraCfg.timber.rx, (y - serraCfg.timber.cy) / serraCfg.timber.ry);
+    const timberAlt = serraCfg.timber.heightM * (1 - smoothstep(serraCfg.timber.innerEdge, serraCfg.timber.outerEdge, tDist));
 
-    // 3. Connecting Mountain Spine Ridge between Timber Bench and Summit Switchbacks
-    const rx = (x - (-2300)) / 1750;
-    const ry = (y - (-1750)) / 1150;
-    const rDist = Math.hypot(rx, ry);
-    const ridgeAlt = 390 * (1 - smoothstep(0.18, 1.12, rDist));
-
-    // 4. Complete Northern & Western Alpine Back-Slopes (no sudden mountain cut-off!)
-    const nPeakDist = Math.hypot((x - (-2550)) / 1850, (y - (-3920)) / 1150);
-    const northCrestAlt = 465 * (1 - smoothstep(0.12, 1.05, nPeakDist));
-
-    const wSpurDist = Math.hypot((x - (-4580)) / 1350, (y - (-2350)) / 1550);
-    const westSpurAlt = 410 * (1 - smoothstep(0.14, 1.05, wSpurDist));
-
-    // 5. Cordilheira Norte — Eastern mountain tail tapering gently toward Estaleiro Logístico
-    const ne1Dist = Math.hypot((x - 1350) / 2150, (y - (-2080)) / 1220);
-    const ne1Alt = 295 * (1 - smoothstep(0.10, 1.08, ne1Dist));
-
-    const ne2Dist = Math.hypot((x - 4350) / 2250, (y - (-1620)) / 1120);
-    const ne2Alt = 195 * (1 - smoothstep(0.10, 1.08, ne2Dist));
-
-    const ne3Dist = Math.hypot((x - 6850) / 1650, (y - (-880)) / 860);
-    const ne3Alt = 105 * (1 - smoothstep(0.10, 1.08, ne3Dist));
-
-    // 6. Costa Atlântica Oeste — Southern mountain tail tapering gently toward Centro Histórico
-    const sw1Dist = Math.hypot((x - (-2050)) / 1450, (y - 1950) / 1680);
-    const sw1Alt = 185 * (1 - smoothstep(0.12, 1.08, sw1Dist));
-
-    const sw2Dist = Math.hypot((x - (-1720)) / 1220, (y - 4450) / 1850);
-    const sw2Alt = 130 * (1 - smoothstep(0.12, 1.08, sw2Dist));
-
-    const sw3Dist = Math.hypot((x - (-1050)) / 920, (y - 6350) / 1150);
-    const sw3Alt = 70 * (1 - smoothstep(0.12, 1.08, sw3Dist));
-
-    // Smooth union of all geological formations
-    let h = smoothMax(summitAlt, timberAlt, 55);
-    h = smoothMax(h, ridgeAlt, 65);
-    h = smoothMax(h, northCrestAlt, 60);
-    h = smoothMax(h, westSpurAlt, 55);
-    h = smoothMax(h, ne1Alt, 50);
-    h = smoothMax(h, ne2Alt, 45);
-    h = smoothMax(h, ne3Alt, 35);
-    h = smoothMax(h, sw1Alt, 45);
-    h = smoothMax(h, sw2Alt, 40);
-    h = smoothMax(h, sw3Alt, 30);
+    let h = smoothMax(summitAlt, timberAlt, serraCfg.timber.smoothK);
+    for (const formation of serraCfg.secondaryFormations) {
+      h = smoothMax(h, this.peakAltitude(x, y, formation), formation.smoothK);
+    }
 
     // Subtle natural rock undulations (suppressed on flat operational plateaus so yards & docks stay level)
     const onSummitPlateau = smoothstep(0.46, 0.30, sDist);
@@ -1369,10 +1362,10 @@ export class WorldTerrain {
 
     // Clamp crisp flat plateaus for Wind Farm Summit (640m) and Timber Yard (210m)
     if (onSummitPlateau > 0.01) {
-      h = Phaser.Math.Linear(h, 640, onSummitPlateau);
+      h = Phaser.Math.Linear(h, serraCfg.summit.heightM, onSummitPlateau);
     }
     if (onTimberPlateau > 0.01) {
-      h = Phaser.Math.Linear(h, 210, onTimberPlateau);
+      h = Phaser.Math.Linear(h, serraCfg.timber.heightM, onTimberPlateau);
     }
 
     // Natural coastal slope taper so mountain flanks descend gracefully to sea level at every shoreline
@@ -1390,7 +1383,7 @@ export class WorldTerrain {
    * 2D horizontal map compression (~2.4m alpine map distance per pixel).
    * Yields ~8–15% grades on the Serpentina switchbacks and ~17% on the dirt shortcut.
    */
-  public static readonly ALPINE_GRADE_SCALE = 0.42;
+  public static readonly ALPINE_GRADE_SCALE = WORLD_GEOGRAPHY_CONFIG.alpineGradeScale;
 
   /**
    * Computes altitude and analytical slope gradient at world position (x, y).
@@ -1422,12 +1415,14 @@ export class WorldTerrain {
 
   /** High-level climate/biome classification used by physics, weather, and HUD. */
   public biomeAt(x: number, y: number): WorldBiome {
-    // Offshore Mega-Islands explicit biomes
-    if (y < -6600 && x > 3600 && x < 14800) return 'snow';
-    if (y > 17400 && x > 17600) return 'desert';
-    if (y > 20200 && x > 1000 && x < 13000) return 'temperate';
-    if (x < -5600 && y > 400 && y < 9400) return this.elevationAt(x, y) >= 55 ? 'alpine' : 'temperate';
-    if (x < 900 && x > -5200 && y > 11200 && y < 17600) return 'temperate';
+    // Offshore Archipelago Islands explicit biomes (single source of truth in WORLD_GEOGRAPHY_CONFIG)
+    const island = getOffshoreIslandAt(x, y);
+    if (island) {
+      if (island.id === 'emerald_island') {
+        return this.elevationAt(x, y) >= 55 ? 'alpine' : 'temperate';
+      }
+      return island.defaultBiome;
+    }
 
     if (x > 13000) {
       const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;

@@ -1,0 +1,162 @@
+[
+  {
+    "id": "downtown_atlantic",
+    "from": "downtown_south",
+    "to": "atlantic_island",
+    "name": "Travessia da Baía — Ilha Atlântica",
+    "distanceNm": 22,
+    "crossingMinutes": 55,
+    "baseFareEur": 110,
+    "scenicNote": "Acesso marítimo direto à Ilha Atlântica e ao Farol do Cabo."
+  },
+  {
+    "id": "shipyard_atlantic",
+    "from": "shipyard_north",
+    "to": "atlantic_island",
+    "name": "Linha Atlântica Oeste",
+    "distanceNm": 46,
+    "crossingMinutes": 105,
+    "baseFareEur": 210,
+    "scenicNote": "Ligação costeira direta entre o Estaleiro Norte e a Ilha Atlântica."
+  },
+  {
+    "id": "shipyard_frost",
+    "from": "shipyard_north",
+    "to": "frost_island",
+    "name": "Linha Polar Norte — Ilha Glacial",
+    "distanceNm": 28,
+    "crossingMinutes": 65,
+    "baseFareEur": 135,
+    "scenicNote": "Travessia direta pelo Mar do Norte até ao grande porto polar da Ilha Glacial."
+  },
+  {
+    "id": "arctic_frost",
+    "from": "arctic_fjord",
+    "to": "frost_island",
+    "name": "Expresso Ártico — Ilha Glacial",
+    "distanceNm": 38,
+    "crossingMinutes": 85,
+    "baseFareEur": 175,
+    "scenicNote": "Ligação polar entre a Base Ártica e as estradas geladas da Ilha Glacial."
+  },
+  {
+    "id": "desert_dunes",
+    "from": "desert_fjord",
+    "to": "dunes_island",
+    "name": "Linha Dourada — Ilha do Saara",
+    "distanceNm": 34,
+    "crossingMinutes": 75,
+    "baseFareEur": 160,
+    "scenicNote": "Travessia oceânica até às dunas, cânions e oásis da Ilha do Saara."
+  },
+  {
+    "id": "downtown_dunes",
+    "from": "downtown_south",
+    "to": "dunes_island",
+    "name": "Expresso Sul — Ilha do Saara",
+    "distanceNm": 45,
+    "crossingMinutes": 100,
+    "baseFareEur": 205,
+    "scenicNote": "Rota direta de longo curso entre Downtown Sul e a Ilha do Saara."
+  },
+  {
+    "id": "shipyard_emerald",
+    "from": "shipyard_north",
+    "to": "emerald_island",
+    "name": "Linha Atlântico Noroeste — Ilha Esmeralda",
+    "distanceNm": 44,
+    "crossingMinutes": 95,
+    "baseFareEur": 195,
+    "scenicNote": "Acesso marítimo às serras verdes e serrarias da Ilha Esmeralda."
+  },
+  {
+    "id": "downtown_emerald",
+    "from": "downtown_south",
+    "to": "emerald_island",
+    "name": "Linha Oceano Oeste — Ilha Esmeralda",
+    "distanceNm": 42,
+    "crossingMinutes": 90,
+    "baseFareEur": 185,
+    "scenicNote": "Travessia direta de Downtown Sul até ao porto da Ilha Esmeralda."
+  },
+  {
+    "id": "downtown_south_island",
+    "from": "downtown_south",
+    "to": "south_island",
+    "name": "Shuttle Sul — Grande Ilha Sul",
+    "distanceNm": 18,
+    "crossingMinutes": 45,
+    "baseFareEur": 95,
+    "scenicNote": "Travessia frequente para o porto industrial e vale agrícola da Ilha Sul."
+  },
+  {
+    "id": "shipyard_arctic",
+    "from": "shipyard_north",
+    "to": "arctic_fjord",
+    "name": "Expresso Marítimo do Norte",
+    "distanceNm": 42,
+    "crossingMinutes": 95,
+    "baseFareEur": 195,
+    "scenicNote": "Atalho marítimo rápido evitando a longa estrada de montanha até ao Ártico."
+  },
+  {
+    "id": "downtown_desert",
+    "from": "downtown_south",
+    "to": "desert_fjord",
+    "name": "Linha Costa Sul — Deserto",
+    "distanceNm": 48,
+    "crossingMinutes": 110,
+    "baseFareEur": 225,
+    "scenicNote": "Ligação rápida pelo oceano sul diretamente para o Fiorde do Deserto."
+  },
+  {
+    "id": "arctic_desert_fjord",
+    "from": "arctic_fjord",
+    "to": "desert_fjord",
+    "name": "Shuttle do Fiorde Leste",
+    "distanceNm": 14,
+    "crossingMinutes": 35,
+    "baseFareEur": 85,
+    "scenicNote": "Travessia curta sobre o Fiorde Leste ligando o Ártico ao Deserto."
+  },
+  {
+    "id": "atlantic_emerald",
+    "from": "atlantic_island",
+    "to": "emerald_island",
+    "name": "Rota Insular Oeste (Atlântica ↔ Esmeralda)",
+    "distanceNm": 28,
+    "crossingMinutes": 65,
+    "baseFareEur": 130,
+    "scenicNote": "Ligação direta entre a Ilha Atlântica e a Ilha Esmeralda."
+  },
+  {
+    "id": "atlantic_south_island",
+    "from": "atlantic_island",
+    "to": "south_island",
+    "name": "Rota Insular Sul (Atlântica ↔ Ilha Sul)",
+    "distanceNm": 32,
+    "crossingMinutes": 75,
+    "baseFareEur": 145,
+    "scenicNote": "Travessia inter-ilhas ligando a Ilha Atlântica ao grande porto da Ilha Sul."
+  },
+  {
+    "id": "south_island_dunes",
+    "from": "south_island",
+    "to": "dunes_island",
+    "name": "Corredor Marítimo Austral (Ilha Sul ↔ Saara)",
+    "distanceNm": 44,
+    "crossingMinutes": 95,
+    "baseFareEur": 195,
+    "scenicNote": "Rota oceânica sul entre o polo industrial da Ilha Sul e a Ilha do Saara."
+  },
+  {
+    "id": "emerald_frost",
+    "from": "emerald_island",
+    "to": "frost_island",
+    "name": "Travessia Polar Oeste (Esmeralda ↔ Glacial)",
+    "distanceNm": 54,
+    "crossingMinutes": 120,
+    "baseFareEur": 240,
+    "scenicNote": "Grande travessia marítima norte entre a Ilha Esmeralda e a Ilha Glacial."
+  }
+]

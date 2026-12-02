@@ -98,6 +98,45 @@ export function computeWindGustIntensity(input: WindGustSampleInput): number {
 }
 
 /**
+ * Named aerodynamic crosswind physics parameters shared by `computeCrosswindSailFactor`
+ * and `computeCrosswindLateralImpulse`.
+ */
+export const CROSSWIND_PHYSICS_CONFIG = {
+  /** Lateral acceleration scale per px/s of crosswind component. */
+  windAccelCoeff: 0.22,
+  /** Maximum lateral crosswind acceleration clamp (px/s²), keeping rigs counter-steerable. */
+  maxLateralAccelPxS2: 20,
+  /** Frame delta safety cap (seconds). */
+  maxDtSec: 0.1,
+  /** Minimum longitudinal speed (px/s) below which crosswind lateral drift is ignored. */
+  minLongSpeedPxS: 32,
+  /** Longitudinal speed (px/s) at which aerodynamic crosswind reaches full effectiveness. */
+  fullSpeedPxS: 135,
+  /** Gust envelope smoothstep band (0..1) for activating lateral push. */
+  gustActiveMin: 0.24,
+  gustActiveMax: 0.92,
+  minGustActiveThreshold: 0.001,
+  /** Aerodynamic lateral "sail" vulnerability multipliers by vehicle/trailer class. */
+  sailFactors: {
+    soloTractor: 0,
+    rigidTruck: 0.16,
+    openLowTrailer: 0.28,
+    tankerTrailer: 0.42,
+    highBoxTrailer: 0.72,
+    pupMultiplier: 1.28,
+    maxCombined: 1.0,
+  },
+  openLowTrailerTypes: new Set<string>(['flatbed_heavy', 'long_cargo', 'timber']),
+  tankerTrailerTypes: new Set<string>([
+    'tanker_milk',
+    'tanker_fuel',
+    'tanker_hazmat',
+    'bitrem_tanker_lead',
+    'bitrem_tanker_pup',
+  ]),
+} as const;
+
+/**
  * Returns the aerodynamic lateral "sail" vulnerability factor (0..1) for a vehicle configuration.
  * - Solo tractor cab (no trailer, low profile, heavy chassis): 0 (immune to being pushed off-road)
  * - Rigid truck (fixed box/mixer/tipper body): 0.16 (very subtle nudge only)
@@ -107,26 +146,21 @@ export function computeWindGustIntensity(input: WindGustSampleInput): number {
  * - Double/bitrem rigs: up to 0.92–1.0
  */
 export function computeCrosswindSailFactor(profile: CrosswindVehicleProfile): number {
+  const { sailFactors, openLowTrailerTypes, tankerTrailerTypes } = CROSSWIND_PHYSICS_CONFIG;
   if (!profile.hasTrailer) {
-    return profile.isRigidTruck ? 0.16 : 0;
+    return profile.isRigidTruck ? sailFactors.rigidTruck : sailFactors.soloTractor;
   }
 
   const t = profile.trailerType ?? 'standard';
-  let baseSail = 0.72;
-  if (t === 'flatbed_heavy' || t === 'long_cargo' || t === 'timber') {
-    baseSail = 0.28;
-  } else if (
-    t === 'tanker_milk' ||
-    t === 'tanker_fuel' ||
-    t === 'tanker_hazmat' ||
-    t === 'bitrem_tanker_lead' ||
-    t === 'bitrem_tanker_pup'
-  ) {
-    baseSail = 0.42;
+  let baseSail: number = sailFactors.highBoxTrailer;
+  if (openLowTrailerTypes.has(t)) {
+    baseSail = sailFactors.openLowTrailer;
+  } else if (tankerTrailerTypes.has(t)) {
+    baseSail = sailFactors.tankerTrailer;
   }
 
   if (profile.hasPupTrailer) {
-    baseSail = Math.min(1.0, baseSail * 1.28);
+    baseSail = Math.min(sailFactors.maxCombined, baseSail * sailFactors.pupMultiplier);
   }
   return Math.round(baseSail * 1000) / 1000;
 }
@@ -140,20 +174,30 @@ export function computeCrosswindLateralImpulse(input: CrosswindImpulseInput): nu
   const sailFactor = computeCrosswindSailFactor(input);
   if (sailFactor <= 0) return 0;
 
-  const gustActive = smoothstep(0.24, 0.92, input.windGustIntensity);
-  if (gustActive <= 0.001) return 0;
+  const gustActive = smoothstep(
+    CROSSWIND_PHYSICS_CONFIG.gustActiveMin,
+    CROSSWIND_PHYSICS_CONFIG.gustActiveMax,
+    input.windGustIntensity,
+  );
+  if (gustActive <= CROSSWIND_PHYSICS_CONFIG.minGustActiveThreshold) return 0;
 
   const absSpeed = Math.abs(input.vLongPxS);
-  if (absSpeed < 32) return 0;
-  const speedFactor = smoothstep(32, 135, absSpeed);
+  if (absSpeed < CROSSWIND_PHYSICS_CONFIG.minLongSpeedPxS) return 0;
+  const speedFactor = smoothstep(
+    CROSSWIND_PHYSICS_CONFIG.minLongSpeedPxS,
+    CROSSWIND_PHYSICS_CONFIG.fullSpeedPxS,
+    absSpeed,
+  );
 
   const latX = Math.cos(input.truckAngleRad);
   const latY = Math.sin(input.truckAngleRad);
   const windProj = input.windVx * latX + input.windVy * latY;
 
-  const rawAccel = windProj * 0.22 * sailFactor * gustActive * speedFactor;
-  const clampedAccel = Math.max(-20, Math.min(20, rawAccel));
-  return clampedAccel * Math.max(0, Math.min(0.1, input.dtSec));
+  const rawAccel =
+    windProj * CROSSWIND_PHYSICS_CONFIG.windAccelCoeff * sailFactor * gustActive * speedFactor;
+  const maxAccel = CROSSWIND_PHYSICS_CONFIG.maxLateralAccelPxS2;
+  const clampedAccel = Math.max(-maxAccel, Math.min(maxAccel, rawAccel));
+  return clampedAccel * Math.max(0, Math.min(CROSSWIND_PHYSICS_CONFIG.maxDtSec, input.dtSec));
 }
 
 /**
@@ -389,6 +433,97 @@ export class WeatherSystem {
         lifeSec: 50,
         maxLifeSec: 600,
         seed: 109,
+      },
+      // Offshore Archipelago Dynamic Weather Cells (biome-matched across all 5 offshore islands)
+      {
+        id: 'storm-island-frost',
+        kind: 'storm',
+        x: 8900,
+        y: -11200,
+        radiusX: 3400,
+        radiusY: 2600,
+        angle: -0.18,
+        vx: 46,
+        vy: 14,
+        intensity: 0.92,
+        lifeSec: 45,
+        maxLifeSec: 620,
+        seed: 127,
+      },
+      {
+        id: 'storm-island-dunes',
+        kind: 'storm',
+        x: 23500,
+        y: 22100,
+        radiusX: 3500,
+        radiusY: 2650,
+        angle: 0.16,
+        vx: 56,
+        vy: 12,
+        intensity: 0.90,
+        lifeSec: 50,
+        maxLifeSec: 620,
+        seed: 139,
+      },
+      {
+        id: 'fog-island-emerald',
+        kind: 'fog',
+        x: -11400,
+        y: 4600,
+        radiusX: 2900,
+        radiusY: 2250,
+        angle: 0.2,
+        vx: 38,
+        vy: 14,
+        intensity: 0.84,
+        lifeSec: 55,
+        maxLifeSec: 610,
+        seed: 149,
+      },
+      {
+        id: 'rain-island-emerald',
+        kind: 'rain',
+        x: -9400,
+        y: 5300,
+        radiusX: 2550,
+        radiusY: 1950,
+        angle: -0.22,
+        vx: 48,
+        vy: 18,
+        intensity: 0.82,
+        lifeSec: 40,
+        maxLifeSec: 580,
+        seed: 157,
+      },
+      {
+        id: 'rain-island-south',
+        kind: 'rain',
+        x: 6300,
+        y: 25250,
+        radiusX: 3300,
+        radiusY: 2450,
+        angle: -0.15,
+        vx: 50,
+        vy: 18,
+        intensity: 0.85,
+        lifeSec: 45,
+        maxLifeSec: 590,
+        seed: 167,
+      },
+      {
+        id: 'fog-island-atlantic',
+        kind: 'fog',
+        x: -2250,
+        y: 14400,
+        radiusX: 2350,
+        radiusY: 1850,
+        angle: 0.18,
+        vx: 36,
+        vy: 14,
+        intensity: 0.86,
+        lifeSec: 50,
+        maxLifeSec: 600,
+        seed: 179,
       },
     ];
     this.roadWetness = 0;

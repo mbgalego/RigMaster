@@ -43,7 +43,17 @@ export interface SpriteTonePreset {
   id: SpriteToneId;
   label: string;
   shortTag: string;
+  /**
+   * Full CSS filter expression baked once into static Canvas2D chunks (supports hue-rotate,
+   * sepia, contrast, and >1.0 brightness adjustments).
+   */
   canvasFilter: string;
+  /**
+   * Calibrated 24-bit RGB multiplicative tint for live Phaser WebGL sprites (e.g. editor preview
+   * & dynamic props). WebGL sprite tinting multiplies RGB channels in [0, 1] and cannot perform
+   * hue rotation or >1.0 brightness boosts, so these hex values are intentionally hand-tuned
+   * perceptual approximations paired with `canvasFilter` rather than algebraic equivalents.
+   */
   phaserTint: number;
   swatch: string;
 }
@@ -305,7 +315,14 @@ export function hasCustomSpriteStyle(style: SpriteVisualStyle): boolean {
   );
 }
 
-/** Multiplies two 24-bit RGB hex colors (e.g. time-of-day ambient tint × sprite style tint). */
+/**
+ * Multiplies two 24-bit RGB hex colors in linear-normalized [0..255] channel space
+ * (e.g. time-of-day ambient tint × `SpriteTonePreset.phaserTint`).
+ *
+ * Note: Because Phaser's WebGL tint pipeline is strictly multiplicative, tones that brighten
+ * or hue-rotate in baked Canvas2D (`canvasFilter`) map to neutral/subtle multiplicative tints
+ * here by design so dynamic sprites never clip or invert under night/dusk ambient light.
+ */
 export function blendRgbTint(ambientHex: number, styleHex: number): number {
   if (styleHex === 0xffffff) return ambientHex;
   if (ambientHex === 0xffffff) return styleHex;

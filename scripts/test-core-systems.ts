@@ -47,6 +47,7 @@ import {
   localizeImpact,
 } from '../src/systems/DamageSystem';
 import {
+  CROSSWIND_PHYSICS_CONFIG,
   WeatherSystem,
   computeWindGustIntensity,
   computeCrosswindSailFactor,
@@ -160,17 +161,25 @@ import {
   writeSpriteVisualStyle,
 } from '../src/systems/SpriteStylePresets';
 import {
+  FERRY_BOARDING_CONFIG,
   FERRY_ROUTES,
   FERRY_TERMINAL_IDS,
   computeFerryDisembarkPose,
   computeFerryFareEur,
   evaluateFerryBoarding,
   formatCrossingDuration,
+  getLandmassIdAt,
   getRoutesFromTerminal,
   isFerryTerminalId,
   worldToBerthLocal,
   type FerryBerthZone,
 } from '../src/systems/FerrySystem';
+import {
+  OFFSHORE_ISLAND_LIST,
+  WORLD_GEOGRAPHY_CONFIG,
+  getOffshoreIslandAt,
+} from '../src/world/WorldGeographyConfig';
+import { inferImageExtension } from '../src/systems/SpriteUrlUtils';
 import fs from 'fs';
 
 let failures = 0;
@@ -2042,7 +2051,8 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       terrainSrc.includes("id: 'forest_alpine'") &&
       terrainSrc.includes("id: 'forest_floor'") &&
       terrainSrc.includes("id: 'concrete_port'") &&
-      terrainSrc.includes("r.material === 'flower_garden' ? 'city_garden'"),
+      terrainSrc.includes("r.material === 'flower_garden'") &&
+      terrainSrc.includes("? 'city_garden' : r.material"),
     'verified water_shallow/water_deep/forest_alpine/forest_floor/concrete_port + legacy flower_garden migration',
   );
 
@@ -2175,8 +2185,9 @@ function check(name: string, ok: boolean, detail: string = ''): void {
   const allNewRegistered =
     requiredNewSprites.every((u) => spriteUrls.includes(u)) &&
     requiredBiomeSprites.every((u) => spriteUrls.includes(u));
-  const criticalBlockMatch = spriteRegSrc.match(/BASE_CRITICAL_SPRITE_KEYS[\s\S]*?\] as const;/);
-  const criticalKeyCount = criticalBlockMatch ? (criticalBlockMatch[0].match(/'[a-z0-9_]+'/g) ?? []).length : 999;
+  const criticalKeyCount = (spriteRegSrc.match(/critical:\s*true/g) ?? []).length;
+  const derivesCriticalFromCatalog = spriteRegSrc.includes('.filter((entry) => entry.critical)');
+  const flowerGardenNotCritical = !/key:\s*'tile_terrain_flower_garden'[^\n]*critical:\s*true/.test(spriteRegSrc);
   const noStalePngs = !allReferencedSpriteUrls.some((u) => u.endsWith('.png'));
   check(
     'SpriteRegistry: all WebP sprites exist on disk (0 404s, 0 stale PNGs) and Tier-1 critical boot pack stays lean (< 65 assets)',
@@ -2184,6 +2195,8 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       missingSprites.length === 0 &&
       allNewRegistered &&
       noStalePngs &&
+      derivesCriticalFromCatalog &&
+      flowerGardenNotCritical &&
       criticalKeyCount >= 40 &&
       criticalKeyCount < 65,
     `total=${spriteUrls.length}, allRefs=${allReferencedSpriteUrls.length}, missing=${missingSprites.length}, critical=${criticalKeyCount}, noStalePngs=${noStalePngs}`,
@@ -2831,6 +2844,142 @@ function check(name: string, ok: boolean, detail: string = ''): void {
           sameLand === null,
       ),
       `toFrost=${toFrost?.departureTerminalId}->${toFrost?.nextTerminalId}, toDunes=${toDunes?.departureTerminalId}->${toDunes?.nextTerminalId}, emeraldToFrost=${emeraldToFrost?.departureTerminalId}->${emeraldToFrost?.nextTerminalId}, frostToDunes=${frostToDunes?.departureTerminalId}->${frostToDunes?.nextTerminalId}(direct=${frostToDunes?.isDirect})`,
+    );
+
+    // FerrySystem.getRoutesFromTerminal: Career affordability, trailer surcharges, Sandbox free travel & missing-berth filtering
+    const downtownLowFunds = getRoutesFromTerminal('downtown_south', worldBerths, {
+      hasTrailer: true,
+      hasPupTrailer: false,
+      moneyEur: 50,
+      isSandbox: false,
+    });
+    const downtownRichCareer = getRoutesFromTerminal('downtown_south', worldBerths, {
+      hasTrailer: true,
+      hasPupTrailer: true,
+      moneyEur: 500,
+      isSandbox: false,
+    });
+    const downtownSandbox = getRoutesFromTerminal('downtown_south', worldBerths, {
+      hasTrailer: true,
+      hasPupTrailer: true,
+      moneyEur: 0,
+      isSandbox: true,
+    });
+    const berthsWithoutAtlantic = worldBerths.filter((b) => b.terminalId !== 'atlantic_island');
+    const downtownMissingAtlantic = getRoutesFromTerminal('downtown_south', berthsWithoutAtlantic, {
+      hasTrailer: false,
+      hasPupTrailer: false,
+      moneyEur: 1000,
+      isSandbox: false,
+    });
+    const atlanticRoute = FERRY_ROUTES.find(
+      (r) => r.from === 'downtown_south' && r.to === 'atlantic_island',
+    );
+    const expectedTrailerFare =
+      (atlanticRoute?.baseFareEur ?? 0) + FERRY_BOARDING_CONFIG.fareSurchargesEur.leadTrailer;
+    const expectedBitremFare =
+      expectedTrailerFare + FERRY_BOARDING_CONFIG.fareSurchargesEur.pupTrailer;
+    const atlanticLow = downtownLowFunds.find((o) => o.route.to === 'atlantic_island');
+    const atlanticRich = downtownRichCareer.find((o) => o.route.to === 'atlantic_island');
+    const atlanticSandbox = downtownSandbox.find((o) => o.route.to === 'atlantic_island');
+
+    check(
+      'FerrySystem: getRoutesFromTerminal computes Career affordability & surcharges, Sandbox free fares, and filters missing destination berths',
+      Boolean(
+        atlanticLow &&
+          !atlanticLow.canAfford &&
+          atlanticLow.fareEur === expectedTrailerFare &&
+          atlanticRich &&
+          atlanticRich.canAfford &&
+          atlanticRich.fareEur === expectedBitremFare &&
+          atlanticSandbox &&
+          atlanticSandbox.canAfford &&
+          atlanticSandbox.fareEur === 0 &&
+          !downtownMissingAtlantic.some((o) => o.route.to === 'atlantic_island') &&
+          downtownMissingAtlantic.length === downtownRichCareer.length - 1,
+      ),
+      `low=${atlanticLow?.fareEur}€(afford=${atlanticLow?.canAfford}), richBitrem=${atlanticRich?.fareEur}€(afford=${atlanticRich?.canAfford}), sandbox=${atlanticSandbox?.fareEur}€, filtered=${downtownMissingAtlantic.length}/${downtownRichCareer.length}`,
+    );
+  }
+
+  // Offshore Island Dynamic Weather Coverage & Clear Harbor Spawn
+  {
+    const ws = WeatherSystem.getInstance();
+    ws.setDynamicEnabled(true);
+    ws.seedInitialCells();
+
+    const spawnSample = ws.sampleAt(5760, 4700, 12, 9.1, 'clear', 0, 'temperate');
+    const frostSample = ws.sampleAt(8900, -11200, 25, 12, 'clear', 0, 'snow');
+    const dunesSample = ws.sampleAt(23500, 22100, 20, 12, 'clear', 0, 'desert');
+    const emeraldFogSample = ws.sampleAt(-11400, 4600, 180, 12, 'clear', 0, 'temperate');
+    const emeraldRainSample = ws.sampleAt(-9400, 5300, 25, 12, 'clear', 0, 'temperate');
+    const southRainSample = ws.sampleAt(6300, 25250, 18, 12, 'clear', 0, 'temperate');
+    const atlanticFogSample = ws.sampleAt(-2250, 14400, 14, 12, 'clear', 0, 'temperate');
+
+    check(
+      'WeatherSystem: seeds balanced biome-matched dynamic weather across all 5 offshore islands while keeping mainland harbor spawn clear',
+      spawnSample.dominantCondition === 'clear' &&
+        spawnSample.rainIntensity === 0 &&
+        spawnSample.stormIntensity === 0 &&
+        frostSample.dominantCondition === 'storm' &&
+        frostSample.stormIntensity >= 0.7 &&
+        dunesSample.dominantCondition === 'storm' &&
+        dunesSample.stormIntensity >= 0.7 &&
+        emeraldFogSample.fogDensity >= 0.65 &&
+        emeraldRainSample.rainIntensity >= 0.65 &&
+        southRainSample.dominantCondition === 'rain' &&
+        southRainSample.rainIntensity >= 0.7 &&
+        atlanticFogSample.dominantCondition === 'fog' &&
+        atlanticFogSample.fogDensity >= 0.7 &&
+        CROSSWIND_PHYSICS_CONFIG.maxLateralAccelPxS2 === 20,
+      `spawn=${spawnSample.dominantCondition}, frost=${frostSample.dominantCondition}, dunes=${dunesSample.dominantCondition}, emeraldFog=${emeraldFogSample.fogDensity.toFixed(2)}, emeraldRain=${emeraldRainSample.rainIntensity.toFixed(2)}, south=${southRainSample.dominantCondition}, atlantic=${atlanticFogSample.dominantCondition}`,
+    );
+  }
+
+  // WorldGeographyConfig: shared island bounds, default biomes & FerrySystem landmass agreement
+  {
+    const mainlandIsland = getOffshoreIslandAt(5760, 4700);
+    const allIslandsMatch =
+      OFFSHORE_ISLAND_LIST.length === 5 &&
+      mainlandIsland === null &&
+      getLandmassIdAt(5760, 4700) === 'mainland' &&
+      OFFSHORE_ISLAND_LIST.every((spec) => {
+        const hit = getOffshoreIslandAt(spec.core.cx, spec.core.cy);
+        const lm = getLandmassIdAt(spec.core.cx, spec.core.cy);
+        return hit?.id === spec.id && lm === spec.id;
+      });
+    const expectedBiomes =
+      WORLD_GEOGRAPHY_CONFIG.offshoreIslands.frost_island.defaultBiome === 'snow' &&
+      WORLD_GEOGRAPHY_CONFIG.offshoreIslands.dunes_island.defaultBiome === 'desert' &&
+      WORLD_GEOGRAPHY_CONFIG.offshoreIslands.emerald_island.defaultBiome === 'temperate' &&
+      WORLD_GEOGRAPHY_CONFIG.offshoreIslands.south_island.defaultBiome === 'temperate' &&
+      WORLD_GEOGRAPHY_CONFIG.offshoreIslands.atlantic_island.defaultBiome === 'temperate';
+
+    check(
+      'WorldGeographyConfig: classifies all 5 offshore islands & mainland consistently between terrain config and FerrySystem',
+      allIslandsMatch && expectedBiomes,
+      `islands=${OFFSHORE_ISLAND_LIST.length}, mainland=${getLandmassIdAt(5760, 4700)}`,
+    );
+  }
+
+  // SpriteUrlUtils.inferImageExtension: strips query/hash, normalizes case, and falls back to webp
+  {
+    const extWebp = inferImageExtension('/assets/sprites/vehicles/trucks/scania_r_4x2.webp');
+    const extPng = inferImageExtension('/assets/sprites/ui/logo.png');
+    const extJpgQuery = inferImageExtension('/assets/sprites/tiles/road.jpg?v=2#hash');
+    const extUpperPng = inferImageExtension('/assets/sprites/props/SIGN.PNG?retry=1');
+    const extFallbackNone = inferImageExtension('/assets/sprites/no_extension_asset');
+    const extFallbackDot = inferImageExtension('/assets/sprites/.hidden');
+
+    check(
+      'SpriteUrlUtils: inferImageExtension extracts lowercase extensions, ignores query/hash, and falls back to webp',
+      extWebp === 'webp' &&
+        extPng === 'png' &&
+        extJpgQuery === 'jpg' &&
+        extUpperPng === 'png' &&
+        extFallbackNone === 'webp' &&
+        extFallbackDot === 'webp',
+      `webp=${extWebp}, png=${extPng}, jpgQuery=${extJpgQuery}, upper=${extUpperPng}, none=${extFallbackNone}, dot=${extFallbackDot}`,
     );
   }
 }
