@@ -81,7 +81,6 @@ const terrainAndDrivable = await page.evaluate(() => {
   const stroke = rig.world.terrain.addPaintStroke({
     material: 'city_garden',
     radius: 140,
-    softness: 'soft',
     clipWater: true,
     points: [{ x: gx, y: gy }, { x: gx + 160, y: gy }],
   });
@@ -92,7 +91,6 @@ const terrainAndDrivable = await page.evaluate(() => {
   const flowerStroke = rig.world.terrain.addPaintStroke({
     material: 'flower_garden',
     radius: 120,
-    softness: 'soft',
     clipWater: true,
     points: [{ x: fx, y: fy }, { x: fx + 150, y: fy }],
   });
@@ -496,7 +494,6 @@ if (SAVE_SHOTS) {
     rig.world.terrain.addPaintStroke({
       material: 'city_garden',
       radius: 380,
-      softness: 'soft',
       clipWater: false,
       points: [{ x: -4600, y: 8000 }, { x: -2400, y: 8000 }],
     });

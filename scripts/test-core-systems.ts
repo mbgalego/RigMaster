@@ -61,6 +61,13 @@ import {
   getMissionBiomeCoverage,
   requiresFerryCrossing,
 } from '../src/systems/MissionSystem';
+import {
+  TERRAIN_PAINT_CELL_WORLD_PX,
+  buildPixelatedBrushPreview,
+  computePaintStrokeBounds,
+  isPixelatedPaintCellFilled,
+  snapWorldToPaintCell,
+} from '../src/world/TerrainPaintMath';
 import { GarageSystem, ISLAND_HUB_IDS, OFFICIAL_HUB_IDS } from '../src/systems/GarageSystem';
 import {
   isOccludingWorldObject,
@@ -2044,16 +2051,21 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   const terrainSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
   check(
-    'WorldTerrain: terrain paint catalog removes flower_garden brush and adds water depths & forest gradients',
+    'WorldTerrain: terrain paint catalog uses 2 map-matched water brushes (water_shallow, water) and migrates water_deep',
     !terrainSrc.includes("id: 'flower_garden'") &&
+      !terrainSrc.includes("id: 'water_deep'") &&
       terrainSrc.includes("id: 'water_shallow'") &&
-      terrainSrc.includes("id: 'water_deep'") &&
+      terrainSrc.includes("id: 'water'") &&
+      terrainSrc.includes("case 'water_shallow': return 'rgba(28, 120, 152, 0.24)';") &&
+      terrainSrc.includes("case 'water': return 'rgba(4, 15, 30, 0.20)';") &&
       terrainSrc.includes("id: 'forest_alpine'") &&
       terrainSrc.includes("id: 'forest_floor'") &&
       terrainSrc.includes("id: 'concrete_port'") &&
       terrainSrc.includes("r.material === 'flower_garden'") &&
-      terrainSrc.includes("? 'city_garden' : r.material"),
-    'verified water_shallow/water_deep/forest_alpine/forest_floor/concrete_port + legacy flower_garden migration',
+      terrainSrc.includes("r.material === 'water_deep'") &&
+      terrainSrc.includes("? 'water'") &&
+      terrainSrc.includes("? 'city_garden'"),
+    'verified 2 map-matched water brushes + legacy water_deep/flower_garden migrations',
   );
 
   // AudioCatalog: manifest parsing, checklist parity, 12 live truck MP3 assets & 6-speed gearbox + RPM crossfade
@@ -2981,6 +2993,82 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         extFallbackNone === 'webp' &&
         extFallbackDot === 'webp',
       `webp=${extWebp}, png=${extPng}, jpgQuery=${extJpgQuery}, upper=${extUpperPng}, none=${extFallbackNone}, dot=${extFallbackDot}`,
+    );
+  }
+
+  // TerrainPaintMath: 16 px pixelated coastline borders, stepped preview, and legacy Soft/Hard retirement
+  {
+    const a = snapWorldToPaintCell(1025.2, 2049.9);
+    const b = snapWorldToPaintCell(1038.9, 2062.1);
+    const sameCell =
+      TERRAIN_PAINT_CELL_WORLD_PX === 16 &&
+      a.cellX === b.cellX &&
+      a.cellY === b.cellY &&
+      a.centerX === 1032 &&
+      a.centerY === 2056;
+
+    // Even at minimum radius (24 px), center cell is always filled (no empty dots)
+    const minTapSnap = snapWorldToPaintCell(5000, 5000);
+    const minTapFilled = isPixelatedPaintCellFilled(
+      minTapSnap.cellX,
+      minTapSnap.cellY,
+      [{ x: 5000, y: 5000 }],
+      24,
+    );
+
+    // Along a radius=160 stroke across a 1024 px chunk border, noise modulates some rim angles inward & outward
+    const centerPt = { x: 1024, y: 2048 };
+    const radius = 160;
+    const bounds = computePaintStrokeBounds([centerPt], radius);
+    let insideRadiusUnfilled = 0;
+    let outsideRadiusFilled = 0;
+    const minCX = Math.floor(bounds.minX / 16);
+    const maxCX = Math.floor(bounds.maxX / 16);
+    const minCY = Math.floor(bounds.minY / 16);
+    const maxCY = Math.floor(bounds.maxY / 16);
+    for (let cy = minCY; cy <= maxCY; cy++) {
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        const dist = Math.hypot(cx * 16 + 8 - centerPt.x, cy * 16 + 8 - centerPt.y);
+        const filled = isPixelatedPaintCellFilled(cx, cy, [centerPt], radius);
+        if (dist <= radius - 4 && dist >= radius - 36 && !filled) insideRadiusUnfilled++;
+        if (dist >= radius + 4 && dist <= radius + 36 && filled) outsideRadiusFilled++;
+      }
+    }
+
+    const preview = buildPixelatedBrushPreview(1024, 2048, 96);
+    const allSegmentsGridAligned =
+      preview.cells.length > 0 &&
+      preview.perimeter.length > 0 &&
+      preview.perimeter.every(
+        (seg) =>
+          seg.x1 % 16 === 0 &&
+          seg.y1 % 16 === 0 &&
+          seg.x2 % 16 === 0 &&
+          seg.y2 % 16 === 0 &&
+          (seg.x1 === seg.x2 || seg.y1 === seg.y2),
+      );
+
+    const wtSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+    const esSrc = fs.readFileSync('src/scenes/EditorScene.ts', 'utf8');
+    const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+    const worldJsonRaw = fs.readFileSync('src/world/rigworld.json', 'utf8');
+    const legacyEdgesRetired =
+      !wtSrc.includes('TerrainPaintSoftness') &&
+      wtSrc.includes("edgeMode: 'pixelated'") &&
+      !esSrc.includes('setTerrainBrushSoftness') &&
+      !appSrc.includes('btn-terrain-soft') &&
+      !appSrc.includes('btn-terrain-hard') &&
+      !worldJsonRaw.includes('"softness"');
+
+    check(
+      'TerrainPaintMath: enforces 16 px pixelated coastline limits, noisy dithered rims, stepped preview & retires Soft/Hard modes',
+      sameCell &&
+        minTapFilled &&
+        insideRadiusUnfilled > 0 &&
+        outsideRadiusFilled > 0 &&
+        allSegmentsGridAligned &&
+        legacyEdgesRetired,
+      `sameCell=${sameCell}, minTap=${minTapFilled}, rimIn=${insideRadiusUnfilled}, rimOut=${outsideRadiusFilled}, cells=${preview.cells.length}, perim=${preview.perimeter.length}, retired=${legacyEdgesRetired}`,
     );
   }
 }
