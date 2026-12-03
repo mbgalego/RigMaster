@@ -566,7 +566,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-slate-950 border border-slate-700/80 max-w-5xl w-full rounded-xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden"
+        className="bg-slate-950 border border-slate-700/80 w-full max-w-[95vw] sm:max-w-[90vw] lg:max-w-[85vw] xl:max-w-[80vw] 2xl:max-w-[75vw] rounded-xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -1212,21 +1212,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     >
                       {spec.shortName}
                     </text>
-                    <text
-                      x={berth.x}
-                      y={berth.y + 425 * s}
-                      textAnchor="middle"
-                      fill="#bae6fd"
-                      fontSize={145 * s}
-                      fontWeight="700"
-                      fontFamily="monospace"
-                      style={{ paintOrder: 'stroke' }}
-                      stroke="#0b1927"
-                      strokeWidth={42 * s}
-                      strokeLinejoin="round"
-                    >
-                      {`X:${approachX} Y:${approachY}`}
-                    </text>
                   </g>
                 );
               })}
@@ -1617,7 +1602,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           </div>
 
           {/* Right Panel: GPS Destinations List, Active Route, Truck Inspector & Legend */}
-          <div className="w-full lg:w-80 lg:min-h-0 lg:flex lg:flex-col border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-950 shrink-0">
+          <div className="w-full lg:w-72 xl:w-80 2xl:w-96 lg:min-h-0 lg:flex lg:flex-col border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-950 shrink-0">
             {/* Sidebar Segmented Switcher */}
             <div className="p-2.5 sm:p-3 border-b border-slate-800 shrink-0">
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
@@ -1775,7 +1760,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               <div className="flex-1 min-h-0 flex flex-col">
                 {/* Category Filter Row */}
                 <div className="px-3 pt-2.5 pb-2 border-b border-slate-800/80 shrink-0 space-y-2">
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                  <div className="relative flex items-center gap-1 overflow-x-auto no-scrollbar pr-8">
+                    <div className="absolute right-0 top-0 bottom-0 w-8 pointer-events-none bg-gradient-to-l from-slate-950 to-transparent" aria-hidden="true" />
                     {(
                       [
                         { id: 'all', label: 'Todos' },
@@ -1812,8 +1798,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 {/* Scrollable POI List */}
                 <div
                   data-testid="gps-poi-list"
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-1 max-h-[36dvh] lg:max-h-none"
+                  className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-1 max-h-[36dvh] lg:max-h-none pb-4"
                 >
+                  <div className="absolute bottom-0 left-0 right-0 h-8 pointer-events-none bg-gradient-to-t from-slate-950 to-transparent" aria-hidden="true" />
                   {filteredPois.map((poi) => {
                     const isCurrentDest =
                       gpsSnapshot?.active && gpsSnapshot.destination?.poiId === poi.id;
@@ -1858,9 +1845,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                               )}
                             </div>
                             <div className="text-[10px] text-slate-400 truncate">{poi.subtitle}</div>
-                            <div className="text-[10px] font-mono text-cyan-300/80 tabular-nums">
-                              GPS X:{Math.round(poi.x)} · Y:{Math.round(poi.y)}
-                            </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0 text-[11px] font-mono tabular-nums text-slate-300">
