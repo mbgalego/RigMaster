@@ -5025,8 +5025,6 @@ export class WorldObjects {
     drawW = o.w,
     drawH = o.h,
     repeatX = false,
-    offsetX = 0,
-    offsetY = 0,
   ) {
     const ctx = solidTex.ctx;
     const style = readSpriteVisualStyle(o.params);
@@ -5064,10 +5062,10 @@ export class WorldObjects {
       const tiles = Math.max(1, Math.round((drawW / drawH) / natAspect));
       const tileW = drawW / tiles;
       for (let i = 0; i < tiles; i++) {
-        ctx.drawImage(img, offsetX - drawW / 2 + i * tileW, offsetY - drawH / 2, tileW, drawH);
+        ctx.drawImage(img, -drawW / 2 + i * tileW, -drawH / 2, tileW, drawH);
       }
     } else {
-      ctx.drawImage(img, offsetX - drawW / 2, offsetY - drawH / 2, drawW, drawH);
+      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     }
     ctx.restore();
     solidTex.markUsed();
@@ -8583,41 +8581,6 @@ export class WorldObjects {
         }
         case 'ferry_berth': {
           // Navio Ferry Ro-Ro atracado: casco marinho com proa afilada (+X) e convés de camiões aberto à popa (-X)
-          const ferryImg = solidTex?.images.prop_ferry_ship;
-          if (solidTex && ferryImg) {
-            // Espuma oceânica suave sob o casco e contornando a proa hidrodinâmica (+X)
-            const halfH = o.h * 0.5;
-            const hullWakeBowX = o.x + o.w * 0.42;
-            const hullWakeTipX = o.x + o.w * 0.695;
-            g.fillStyle(0x7dd3fc, 0.16);
-            g.beginPath();
-            g.moveTo(x0 - 8, y0 - 8);
-            g.lineTo(hullWakeBowX, y0 - 8);
-            g.lineTo(hullWakeTipX - 24, o.y - halfH * 0.42);
-            g.lineTo(hullWakeTipX, o.y);
-            g.lineTo(hullWakeTipX - 24, o.y + halfH * 0.42);
-            g.lineTo(hullWakeBowX, y0 + o.h + 8);
-            g.lineTo(x0 - 8, y0 + o.h + 8);
-            g.closePath();
-            g.fillPath();
-            g.lineStyle(2, 0xe0f2fe, 0.30);
-            g.strokePath();
-
-            // Alinha a popa (-0.515*w) com a rampa Ro-Ro e a antepara da ponte (+0.39*w) com a física do cais
-            this.drawTexturedProp(
-              solidTex,
-              o,
-              ferryImg,
-              'low',
-              o.w * 1.18,
-              o.h * 1.04,
-              false,
-              o.w * 0.075,
-              0,
-            );
-            break;
-          }
-
           const halfW = o.w * 0.5;
           const halfH = o.h * 0.5;
           const hullWall = Math.max(20, Math.min(30, o.h * 0.13));

@@ -16973,7 +16973,7 @@
       "id": "tp_dt_park_upper",
       "material": "city_garden",
       "radius": 340,
-      "edgeMode": "pixelated",
+      "softness": "soft",
       "clipWater": true,
       "points": [
         {
@@ -16998,7 +16998,7 @@
       "id": "tp_dt_park_lower",
       "material": "city_garden",
       "radius": 340,
-      "edgeMode": "pixelated",
+      "softness": "soft",
       "clipWater": true,
       "points": [
         {
@@ -17023,7 +17023,7 @@
       "id": "tp_dt_battery_park",
       "material": "city_garden",
       "radius": 260,
-      "edgeMode": "pixelated",
+      "softness": "soft",
       "clipWater": true,
       "points": [
         {

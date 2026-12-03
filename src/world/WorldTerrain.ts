@@ -10,14 +10,6 @@ import {
   type ElevationPeakSpec,
   type EllipseShape,
 } from './WorldGeographyConfig';
-import {
-  TERRAIN_PAINT_CELL_WORLD_PX,
-  computePaintStrokeBounds,
-  isPixelatedPaintCellFilled,
-  pointToPolylineDistSq2D,
-  pointToSegmentDistSq2D,
-  snapWorldToPaintCell,
-} from './TerrainPaintMath';
 
 /**
  * Procedural island terrain — the tile ground is GONE.
@@ -61,6 +53,7 @@ export type WorldBiome = 'temperate' | 'alpine' | 'snow' | 'desert';
 export type TerrainPaintMaterial =
   | 'water_shallow'
   | 'water'
+  | 'water_deep'
   | 'forest'
   | 'forest_alpine'
   | 'forest_floor'
@@ -86,10 +79,10 @@ export type TerrainPaintMaterial =
   | 'cobble';
 
 export function isWaterPaintMaterial(material: TerrainPaintMaterial): boolean {
-  return material === 'water' || material === 'water_shallow';
+  return material === 'water' || material === 'water_shallow' || material === 'water_deep';
 }
 
-export type TerrainPaintEdgeMode = 'pixelated';
+export type TerrainPaintSoftness = 'soft' | 'hard';
 
 export interface TerrainPaintPoint {
   x: number;
@@ -100,7 +93,7 @@ export interface TerrainPaintStroke {
   id: string;
   material: TerrainPaintMaterial;
   radius: number;
-  edgeMode: TerrainPaintEdgeMode;
+  softness: TerrainPaintSoftness;
   clipWater: boolean;
   points: TerrainPaintPoint[];
 }
@@ -113,39 +106,41 @@ export interface TerrainPaintMaterialInfo {
   minimapColor: string;
   grip: number;
   clearsTrees: boolean;
+  defaultSoftness: TerrainPaintSoftness;
 }
 
 export const TERRAIN_PAINT_CATALOG: readonly TerrainPaintMaterialInfo[] = [
-  // Água (alinhada com as 2 profundidades reais do mapa original)
-  { id: 'water_shallow', label: 'Água Rasa / Costa', shortLabel: 'Água Rasa', swatch: '#113b4d', minimapColor: '#123a56', grip: 0.45, clearsTrees: true },
-  { id: 'water', label: 'Água Profunda / Oceano', shortLabel: 'Água Funda', swatch: '#0b2330', minimapColor: '#0a2338', grip: 0.45, clearsTrees: true },
+  // Água (gradientes de profundidade)
+  { id: 'water_shallow', label: 'Água Rasa / Costa', shortLabel: 'Água Rasa', swatch: '#39a4b8', minimapColor: '#2a869a', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'water', label: 'Água Média / Baía', shortLabel: 'Água Média', swatch: '#1c6384', minimapColor: '#134866', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'water_deep', label: 'Água Profunda / Mar', shortLabel: 'Água Funda', swatch: '#0b2e4a', minimapColor: '#08243b', grip: 0.45, clearsTrees: true, defaultSoftness: 'soft' },
   // Floresta & vegetação
-  { id: 'forest', label: 'Floresta (Árvores)', shortLabel: 'Floresta', swatch: '#224529', minimapColor: '#1b3b23', grip: 0.58, clearsTrees: false },
-  { id: 'forest_alpine', label: 'Pinhal Alpino', shortLabel: 'Pinhal', swatch: '#1a3b2c', minimapColor: '#143023', grip: 0.58, clearsTrees: false },
-  { id: 'forest_floor', label: 'Chão de Bosque', shortLabel: 'Bosque Limpo', swatch: '#2d4f28', minimapColor: '#22401f', grip: 0.62, clearsTrees: true },
-  { id: 'grass', label: 'Relva / Prado', shortLabel: 'Relva', swatch: '#3d662e', minimapColor: '#2a4722', grip: 0.60, clearsTrees: false },
-  { id: 'meadow_lush', label: 'Prado Verdejante', shortLabel: 'Prado Vivo', swatch: '#56883c', minimapColor: '#44732d', grip: 0.64, clearsTrees: false },
-  { id: 'city_garden', label: 'Relvado de Jardim', shortLabel: 'Relva Jardim', swatch: '#4a8f47', minimapColor: '#3f7d3d', grip: 0.72, clearsTrees: true },
+  { id: 'forest', label: 'Floresta (Árvores)', shortLabel: 'Floresta', swatch: '#224529', minimapColor: '#1b3b23', grip: 0.58, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'forest_alpine', label: 'Pinhal Alpino', shortLabel: 'Pinhal', swatch: '#1a3b2c', minimapColor: '#143023', grip: 0.58, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'forest_floor', label: 'Chão de Bosque', shortLabel: 'Bosque Limpo', swatch: '#2d4f28', minimapColor: '#22401f', grip: 0.62, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'grass', label: 'Relva / Prado', shortLabel: 'Relva', swatch: '#3d662e', minimapColor: '#2a4722', grip: 0.60, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'meadow_lush', label: 'Prado Verdejante', shortLabel: 'Prado Vivo', swatch: '#56883c', minimapColor: '#44732d', grip: 0.64, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'city_garden', label: 'Relvado de Jardim', shortLabel: 'Relva Jardim', swatch: '#4a8f47', minimapColor: '#3f7d3d', grip: 0.72, clearsTrees: true, defaultSoftness: 'soft' },
   // Solos, costa & serra
-  { id: 'farmland', label: 'Terra Agrícola', shortLabel: 'Agrícola', swatch: '#745836', minimapColor: '#634a2d', grip: 0.64, clearsTrees: true },
-  { id: 'dirt', label: 'Terra Batida', shortLabel: 'Terra', swatch: '#8f673f', minimapColor: '#825d38', grip: 0.68, clearsTrees: true },
-  { id: 'sand', label: 'Areia Seca / Praia', shortLabel: 'Areia Seca', swatch: '#c9af76', minimapColor: '#b29760', grip: 0.58, clearsTrees: true },
-  { id: 'wet_sand', label: 'Areia Húmida / Maré', shortLabel: 'Areia Húm.', swatch: '#9c8152', minimapColor: '#866d43', grip: 0.54, clearsTrees: true },
-  { id: 'coastal_cliff', label: 'Falésia / Rocha Costa', shortLabel: 'Falésia', swatch: '#525c66', minimapColor: '#434c55', grip: 0.64, clearsTrees: true },
-  { id: 'alpine_rock', label: 'Rocha Alpina', shortLabel: 'Rocha', swatch: '#68737e', minimapColor: '#56626e', grip: 0.64, clearsTrees: true },
-  { id: 'alpine_summit', label: 'Granito / Cume', shortLabel: 'Cume', swatch: '#9aa8b6', minimapColor: '#8897a6', grip: 0.62, clearsTrees: true },
+  { id: 'farmland', label: 'Terra Agrícola', shortLabel: 'Agrícola', swatch: '#745836', minimapColor: '#634a2d', grip: 0.64, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'dirt', label: 'Terra Batida', shortLabel: 'Terra', swatch: '#8f673f', minimapColor: '#825d38', grip: 0.68, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'sand', label: 'Areia Seca / Praia', shortLabel: 'Areia Seca', swatch: '#c9af76', minimapColor: '#b29760', grip: 0.58, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'wet_sand', label: 'Areia Húmida / Maré', shortLabel: 'Areia Húm.', swatch: '#9c8152', minimapColor: '#866d43', grip: 0.54, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'coastal_cliff', label: 'Falésia / Rocha Costa', shortLabel: 'Falésia', swatch: '#525c66', minimapColor: '#434c55', grip: 0.64, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'alpine_rock', label: 'Rocha Alpina', shortLabel: 'Rocha', swatch: '#68737e', minimapColor: '#56626e', grip: 0.64, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'alpine_summit', label: 'Granito / Cume', shortLabel: 'Cume', swatch: '#9aa8b6', minimapColor: '#8897a6', grip: 0.62, clearsTrees: true, defaultSoftness: 'soft' },
   // Biomas Neve & Deserto
-  { id: 'tundra', label: 'Tundra / Transição Neve', shortLabel: 'Tundra', swatch: '#7c958d', minimapColor: '#6d877e', grip: 0.56, clearsTrees: false },
-  { id: 'snow', label: 'Neve Compacta', shortLabel: 'Neve', swatch: '#dcebf5', minimapColor: '#cfe2ef', grip: 0.50, clearsTrees: false },
-  { id: 'glacier_ice', label: 'Gelo Glacial (Escorregadio)', shortLabel: 'Gelo', swatch: '#99d6f2', minimapColor: '#7ec5e8', grip: 0.18, clearsTrees: true },
-  { id: 'savanna', label: 'Estepe / Transição Deserto', shortLabel: 'Estepe', swatch: '#a99457', minimapColor: '#938047', grip: 0.62, clearsTrees: false },
-  { id: 'desert_dunes', label: 'Dunas de Areia', shortLabel: 'Dunas', swatch: '#d8ae68', minimapColor: '#c99b52', grip: 0.48, clearsTrees: true },
-  { id: 'desert_mesa', label: 'Cânion / Arenito Vermelho', shortLabel: 'Cânion', swatch: '#b55e3d', minimapColor: '#9e4f31', grip: 0.66, clearsTrees: true },
+  { id: 'tundra', label: 'Tundra / Transição Neve', shortLabel: 'Tundra', swatch: '#7c958d', minimapColor: '#6d877e', grip: 0.56, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'snow', label: 'Neve Compacta', shortLabel: 'Neve', swatch: '#dcebf5', minimapColor: '#cfe2ef', grip: 0.50, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'glacier_ice', label: 'Gelo Glacial (Escorregadio)', shortLabel: 'Gelo', swatch: '#99d6f2', minimapColor: '#7ec5e8', grip: 0.18, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'savanna', label: 'Estepe / Transição Deserto', shortLabel: 'Estepe', swatch: '#a99457', minimapColor: '#938047', grip: 0.62, clearsTrees: false, defaultSoftness: 'soft' },
+  { id: 'desert_dunes', label: 'Dunas de Areia', shortLabel: 'Dunas', swatch: '#d8ae68', minimapColor: '#c99b52', grip: 0.48, clearsTrees: true, defaultSoftness: 'soft' },
+  { id: 'desert_mesa', label: 'Cânion / Arenito Vermelho', shortLabel: 'Cânion', swatch: '#b55e3d', minimapColor: '#9e4f31', grip: 0.66, clearsTrees: true, defaultSoftness: 'soft' },
   // Pavimentos & zonas portuárias
-  { id: 'concrete', label: 'Betão / Parque', shortLabel: 'Betão', swatch: '#7c8591', minimapColor: '#4a5360', grip: 0.98, clearsTrees: true },
-  { id: 'concrete_port', label: 'Cais / Betão Portuário', shortLabel: 'Cais Porto', swatch: '#56606d', minimapColor: '#444d59', grip: 0.98, clearsTrees: true },
-  { id: 'asphalt', label: 'Alcatrão', shortLabel: 'Alcatrão', swatch: '#3d4550', minimapColor: '#363d47', grip: 1.0, clearsTrees: true },
-  { id: 'cobble', label: 'Calçada', shortLabel: 'Calçada', swatch: '#6d737d', minimapColor: '#5c616b', grip: 0.92, clearsTrees: true },
+  { id: 'concrete', label: 'Betão / Parque', shortLabel: 'Betão', swatch: '#7c8591', minimapColor: '#4a5360', grip: 0.98, clearsTrees: true, defaultSoftness: 'hard' },
+  { id: 'concrete_port', label: 'Cais / Betão Portuário', shortLabel: 'Cais Porto', swatch: '#56606d', minimapColor: '#444d59', grip: 0.98, clearsTrees: true, defaultSoftness: 'hard' },
+  { id: 'asphalt', label: 'Alcatrão', shortLabel: 'Alcatrão', swatch: '#3d4550', minimapColor: '#363d47', grip: 1.0, clearsTrees: true, defaultSoftness: 'hard' },
+  { id: 'cobble', label: 'Calçada', shortLabel: 'Calçada', swatch: '#6d737d', minimapColor: '#5c616b', grip: 0.92, clearsTrees: true, defaultSoftness: 'hard' },
 ] as const;
 
 export const TERRAIN_PAINT_MAP: Record<TerrainPaintMaterial, TerrainPaintMaterialInfo> =
@@ -155,6 +150,43 @@ export const TERRAIN_PAINT_MAP: Record<TerrainPaintMaterial, TerrainPaintMateria
   }, {} as Record<TerrainPaintMaterial, TerrainPaintMaterialInfo>);
 
 const VALID_PAINT_MATERIALS = new Set<string>(TERRAIN_PAINT_CATALOG.map((m) => m.id));
+
+function pointToSegmentDistSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  if (l2 <= 1e-6) {
+    const ex = px - ax;
+    const ey = py - ay;
+    return ex * ex + ey * ey;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+  const ex = px - (ax + t * dx);
+  const ey = py - (ay + t * dy);
+  return ex * ex + ey * ey;
+}
+
+function pointToPolylineDistSq(px: number, py: number, pts: TerrainPaintPoint[]): number {
+  if (pts.length === 0) return Infinity;
+  if (pts.length === 1) {
+    const dx = px - pts[0].x;
+    const dy = py - pts[0].y;
+    return dx * dx + dy * dy;
+  }
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d2 = pointToSegmentDistSq(px, py, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
+    if (d2 < best) best = d2;
+  }
+  return best;
+}
 
 /** Ramer–Douglas–Peucker polyline simplification keeping terrain paint JSON compact. */
 export function simplifyPaintPoints(
@@ -178,7 +210,7 @@ export function simplifyPaintPoints(
     let maxD2 = -1;
     let maxIdx = -1;
     for (let i = start + 1; i < end; i++) {
-      const d2 = pointToSegmentDistSq2D(points[i].x, points[i].y, a.x, a.y, b.x, b.y);
+      const d2 = pointToSegmentDistSq(points[i].x, points[i].y, a.x, a.y, b.x, b.y);
       if (d2 > maxD2) {
         maxD2 = d2;
         maxIdx = i;
@@ -225,6 +257,8 @@ export class WorldTerrain {
   /** Reusable offscreen mask canvases & tag buffer for zero-allocation seamless tile & brush baking. */
   private tileMaskCanvas: HTMLCanvasElement | null = null;
   private tileMaskCtx: CanvasRenderingContext2D | null = null;
+  private landMaskCanvas: HTMLCanvasElement | null = null;
+  private landMaskCtx: CanvasRenderingContext2D | null = null;
   private canopyScratchCanvas: HTMLCanvasElement | null = null;
   private canopyScratchCtx: CanvasRenderingContext2D | null = null;
   private tileCellTags: Uint8Array = new Uint8Array((RES / 8) * (RES / 8));
@@ -649,7 +683,18 @@ export class WorldTerrain {
   // ======================================================================
 
   private strokeBounds(s: TerrainPaintStroke): { minX: number; minY: number; maxX: number; maxY: number } {
-    return computePaintStrokeBounds(s.points, s.radius);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of s.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const pad = s.radius * 1.12 + 24;
+    return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
   }
 
   private indexStroke(s: TerrainPaintStroke): void {
@@ -691,7 +736,7 @@ export class WorldTerrain {
   public addPaintStroke(input: {
     material: TerrainPaintMaterial;
     radius: number;
-    edgeMode?: TerrainPaintEdgeMode;
+    softness: TerrainPaintSoftness;
     clipWater: boolean;
     points: TerrainPaintPoint[];
     id?: string;
@@ -707,7 +752,7 @@ export class WorldTerrain {
       id: input.id || `tp_${this.nextPaintId++}`,
       material: input.material,
       radius,
-      edgeMode: 'pixelated',
+      softness: input.softness === 'hard' ? 'hard' : 'soft',
       clipWater: input.clipWater !== false,
       points: simplified,
     };
@@ -760,7 +805,7 @@ export class WorldTerrain {
 
       if (s.points.length === 1) {
         const pt = s.points[0];
-        if (pointToPolylineDistSq2D(pt.x, pt.y, eraserPoints) <= cutDistSq) {
+        if (pointToPolylineDistSq(pt.x, pt.y, eraserPoints) <= cutDistSq) {
           changed = true;
           expandDirty(b);
           continue; // removed
@@ -788,7 +833,7 @@ export class WorldTerrain {
       const runs: TerrainPaintPoint[][] = [];
       let current: TerrainPaintPoint[] = [];
       for (const pt of dense) {
-        const erased = pointToPolylineDistSq2D(pt.x, pt.y, eraserPoints) <= cutDistSq;
+        const erased = pointToPolylineDistSq(pt.x, pt.y, eraserPoints) <= cutDistSq;
         if (erased) {
           hitAny = true;
           if (current.length > 0) {
@@ -854,7 +899,7 @@ export class WorldTerrain {
       id: s.id,
       material: s.material,
       radius: s.radius,
-      edgeMode: 'pixelated',
+      softness: s.softness,
       clipWater: s.clipWater,
       points: s.points.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
     }));
@@ -865,20 +910,13 @@ export class WorldTerrain {
     this.paintGrid.clear();
     let maxNum = 0;
     let migratedFlowerGardenCount = 0;
-    let migratedWaterDeepCount = 0;
     if (Array.isArray(raw)) {
       for (const item of raw) {
         if (!item || typeof item !== 'object') continue;
         const r = item as Record<string, unknown>;
         const isLegacyFlowerGarden = r.material === 'flower_garden';
-        const isLegacyWaterDeep = r.material === 'water_deep';
         if (isLegacyFlowerGarden) migratedFlowerGardenCount += 1;
-        if (isLegacyWaterDeep) migratedWaterDeepCount += 1;
-        const rawMaterial = isLegacyFlowerGarden
-          ? 'city_garden'
-          : isLegacyWaterDeep
-            ? 'water'
-            : r.material;
+        const rawMaterial = isLegacyFlowerGarden ? 'city_garden' : r.material;
         if (typeof rawMaterial !== 'string' || !VALID_PAINT_MATERIALS.has(rawMaterial)) continue;
         if (!Array.isArray(r.points) || r.points.length === 0) continue;
         const pts: TerrainPaintPoint[] = [];
@@ -892,12 +930,11 @@ export class WorldTerrain {
         const id = typeof r.id === 'string' && r.id.length > 0 ? r.id : `tp_${++maxNum}`;
         const m = /^tp_(\d+)$/.exec(id);
         if (m) maxNum = Math.max(maxNum, Number(m[1]));
-        // All legacy 'soft' / 'hard' strokes automatically convert to unified 16 px pixelated coastline edges
         const stroke: TerrainPaintStroke = {
           id,
           material: rawMaterial as TerrainPaintMaterial,
           radius: Phaser.Math.Clamp(Math.round(Number(r.radius) || 80), 16, 480),
-          edgeMode: 'pixelated',
+          softness: r.softness === 'hard' ? 'hard' : 'soft',
           clipWater: r.clipWater !== false,
           points: pts,
         };
@@ -909,29 +946,24 @@ export class WorldTerrain {
         `[WorldTerrain] Migrated ${migratedFlowerGardenCount} legacy "flower_garden" paint stroke(s) to "city_garden".`,
       );
     }
-    if (migratedWaterDeepCount > 0) {
-      console.warn(
-        `[WorldTerrain] Migrated ${migratedWaterDeepCount} legacy "water_deep" paint stroke(s) to "water".`,
-      );
-    }
     this.nextPaintId = Math.max(this.nextPaintId, maxNum + 1);
     this.rebuildPaintGrid();
   }
 
-  /** Returns the topmost painted surface material at world position (x, y), matching 16 px visual cells 1:1. */
+  /** Returns the topmost painted surface material at world position (x, y), or null if unpainted. */
   public getPaintedMaterialAt(x: number, y: number): TerrainPaintMaterial | null {
     if (this.paintStrokes.length === 0) return null;
     const key = `${Math.floor(x / CHUNK)}_${Math.floor(y / CHUNK)}`;
     const list = this.paintGrid.get(key);
     if (!list || list.length === 0) return null;
 
-    const { cellX, cellY, centerX, centerY } = snapWorldToPaintCell(x, y);
     let cachedWater: boolean | null = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const s = list[i];
-      if (!isPixelatedPaintCellFilled(cellX, cellY, s.points, s.radius)) continue;
+      const rSq = s.radius * s.radius;
+      if (pointToPolylineDistSq(x, y, s.points) > rSq) continue;
       if (s.clipWater && !isWaterPaintMaterial(s.material)) {
-        if (cachedWater === null) cachedWater = this.isWater(centerX, centerY);
+        if (cachedWater === null) cachedWater = this.isWater(x, y);
         if (cachedWater) continue;
       }
       return s.material;
@@ -1916,14 +1948,16 @@ export class WorldTerrain {
       case 'desert_dunes': return this.desertDunesTilePattern || this.sandTilePattern;
       case 'desert_mesa': return this.desertMesaTilePattern || this.alpineRockTilePattern;
       case 'water_shallow':
-      case 'water': return this.waterTilePattern;
+      case 'water':
+      case 'water_deep': return this.waterTilePattern;
     }
   }
 
   private getPaintGlaze(material: TerrainPaintMaterial): string | null {
     switch (material) {
-      case 'water_shallow': return 'rgba(28, 120, 152, 0.24)';
-      case 'water': return 'rgba(4, 15, 30, 0.20)';
+      case 'water_shallow': return 'rgba(56, 189, 204, 0.34)';
+      case 'water': return 'rgba(10, 56, 86, 0.26)';
+      case 'water_deep': return 'rgba(4, 20, 42, 0.62)';
       case 'forest_alpine': return 'rgba(10, 42, 34, 0.34)';
       case 'forest_floor': return 'rgba(34, 46, 22, 0.22)';
       case 'meadow_lush': return 'rgba(92, 168, 56, 0.24)';
@@ -1940,10 +1974,7 @@ export class WorldTerrain {
     }
   }
 
-  /**
-   * Composites all freeform terrain paint strokes overlapping chunk (cx, cy) onto the exact
-   * same 16 px world-pixel grid (`cell × cell`) used by beaches, water, and natural biomes.
-   */
+  /** Composites all freeform terrain paint strokes overlapping chunk (cx, cy) with optional shoreline clipping. */
   private compositePaintStrokes(
     ctx: CanvasRenderingContext2D,
     tags: Uint8Array,
@@ -1959,47 +1990,86 @@ export class WorldTerrain {
     const mctx = this.tileMaskCtx;
     const chunkBaseX = cx * CHUNK;
     const chunkBaseY = cy * CHUNK;
-    const baseCellX = cx * gridN;
-    const baseCellY = cy * gridN;
+    const pxToWorld = CHUNK / RES;
 
-    for (const stroke of chunkStrokes) {
-      const bounds = this.strokeBounds(stroke);
-      const gx0 = Math.max(0, Math.floor((bounds.minX - chunkBaseX) / TERRAIN_PAINT_CELL_WORLD_PX));
-      const gx1 = Math.min(gridN - 1, Math.floor((bounds.maxX - chunkBaseX) / TERRAIN_PAINT_CELL_WORLD_PX));
-      const gy0 = Math.max(0, Math.floor((bounds.minY - chunkBaseY) / TERRAIN_PAINT_CELL_WORLD_PX));
-      const gy1 = Math.min(gridN - 1, Math.floor((bounds.maxY - chunkBaseY) / TERRAIN_PAINT_CELL_WORLD_PX));
-      if (gx1 < gx0 || gy1 < gy0) continue;
-
-      const clipShore = stroke.clipWater && !isWaterPaintMaterial(stroke.material);
-
-      mctx.save();
-      mctx.globalCompositeOperation = 'source-over';
-      mctx.clearRect(0, 0, RES, RES);
-      mctx.fillStyle = '#ffffff';
-
-      let anyFilled = false;
-      for (let gy = gy0; gy <= gy1; gy++) {
-        const row = gy * gridN;
-        const ty = gy * cell;
-        const worldCellY = baseCellY + gy;
-        for (let gx = gx0; gx <= gx1; gx++) {
-          if (clipShore) {
+    // Build reusable chunk-local land mask only if at least one stroke requests shoreline clipping
+    const needsLandMask = chunkStrokes.some((s) => s.clipWater && !isWaterPaintMaterial(s.material));
+    if (needsLandMask) {
+      if (!this.landMaskCanvas) {
+        this.landMaskCanvas = document.createElement('canvas');
+        this.landMaskCanvas.width = RES;
+        this.landMaskCanvas.height = RES;
+        this.landMaskCtx = this.landMaskCanvas.getContext('2d');
+      }
+      const lctx = this.landMaskCtx;
+      if (lctx) {
+        lctx.clearRect(0, 0, RES, RES);
+        lctx.fillStyle = '#ffffff';
+        for (let gy = 0; gy < gridN; gy++) {
+          const row = gy * gridN;
+          const ty = gy * cell;
+          for (let gx = 0; gx < gridN; gx++) {
             const t = tags[row + gx];
-            if (t === 1 || t === 2) continue;
-          }
-          if (isPixelatedPaintCellFilled(baseCellX + gx, worldCellY, stroke.points, stroke.radius)) {
-            mctx.fillRect(gx * cell, ty, cell, cell);
-            anyFilled = true;
+            if (t !== 1 && t !== 2) {
+              lctx.fillRect(gx * cell, ty, cell, cell);
+            }
           }
         }
       }
+    }
 
-      if (!anyFilled) {
-        mctx.restore();
-        continue;
+    const drawStrokeMaskPass = (stroke: TerrainPaintStroke, radiusScale: number, alpha: number) => {
+      const rTex = (stroke.radius * radiusScale) / pxToWorld;
+      mctx.globalAlpha = alpha;
+      if (stroke.points.length === 1) {
+        const lx = (stroke.points[0].x - chunkBaseX) / pxToWorld;
+        const ly = (stroke.points[0].y - chunkBaseY) / pxToWorld;
+        mctx.fillStyle = '#ffffff';
+        mctx.beginPath();
+        mctx.arc(lx, ly, rTex, 0, Math.PI * 2);
+        mctx.fill();
+      } else {
+        mctx.strokeStyle = '#ffffff';
+        mctx.lineWidth = rTex * 2;
+        mctx.lineCap = 'round';
+        mctx.lineJoin = 'round';
+        mctx.beginPath();
+        for (let i = 0; i < stroke.points.length; i++) {
+          const lx = (stroke.points[i].x - chunkBaseX) / pxToWorld;
+          const ly = (stroke.points[i].y - chunkBaseY) / pxToWorld;
+          if (i === 0) mctx.moveTo(lx, ly);
+          else mctx.lineTo(lx, ly);
+        }
+        mctx.stroke();
+      }
+    };
+
+    for (const stroke of chunkStrokes) {
+      mctx.save();
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.clearRect(0, 0, RES, RES);
+
+      if (stroke.softness === 'hard') {
+        drawStrokeMaskPass(stroke, 1.0, 1.0);
+      } else {
+        // 12-step smooth airbrush feather (0.08 -> 1.00 cumulative alpha, zero visible rings)
+        const steps = 12;
+        for (let i = 0; i < steps; i++) {
+          const t = i / (steps - 1);
+          const rScale = 1.08 - t * 0.44;
+          const passAlpha = i === steps - 1 ? 1.0 : 0.08 + t * 0.16;
+          drawStrokeMaskPass(stroke, rScale, passAlpha);
+        }
       }
 
-      // Fill masked 16 px cells with world-aligned seamless material texture (or fallback color)
+      // Clip strictly to land so painted dirt/concrete/asphalt/cobble never bleeds over ocean or lakes
+      if (stroke.clipWater && !isWaterPaintMaterial(stroke.material) && this.landMaskCanvas) {
+        mctx.globalCompositeOperation = 'destination-in';
+        mctx.globalAlpha = 1;
+        mctx.drawImage(this.landMaskCanvas, 0, 0);
+      }
+
+      // Fill masked region with world-aligned seamless material texture (or fallback color)
       mctx.globalCompositeOperation = 'source-in';
       mctx.globalAlpha = 1;
       const pattern = this.getPaintPattern(stroke.material);
@@ -2703,6 +2773,8 @@ export class WorldTerrain {
     this.order = [];
     this.tileMaskCanvas = null;
     this.tileMaskCtx = null;
+    this.landMaskCanvas = null;
+    this.landMaskCtx = null;
     this.canopyScratchCanvas = null;
     this.canopyScratchCtx = null;
     this.paintStrokes = [];

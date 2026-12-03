@@ -203,7 +203,6 @@ export type PropAssetKey =
   | 'prop_ferry_ramp_double'
   | 'prop_ferry_staging_trucks'
   | 'prop_ferry_staging_mixed'
-  | 'prop_ferry_ship'
   | 'prop_mooring_bollard_single'
   | 'prop_mooring_bollard_single_alt'
   | 'prop_mooring_bollard_double'
@@ -254,7 +253,6 @@ export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_ferry_ramp_double',
   'prop_ferry_staging_trucks',
   'prop_ferry_staging_mixed',
-  'prop_ferry_ship',
   'prop_mooring_bollard_single',
   'prop_mooring_bollard_single_alt',
   'prop_mooring_bollard_double',
@@ -298,7 +296,6 @@ export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
   'prop_ferry_ramp_double',
   'prop_ferry_staging_trucks',
   'prop_ferry_staging_mixed',
-  'prop_ferry_ship',
   'prop_mooring_bollard_single',
   'prop_mooring_bollard_single_alt',
   'prop_mooring_bollard_double',
@@ -523,14 +520,13 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_garden_bench_stone', url: '/assets/sprites/props/garden_bench_stone.webp', category: 'prop' },
   { key: 'prop_garden_bench_picnic', url: '/assets/sprites/props/garden_bench_picnic.webp', category: 'prop' },
 
-  // Porto & Terminal Ferry Props (14/14 — RGBA WebP)
+  // Porto & Terminal Ferry Props (13/13 — RGBA WebP)
   { key: 'prop_ferry_boarding_covered', url: '/assets/sprites/props/ferry_boarding_covered.webp', category: 'prop' },
   { key: 'prop_ferry_boarding_gangway', url: '/assets/sprites/props/ferry_boarding_gangway.webp', category: 'prop' },
   { key: 'prop_ferry_ramp_heavy', url: '/assets/sprites/props/ferry_ramp_heavy.webp', category: 'prop' },
   { key: 'prop_ferry_ramp_double', url: '/assets/sprites/props/ferry_ramp_double.webp', category: 'prop' },
   { key: 'prop_ferry_staging_trucks', url: '/assets/sprites/props/ferry_staging_trucks.webp', category: 'prop' },
   { key: 'prop_ferry_staging_mixed', url: '/assets/sprites/props/ferry_staging_mixed.webp', category: 'prop' },
-  { key: 'prop_ferry_ship', url: '/assets/sprites/props/ferry_ship.webp', category: 'prop' },
   { key: 'prop_mooring_bollard_single', url: '/assets/sprites/props/mooring_bollard_single.webp', category: 'prop' },
   { key: 'prop_mooring_bollard_single_alt', url: '/assets/sprites/props/mooring_bollard_single_alt.webp', category: 'prop' },
   { key: 'prop_mooring_bollard_double', url: '/assets/sprites/props/mooring_bollard_double.webp', category: 'prop' },

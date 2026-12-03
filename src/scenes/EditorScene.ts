@@ -27,8 +27,7 @@ import {
   EXTERIOR_PARKING_VARIANTS,
 } from '../world/WorldObjects';
 import { World } from '../world/World';
-import { TerrainPaintMaterial, TERRAIN_PAINT_MAP } from '../world/WorldTerrain';
-import { TERRAIN_PAINT_CELL_WORLD_PX, buildPixelatedBrushPreview } from '../world/TerrainPaintMath';
+import { TerrainPaintMaterial, TerrainPaintSoftness, TERRAIN_PAINT_MAP } from '../world/WorldTerrain';
 import { TrailerManager } from '../systems/TrailerManager';
 import {
   cycleRoofDetail,
@@ -63,6 +62,7 @@ export interface TerrainUIState {
   material: TerrainPaintMaterial;
   mode: 'paint' | 'erase';
   radius: number;
+  softness: TerrainPaintSoftness;
   clipWater: boolean;
   strokeCount: number;
 }
@@ -164,6 +164,7 @@ function terrainUIEqual(a: TerrainUIState, b: TerrainUIState): boolean {
     a.material === b.material &&
     a.mode === b.mode &&
     a.radius === b.radius &&
+    a.softness === b.softness &&
     a.clipWater === b.clipWater &&
     a.strokeCount === b.strokeCount
   );
@@ -333,6 +334,7 @@ export class EditorScene extends Phaser.Scene {
   public terrainBrushMaterial: TerrainPaintMaterial = 'concrete';
   public terrainBrushMode: 'paint' | 'erase' = 'paint';
   public terrainBrushRadius: number = 96;
+  public terrainBrushSoftness: TerrainPaintSoftness = 'soft';
   public terrainBrushClipWater: boolean = true;
   private terrainDrag: { points: Array<{ x: number; y: number }> } | null = null;
 
@@ -918,6 +920,7 @@ export class EditorScene extends Phaser.Scene {
     this.mainScene.world.terrain.addPaintStroke({
       material: this.terrainBrushMaterial,
       radius: this.terrainBrushRadius,
+      softness: this.terrainBrushSoftness,
       clipWater: this.terrainBrushClipWater,
       points: [pt],
     });
@@ -961,6 +964,7 @@ export class EditorScene extends Phaser.Scene {
     this.mainScene.world.terrain.addPaintStroke({
       material: this.terrainBrushMaterial,
       radius: this.terrainBrushRadius,
+      softness: this.terrainBrushSoftness,
       clipWater: this.terrainBrushClipWater,
       points: pts,
     });
@@ -978,6 +982,10 @@ export class EditorScene extends Phaser.Scene {
 
   public setTerrainBrushRadius(radius: number) {
     this.terrainBrushRadius = Phaser.Math.Clamp(Math.round(radius), 24, 360);
+  }
+
+  public setTerrainBrushSoftness(softness: TerrainPaintSoftness) {
+    this.terrainBrushSoftness = softness;
   }
 
   public setTerrainBrushClipWater(clipWater: boolean) {
@@ -999,6 +1007,7 @@ export class EditorScene extends Phaser.Scene {
       material: this.terrainBrushMaterial,
       mode: this.terrainBrushMode,
       radius: this.terrainBrushRadius,
+      softness: this.terrainBrushSoftness,
       clipWater: this.terrainBrushClipWater,
       strokeCount: this.mainScene?.world?.terrain?.getPaintStrokeCount() ?? 0,
     };
@@ -2838,44 +2847,18 @@ export class EditorScene extends Phaser.Scene {
         }
       }
 
-      // Active brush cursor footprint at pointer
+      // Active brush cursor ring at pointer
       const wp = this.pointerWorld;
       if (wp && (!this.lastPointerIsTouch || this.terrainDrag)) {
-        if (isErase) {
-          g.fillStyle(brushCol, 0.14);
-          g.fillCircle(wp.x, wp.y, r);
-          g.lineStyle(2.4 / z, brushCol, 0.95);
-          g.strokeCircle(wp.x, wp.y, r);
-          g.lineStyle(1.1 / z, 0x0b1220, 0.7);
-          g.strokeCircle(wp.x, wp.y, r + 2 / z);
-        } else {
-          // 16 px pixelated coastline brush footprint preview matching chunk rasterization 1:1
-          const preview = buildPixelatedBrushPreview(wp.x, wp.y, r);
-          g.fillStyle(brushCol, 0.22);
-          for (const cell of preview.cells) {
-            g.fillRect(
-              cell.x,
-              cell.y,
-              TERRAIN_PAINT_CELL_WORLD_PX,
-              TERRAIN_PAINT_CELL_WORLD_PX,
-            );
-          }
-          g.lineStyle(3.2 / z, 0x0b1220, 0.65);
-          g.beginPath();
-          for (const seg of preview.perimeter) {
-            g.moveTo(seg.x1, seg.y1);
-            g.lineTo(seg.x2, seg.y2);
-          }
-          g.strokePath();
-          g.lineStyle(2.0 / z, brushCol, 0.96);
-          g.beginPath();
-          for (const seg of preview.perimeter) {
-            g.moveTo(seg.x1, seg.y1);
-            g.lineTo(seg.x2, seg.y2);
-          }
-          g.strokePath();
-          g.lineStyle(1.0 / z, 0xffffff, 0.35);
-          g.strokeCircle(wp.x, wp.y, r);
+        g.fillStyle(brushCol, isErase ? 0.14 : 0.22);
+        g.fillCircle(wp.x, wp.y, r);
+        g.lineStyle(2.4 / z, brushCol, 0.95);
+        g.strokeCircle(wp.x, wp.y, r);
+        g.lineStyle(1.1 / z, 0x0b1220, 0.7);
+        g.strokeCircle(wp.x, wp.y, r + 2 / z);
+        if (!isErase && this.terrainBrushSoftness === 'soft') {
+          g.lineStyle(1.2 / z, 0xffffff, 0.42);
+          g.strokeCircle(wp.x, wp.y, r * 0.68);
         }
         const ch = 6 / z;
         g.lineStyle(1.8 / z, isErase ? 0xfda4af : 0xffffff, 0.85);
