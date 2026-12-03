@@ -2161,6 +2161,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     '/assets/sprites/props/ferry_ramp_double.webp',
     '/assets/sprites/props/ferry_staging_trucks.webp',
     '/assets/sprites/props/ferry_staging_mixed.webp',
+    '/assets/sprites/props/ferry_ship.webp',
     '/assets/sprites/props/mooring_bollard_single.webp',
     '/assets/sprites/props/mooring_bollard_single_alt.webp',
     '/assets/sprites/props/mooring_bollard_double.webp',
