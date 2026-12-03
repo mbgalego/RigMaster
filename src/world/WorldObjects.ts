@@ -8581,6 +8581,43 @@ export class WorldObjects {
         }
         case 'ferry_berth': {
           // Navio Ferry Ro-Ro atracado: casco marinho com proa afilada (+X) e convés de camiões aberto à popa (-X)
+          const ferryImg = solidTex?.images.prop_ferry_ship;
+          if (solidTex && ferryImg) {
+            const ctx = solidTex.ctx;
+            const style = readSpriteVisualStyle(o.params);
+            const flipPreset = SPRITE_FLIP_PRESETS[style.flip];
+            const tonePreset = SPRITE_TONE_PRESETS[style.tone];
+            const drawW = o.w * 1.24;
+            const drawH = o.h * 1.12;
+            const sternEdgeX = -o.w * 0.5 - 6;
+
+            // Esteira oceânica discreta sob o casco
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            if (style.shadow !== 'auto') {
+              const sh = SPRITE_SHADOW_PRESETS[style.shadow];
+              ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
+              ctx.shadowBlur = sh.blur;
+              ctx.shadowOffsetX = sh.offsetX;
+              ctx.shadowOffsetY = sh.offsetY;
+            } else {
+              ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+              ctx.shadowBlur = 10;
+              ctx.shadowOffsetX = 4;
+              ctx.shadowOffsetY = 6;
+            }
+            if (tonePreset.canvasFilter !== 'none') {
+              ctx.filter = tonePreset.canvasFilter;
+            }
+            if (flipPreset.scaleX !== 1 || flipPreset.scaleY !== 1) {
+              ctx.scale(flipPreset.scaleX, flipPreset.scaleY);
+            }
+            ctx.drawImage(ferryImg, sternEdgeX, -drawH * 0.5, drawW, drawH);
+            ctx.restore();
+            solidTex.markUsed();
+            break;
+          }
           const halfW = o.w * 0.5;
           const halfH = o.h * 0.5;
           const hullWall = Math.max(20, Math.min(30, o.h * 0.13));

@@ -180,6 +180,12 @@ import {
   getOffshoreIslandAt,
 } from '../src/world/WorldGeographyConfig';
 import { inferImageExtension } from '../src/systems/SpriteUrlUtils';
+import {
+  TERRAIN_PAINT_CELL_WORLD_PX,
+  buildPixelatedBrushPreview,
+  isPixelatedPaintCellFilled,
+  snapWorldToPaintCell,
+} from '../src/world/TerrainPaintMath';
 import fs from 'fs';
 
 let failures = 0;
@@ -2044,16 +2050,21 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   const terrainSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
   check(
-    'WorldTerrain: terrain paint catalog removes flower_garden brush and adds water depths & forest gradients',
+    'WorldTerrain: terrain paint catalog uses 2 map-matched water brushes (water_shallow, water) and migrates water_deep',
     !terrainSrc.includes("id: 'flower_garden'") &&
+      !terrainSrc.includes("id: 'water_deep'") &&
       terrainSrc.includes("id: 'water_shallow'") &&
-      terrainSrc.includes("id: 'water_deep'") &&
+      terrainSrc.includes("id: 'water'") &&
+      terrainSrc.includes("case 'water_shallow': return 'rgba(28, 120, 152, 0.24)';") &&
+      terrainSrc.includes("case 'water': return 'rgba(4, 15, 30, 0.20)';") &&
       terrainSrc.includes("id: 'forest_alpine'") &&
       terrainSrc.includes("id: 'forest_floor'") &&
       terrainSrc.includes("id: 'concrete_port'") &&
       terrainSrc.includes("r.material === 'flower_garden'") &&
-      terrainSrc.includes("? 'city_garden' : r.material"),
-    'verified water_shallow/water_deep/forest_alpine/forest_floor/concrete_port + legacy flower_garden migration',
+      terrainSrc.includes("r.material === 'water_deep'") &&
+      terrainSrc.includes("? 'water'") &&
+      terrainSrc.includes("? 'city_garden'"),
+    'verified 2 map-matched water brushes + legacy water_deep/flower_garden migrations',
   );
 
   // AudioCatalog: manifest parsing, checklist parity, 12 live truck MP3 assets & 6-speed gearbox + RPM crossfade
@@ -2155,6 +2166,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     '/assets/sprites/props/garden_bench_wood.webp',
     '/assets/sprites/props/garden_bench_stone.webp',
     '/assets/sprites/props/garden_bench_picnic.webp',
+    '/assets/sprites/props/ferry_ship.webp',
     '/assets/sprites/props/ferry_boarding_covered.webp',
     '/assets/sprites/props/ferry_boarding_gangway.webp',
     '/assets/sprites/props/ferry_ramp_heavy.webp',
@@ -2980,6 +2992,62 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         extFallbackNone === 'webp' &&
         extFallbackDot === 'webp',
       `webp=${extWebp}, png=${extPng}, jpgQuery=${extJpgQuery}, upper=${extUpperPng}, none=${extFallbackNone}, dot=${extFallbackDot}`,
+    );
+  }
+
+  // TerrainPaintMath & pixelated terrain paint borders + prop_ferry_ship wiring
+  {
+    const aSnap = snapWorldToPaintCell(1023.9, 512.1);
+    const bSnap = snapWorldToPaintCell(1008.2, 527.8);
+    const sameCell = aSnap.cellX === bSnap.cellX && aSnap.cellY === bSnap.cellY;
+
+    const minTapPts = [{ x: 408, y: 408 }];
+    const minSnap = snapWorldToPaintCell(408, 408);
+    const minTapFilled = isPixelatedPaintCellFilled(minSnap.cellX, minSnap.cellY, minTapPts, 24);
+
+    // Measure irregular noisy coastline rim variation over rim cells
+    let rimIn = 0;
+    let rimOut = 0;
+    const samplePts = [{ x: 1000, y: 1000 }];
+    for (let dy = -9; dy <= 9; dy++) {
+      for (let dx = -9; dx <= 9; dx++) {
+        const dist = Math.hypot(dx * TERRAIN_PAINT_CELL_WORLD_PX, dy * TERRAIN_PAINT_CELL_WORLD_PX);
+        if (dist >= 88 && dist <= 122) {
+          if (isPixelatedPaintCellFilled(62 + dx, 62 + dy, samplePts, 96)) rimIn++;
+          else rimOut++;
+        }
+      }
+    }
+
+    const preview = buildPixelatedBrushPreview(1000, 1000, 96);
+    const editorSrc = fs.readFileSync('src/scenes/EditorScene.ts', 'utf8');
+    const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+    const worldObjectsSrc = fs.readFileSync('src/world/WorldObjects.ts', 'utf8');
+    const worldJsonSrc = fs.readFileSync('src/world/rigworld.json', 'utf8');
+
+    const softHardRetired =
+      !terrainSrc.includes('TerrainPaintSoftness') &&
+      !terrainSrc.includes('defaultSoftness') &&
+      !editorSrc.includes('setTerrainBrushSoftness') &&
+      !appSrc.includes('btn-terrain-soft') &&
+      !appSrc.includes('btn-terrain-hard') &&
+      !worldJsonSrc.includes('"softness"');
+
+    const ferryWired =
+      spriteRegSrc.includes("key: 'prop_ferry_ship'") &&
+      worldObjectsSrc.includes('solidTex?.images.prop_ferry_ship');
+
+    check(
+      'TerrainPaintMath: enforces 16 px pixelated coastline limits, noisy dithered rims, stepped preview, retires Soft/Hard & wires prop_ferry_ship',
+      sameCell &&
+        minTapFilled &&
+        rimIn > 0 &&
+        rimOut > 0 &&
+        preview.cells.length > 0 &&
+        preview.perimeter.length > 0 &&
+        softHardRetired &&
+        ferryWired,
+      `sameCell=${sameCell}, minTap=${minTapFilled}, rimIn=${rimIn}, rimOut=${rimOut}, cells=${preview.cells.length}, perim=${preview.perimeter.length}, retired=${softHardRetired}, ferry=${ferryWired}`,
     );
   }
 }

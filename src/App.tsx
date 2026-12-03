@@ -28,7 +28,6 @@ import { compoundParts } from './world/WorldObjects';
 import {
   TERRAIN_PAINT_CATALOG,
   type TerrainPaintMaterial,
-  type TerrainPaintSoftness,
 } from './world/WorldTerrain';
 import type { DealershipId, TruckType, UpgradeSlot } from './systems/TruckCatalog';
 import type { GpsPoiCategory } from './systems/GpsSystem';
@@ -182,7 +181,6 @@ export default function App() {
     material: 'concrete',
     mode: 'paint',
     radius: 96,
-    softness: 'soft',
     clipWater: true,
     strokeCount: 0,
   });
@@ -2073,35 +2071,8 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Edge Softness + Water Clipping */}
+                {/* Water Clipping */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      data-testid="btn-terrain-soft"
-                      onClick={() => getEditorScene()?.setTerrainBrushSoftness('soft')}
-                      className={`py-1 px-2 rounded ed-fs-xs font-bold border transition ${
-                        terrainUI.softness === 'soft'
-                          ? 'bg-slate-700 text-white border-teal-400/80'
-                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                      }`}
-                    >
-                      Borda Suave
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="btn-terrain-hard"
-                      onClick={() => getEditorScene()?.setTerrainBrushSoftness('hard')}
-                      className={`py-1 px-2 rounded ed-fs-xs font-bold border transition ${
-                        terrainUI.softness === 'hard'
-                          ? 'bg-slate-700 text-white border-teal-400/80'
-                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                      }`}
-                    >
-                      Borda Nítida
-                    </button>
-                  </div>
-
                   <button
                     type="button"
                     data-testid="btn-terrain-clip-water"

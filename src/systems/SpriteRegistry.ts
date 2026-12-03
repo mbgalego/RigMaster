@@ -196,7 +196,8 @@ export type PropAssetKey =
   | 'prop_garden_bench_wood'
   | 'prop_garden_bench_stone'
   | 'prop_garden_bench_picnic'
-  // Porto / Ferry (boarding piers, Ro-Ro ramps, staging lots, mooring bollards, tire fenders)
+  // Porto / Ferry (ferry ship, boarding piers, Ro-Ro ramps, staging lots, mooring bollards, tire fenders)
+  | 'prop_ferry_ship'
   | 'prop_ferry_boarding_covered'
   | 'prop_ferry_boarding_gangway'
   | 'prop_ferry_ramp_heavy'
@@ -247,6 +248,7 @@ export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_garden_bench_wood',
   'prop_garden_bench_stone',
   'prop_garden_bench_picnic',
+  'prop_ferry_ship',
   'prop_ferry_boarding_covered',
   'prop_ferry_boarding_gangway',
   'prop_ferry_ramp_heavy',
@@ -290,6 +292,7 @@ export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
   'prop_garden_bench_wood',
   'prop_garden_bench_stone',
   'prop_garden_bench_picnic',
+  'prop_ferry_ship',
   'prop_ferry_boarding_covered',
   'prop_ferry_boarding_gangway',
   'prop_ferry_ramp_heavy',
@@ -520,7 +523,8 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_garden_bench_stone', url: '/assets/sprites/props/garden_bench_stone.webp', category: 'prop' },
   { key: 'prop_garden_bench_picnic', url: '/assets/sprites/props/garden_bench_picnic.webp', category: 'prop' },
 
-  // Porto & Terminal Ferry Props (13/13 — RGBA WebP)
+  // Porto & Terminal Ferry Props (14/14 — RGBA WebP)
+  { key: 'prop_ferry_ship', url: '/assets/sprites/props/ferry_ship.webp', category: 'prop' },
   { key: 'prop_ferry_boarding_covered', url: '/assets/sprites/props/ferry_boarding_covered.webp', category: 'prop' },
   { key: 'prop_ferry_boarding_gangway', url: '/assets/sprites/props/ferry_boarding_gangway.webp', category: 'prop' },
   { key: 'prop_ferry_ramp_heavy', url: '/assets/sprites/props/ferry_ramp_heavy.webp', category: 'prop' },

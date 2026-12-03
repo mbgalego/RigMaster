@@ -74,14 +74,14 @@ check(
   JSON.stringify(textureReport),
 );
 
-// 2. Test City Garden & Flower Garden terrain brushes + drivable sea_pier & crop_field grip/colliders
+// 2. Test City Garden & Lush Meadow terrain brushes (+ flower_garden JSON migration) & drivable sea_pier & crop_field grip/colliders
 const terrainAndDrivable = await page.evaluate(() => {
   const rig = window.__rig;
   const gx = 5200, gy = 5200;
   const stroke = rig.world.terrain.addPaintStroke({
     material: 'city_garden',
     radius: 140,
-    softness: 'soft',
+    edgeMode: 'pixelated',
     clipWater: true,
     points: [{ x: gx, y: gy }, { x: gx + 160, y: gy }],
   });
@@ -89,15 +89,15 @@ const terrainAndDrivable = await page.evaluate(() => {
   const gripAt = rig.world.terrain.paintedGripAt(gx + 60, gy);
 
   const fx = 5200, fy = 5560;
-  const flowerStroke = rig.world.terrain.addPaintStroke({
-    material: 'flower_garden',
+  const meadowStroke = rig.world.terrain.addPaintStroke({
+    material: 'meadow_lush',
     radius: 120,
-    softness: 'soft',
+    edgeMode: 'pixelated',
     clipWater: true,
     points: [{ x: fx, y: fy }, { x: fx + 150, y: fy }],
   });
-  const flowerMatAt = rig.world.terrain.getPaintedMaterialAt(fx + 60, fy);
-  const flowerGripAt = rig.world.terrain.paintedGripAt(fx + 60, fy);
+  const meadowMatAt = rig.world.terrain.getPaintedMaterialAt(fx + 60, fy);
+  const meadowGripAt = rig.world.terrain.paintedGripAt(fx + 60, fy);
 
   const pier = rig.world.objects.add('building', 5800, 5200, 500, 220, { variant: 'sea_pier' });
   const crop = rig.world.objects.add('building', 6400, 5200, 432, 240, { variant: 'crop_field' });
@@ -114,9 +114,9 @@ const terrainAndDrivable = await page.evaluate(() => {
     strokeAdded: !!stroke,
     matAt,
     gripAt,
-    flowerStrokeAdded: !!flowerStroke,
-    flowerMatAt,
-    flowerGripAt,
+    meadowStrokeAdded: !!meadowStroke,
+    meadowMatAt,
+    meadowGripAt,
     pierId: pier.id,
     cropId: crop.id,
     pierGrip,
@@ -131,9 +131,9 @@ check(
   JSON.stringify({ matAt: terrainAndDrivable.matAt, gripAt: terrainAndDrivable.gripAt }),
 );
 check(
-  'pincel Jardim de Flores (flower_garden) pinta terreno e devolve aderência 0.66',
-  terrainAndDrivable.flowerStrokeAdded && terrainAndDrivable.flowerMatAt === 'flower_garden' && Math.abs(terrainAndDrivable.flowerGripAt - 0.66) < 0.01,
-  JSON.stringify({ matAt: terrainAndDrivable.flowerMatAt, gripAt: terrainAndDrivable.flowerGripAt }),
+  'pincel Prado Verdejante (meadow_lush) pinta terreno e devolve aderência 0.64',
+  terrainAndDrivable.meadowStrokeAdded && terrainAndDrivable.meadowMatAt === 'meadow_lush' && Math.abs(terrainAndDrivable.meadowGripAt - 0.64) < 0.01,
+  JSON.stringify({ matAt: terrainAndDrivable.meadowMatAt, gripAt: terrainAndDrivable.meadowGripAt }),
 );
 check(
   'Doca Marítima (sea_pier) e Campo de Plantações (crop_field) são transitáveis sem colisão bloqueante',
@@ -496,7 +496,7 @@ if (SAVE_SHOTS) {
     rig.world.terrain.addPaintStroke({
       material: 'city_garden',
       radius: 380,
-      softness: 'soft',
+      edgeMode: 'pixelated',
       clipWater: false,
       points: [{ x: -4600, y: 8000 }, { x: -2400, y: 8000 }],
     });
