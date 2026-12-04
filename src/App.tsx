@@ -118,7 +118,41 @@ import {
   Palette,
   Sparkles,
   Dices,
+  Settings,
 } from 'lucide-react';
+
+interface CollapsibleMenuSectionProps {
+  id: string;
+  title: string;
+  icon: React.ReactNode;
+  expanded: boolean;
+  onToggle: (id: string) => void;
+  children: React.ReactNode;
+}
+
+/** Foldable section used inside the top-bar dropdown menu (Settings, Time of Day). */
+const CollapsibleMenuSection: React.FC<CollapsibleMenuSectionProps> = ({
+  id,
+  title,
+  icon,
+  expanded,
+  onToggle,
+  children,
+}) => (
+  <div>
+    <button
+      type="button"
+      onClick={() => onToggle(id)}
+      aria-expanded={expanded}
+      className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 transition-colors"
+    >
+      {icon}
+      <span className="text-[10px] font-mono uppercase tracking-wider font-bold flex-1 text-left">{title}</span>
+      <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+    </button>
+    {expanded && <div className="mt-1 pl-1 flex flex-col gap-0.5">{children}</div>}
+  </div>
+);
 
 export default function App() {
   const gameContainerRef = useRef<HTMLDivElement>(null);
@@ -129,6 +163,11 @@ export default function App() {
   const [debugWireframe, setDebugWireframe] = useState<boolean>(false);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(true);
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
+  // Foldable dropdown-menu sections (Settings / Time of Day). Closed by default.
+  const [menuSections, setMenuSections] = useState<Record<string, boolean>>({ settings: false, time: false });
+  const toggleMenuSection = useCallback((id: string) => {
+    setMenuSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [cameraZoom, setCameraZoom] = useState<number>(1.0);
   const lastZoomRef = useRef<number>(1.0);
@@ -1151,18 +1190,15 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="h-px bg-slate-800" />
-
-                {/* 2. Vehicles (Direct spawn available in Sandbox only) */}
-                <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold flex items-center justify-between">
-                    <span>Tipologia de Veículo & Carga</span>
-                    {telemetry.gameMode !== 'sandbox' && (
-                      <span className="text-[9px] text-amber-400/90 font-normal">SANDBOX</span>
-                    )}
-                  </div>
-                  {telemetry.gameMode === 'sandbox' ? (
-                    <div className="flex flex-col gap-0.5 mt-1">
+                {/* 2. Vehicles (Sandbox only — completely hidden in Career) */}
+                {telemetry.gameMode === 'sandbox' && (
+                  <>
+                    <div className="h-px bg-slate-800" />
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold">
+                        Tipologia de Veículo & Carga
+                      </div>
+                      <div className="flex flex-col gap-0.5 mt-1">
                       {([
                         { id: 'solo', name: telemetry.isRigidTruck ? `${telemetry.activeTruckName} (Solo)` : 'Solo (Sem Atrelado)', badge: 'SOLO', req: 'C' },
                         { id: 'standard', name: 'Standard 13.6m', badge: 'C', req: 'C' },
@@ -1253,16 +1289,10 @@ export default function App() {
                           </button>
                         );
                       })}
+                      </div>
                     </div>
-                  ) : (
-                    <div
-                      data-testid="career-tipologia-notice"
-                      className="mt-1 mx-1 px-2.5 py-2 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 leading-snug"
-                    >
-                      Na Carreira os atrelados são acoplados fisicamente nos parques ou missões. Troca direta disponível no modo <span className="text-amber-300 font-semibold">Sandbox</span>.
-                    </div>
-                  )}
-                </div>
+                  </>
+                )}
 
                 <div className="h-px bg-slate-800" />
 
@@ -1358,61 +1388,18 @@ export default function App() {
 
                 <div className="h-px bg-slate-800" />
 
-                {/* 3. World */}
-                <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 px-2 py-0.5 font-bold">
-                    Mundo
-                  </div>
-                  <div className="flex flex-col gap-0.5 mt-1">
-                    <button
-                      onClick={() => {
-                        handleReseedWorld();
-                        setIsMenuOpen(false);
-                      }}
-                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900"
-                    >
-                      Restaurar RigWorld Original
-                    </button>
-                  </div>
-                </div>
-
-                <div className="h-px bg-slate-800" />
-
-                {/* 4. Tools */}
-                <div className="flex flex-col gap-0.5">
-                  <button
-                    onClick={() => {
-                      handleOpenExport();
-                      setIsMenuOpen(false);
-                    }}
-                    className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                  >
-                    <FileCode className="w-4 h-4 text-slate-400" />
-                    <span>Importar / Exportar JSON</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      handleToggleDebug();
-                      setIsMenuOpen(false);
-                    }}
-                    className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                  >
-                    <Eye className="w-4 h-4 text-slate-400" />
-                    <span>Mostrar hitbox: {debugWireframe ? 'ON' : 'OFF'} (P)</span>
-                  </button>
-                </div>
-
-                <div className="h-px bg-slate-800" />
-
-                {/* 4.5 Time of Day / WebGL Lighting */}
+                {/* 4. Time of Day / Weather (foldable) */}
                 {(() => {
                   const isSandbox = telemetry.gameMode === 'sandbox';
                   return (
-                    <div>
-                      <div className="flex items-center justify-between px-2 py-0.5">
-                        <span className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold">
-                          Período do Dia
-                        </span>
+                    <CollapsibleMenuSection
+                      id="time"
+                      title="Hora do Dia & Iluminação"
+                      icon={<Clock className="w-4 h-4 text-amber-300 shrink-0" />}
+                      expanded={menuSections.time ?? false}
+                      onToggle={toggleMenuSection}
+                    >
+                      <div className="flex items-center justify-end px-2 py-0.5">
                         <span className="font-mono text-[10px] text-slate-300 flex items-center gap-1" data-testid="time-clock">
                           <Clock className="w-3 h-3 text-amber-300" />
                           {telemetry.timeClock}
@@ -1536,18 +1523,21 @@ export default function App() {
                           {weatherDynamic && activeWeather === 'clear' ? 'ON' : activeWeather !== 'clear' ? 'FIXO' : 'OFF'}
                         </span>
                       </button>
-                    </div>
+                    </CollapsibleMenuSection>
                   );
                 })()}
 
                 <div className="h-px bg-slate-800" />
 
-                {/* 5. Settings */}
-                <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold">
-                    Definições
-                  </div>
-                  <div className="flex flex-col gap-0.5 mt-1">
+                {/* 5. Settings (foldable) */}
+                <CollapsibleMenuSection
+                  id="settings"
+                  title="Definições"
+                  icon={<Settings className="w-4 h-4 text-cyan-400 shrink-0" />}
+                  expanded={menuSections.settings ?? false}
+                  onToggle={toggleMenuSection}
+                >
+                  <div className="flex flex-col gap-0.5">
                     <button
                       onClick={() => {
                         handleToggleSound();
@@ -1614,8 +1604,40 @@ export default function App() {
                         className="w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
                       />
                     </div>
+
+                    {/* World data & debug (moved into Settings) */}
+                    <div className="h-px bg-slate-800 my-1" />
+                    <button
+                      onClick={() => {
+                        handleOpenExport();
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <FileCode className="w-4 h-4 text-slate-400" />
+                      <span>Importar / Exportar JSON</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        handleReseedWorld();
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900"
+                    >
+                      Restaurar RigWorld Original
+                    </button>
+                    <button
+                      onClick={() => {
+                        handleToggleDebug();
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <Eye className="w-4 h-4 text-slate-400" />
+                      <span>Mostrar hitbox: {debugWireframe ? 'ON' : 'OFF'} (P)</span>
+                    </button>
                   </div>
-                </div>
+                </CollapsibleMenuSection>
               </div>
             )}
           </div>
