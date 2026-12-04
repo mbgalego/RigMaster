@@ -16,11 +16,13 @@ import {
   AUDIO_CATALOG_MAP,
   AUDIO_MANIFEST_URL,
   ENGINE_RPM_BANDS,
+  MAX_CONCURRENT_AUDIO_LOADS,
   computeDieselRpm,
   computeGearRpmNorm,
   computeRpmBandWeights,
   computeVirtualGear,
   parseAudioManifest,
+  runBoundedAudioQueue,
   type AudioSoundId,
   type EngineIgnitionState,
 } from './AudioCatalog';
@@ -244,15 +246,22 @@ export class AudioEngine {
       const raw: unknown = await res.json();
       const entries = parseAudioManifest(raw);
 
-      await Promise.all(
-        (Object.entries(entries) as Array<[AudioSoundId, string]>).map(async ([id, url]) => {
+      const manifestEntries = Object.entries(entries) as Array<[AudioSoundId, string]>;
+      const isAborted = () => this.disposed || this.ctx !== ctxRef;
+
+      await runBoundedAudioQueue(
+        manifestEntries,
+        MAX_CONCURRENT_AUDIO_LOADS,
+        isAborted,
+        async ([id, url]) => {
           try {
+            if (isAborted()) return;
             const audioRes = await fetch(url);
-            if (!audioRes.ok || this.disposed || this.ctx !== ctxRef) return;
+            if (!audioRes.ok || isAborted()) return;
             const arrayBuf = await audioRes.arrayBuffer();
-            if (this.disposed || this.ctx !== ctxRef) return;
+            if (isAborted()) return;
             const decoded = await ctxRef.decodeAudioData(arrayBuf.slice(0));
-            if (this.disposed || this.ctx !== ctxRef) return;
+            if (isAborted()) return;
             this.customBuffers.set(id, decoded);
             if (ENGINE_LAYER_IDS.includes(id)) {
               this.syncCustomEngineLayers();
@@ -260,7 +269,7 @@ export class AudioEngine {
           } catch {
             // Missing/corrupt custom file silently keeps its Web Audio API procedural fallback
           }
-        }),
+        },
       );
     } catch {
       // Absent or invalid manifest silently falls back to procedural Web Audio synthesis

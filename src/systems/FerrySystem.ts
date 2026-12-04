@@ -57,6 +57,9 @@ export interface FerryBerthZone {
   h: number;
   /** World rotation in degrees (local +X = ship bow toward sea, local -X = stern ramp toward shore). */
   angleDeg: number;
+  /** Landside GPS approach target (stern-ward of the boarding ramp). */
+  approachX?: number;
+  approachY?: number;
 }
 
 export interface FerryBoardingEvalInput {
@@ -229,7 +232,26 @@ export const FERRY_TERMINAL_IDS: readonly FerryTerminalId[] = [
   'south_island',
 ];
 
+/** Canonical center-to-center spacing (px) between lead and pup trailers in a Bitrem rig. */
+export const BITREM_PUP_OFFSET_PX = 112;
+
+/**
+ * Validates that every endpoint in a ferry route list exists in `FERRY_TERMINAL_CATALOG`
+ * so typos or missing terminal definitions fail loudly instead of being silently ignored.
+ */
+export function validateFerryRoutes(routes: readonly FerryRouteSpec[]): void {
+  for (const r of routes) {
+    if (!(r.from in FERRY_TERMINAL_CATALOG)) {
+      throw new Error(`[FerrySystem] Route "${r.id}" references unknown terminal "${String(r.from)}".`);
+    }
+    if (!(r.to in FERRY_TERMINAL_CATALOG)) {
+      throw new Error(`[FerrySystem] Route "${r.id}" references unknown terminal "${String(r.to)}".`);
+    }
+  }
+}
+
 export const FERRY_ROUTES: readonly FerryRouteSpec[] = ferryRoutesData as FerryRouteSpec[];
+validateFerryRoutes(FERRY_ROUTES);
 
 /**
  * Named Ro-Ro ferry boarding geometry ratios, alignment/speed thresholds,
@@ -241,6 +263,8 @@ export const FERRY_BOARDING_CONFIG = {
     leadTrailer: 65,
     pupTrailer: 55,
   },
+  /** Distance (px) stern-ward (-X local) from berth center to the landside GPS staging apron. */
+  approachOffsetPx: 460,
   /** Tractor usable car-deck bounds as fractions of berth width/height (+X bow, -X stern ramp). */
   truckDeckBounds: {
     minXRatio: -0.48,
@@ -272,12 +296,24 @@ export const FERRY_BOARDING_CONFIG = {
   /** Default disembarkation pose parameters (tractor faces stern ramp `-X` to drive straight off). */
   disembark: {
     defaultLeadSpacingPx: 138,
-    defaultPupSpacingPx: 162,
+    defaultPupSpacingPx: BITREM_PUP_OFFSET_PX,
     soloTruckLocalXRatio: -0.08,
     trailerTruckLocalXRatio: -0.24,
     pupTruckLocalXRatio: -0.34,
   },
 } as const;
+
+/** Computes the landside GPS approach coordinates stern-ward of a ferry berth. */
+export function computeFerryApproachCoords(
+  berth: Pick<FerryBerthZone, 'x' | 'y' | 'angleDeg'>,
+): { x: number; y: number } {
+  const rad = (berth.angleDeg * Math.PI) / 180;
+  const dist = FERRY_BOARDING_CONFIG.approachOffsetPx;
+  return {
+    x: Math.round(berth.x - Math.cos(rad) * dist),
+    y: Math.round(berth.y - Math.sin(rad) * dist),
+  };
+}
 
 export type WorldLandmassId =
   | 'mainland'

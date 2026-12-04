@@ -301,3 +301,31 @@ export function computeRpmBandWeights(
     playbackRate: rateFor(b.rpm),
   }));
 }
+
+export const MAX_CONCURRENT_AUDIO_LOADS = 3;
+
+/**
+ * Executes async tasks with a fixed concurrency cap (`MAX_CONCURRENT_AUDIO_LOADS`),
+ * aborting cleanly before dequeuing further work whenever `shouldAbort()` turns true.
+ */
+export async function runBoundedAudioQueue<T>(
+  items: readonly T[],
+  concurrency: number,
+  shouldAbort: () => boolean,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0 || shouldAbort()) return;
+  const workerCount = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
+  let cursor = 0;
+
+  const runWorker = async () => {
+    while (!shouldAbort()) {
+      const idx = cursor++;
+      if (idx >= items.length) break;
+      await worker(items[idx]);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+}
+

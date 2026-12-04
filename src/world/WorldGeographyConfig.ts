@@ -215,6 +215,54 @@ export const WORLD_GEOGRAPHY_CONFIG = {
       quaySmoothK: 320,
     },
   } as Record<OffshoreIslandKey, OffshoreIslandSpec>,
+  islandSubRegions: {
+    frost_island: {
+      polarHarbor: { centerX: 8900, minY: -8900, halfWidthX: 1100 },
+      glacialLake: {
+        cx: 10300,
+        cy: -11800,
+        rx: 1600,
+        ry: 980,
+        noiseScale: 0.0015,
+        noiseSaltX: 13,
+        noiseSaltY: 29,
+        noiseAmp: 0.24,
+      },
+      highGlacialAltM: 210,
+    },
+    dunes_island: {
+      oasis: {
+        cx: 24500,
+        cy: 22700,
+        radius: 1150,
+        noiseScale: 0.0017,
+        noiseSaltX: 7,
+        noiseSaltY: 41,
+        noiseAmp: 260,
+      },
+      mesaAltM: 55,
+      canyonNoiseThreshold: 0.64,
+      desertPort: { centerX: 23500, maxY: 19900, halfWidthX: 1150 },
+    },
+    emerald_island: {
+      basaltCrestAltM: 220,
+      alpineForestAltM: 55,
+      harbor: { minX: -8100, centerY: 4900, halfHeightY: 1200 },
+      forestPatchThreshold: 0.45,
+    },
+    south_island: {
+      northPort: { centerX: 6300, maxY: 23400, halfWidthX: 1500 },
+      industrialCape: { minX: 8000, minY: 24000, maxY: 26800 },
+      urbanTown: { minX: 4600, maxX: 7600, minY: 23600, maxY: 25800 },
+      farmlandValley: { minY: 25800, minX: 3800, maxX: 8400 },
+      forestPatchThreshold: 0.56,
+    },
+    atlantic_island: {
+      harborQuay: { minX: -960, minY: 13700, maxY: 15100 },
+      lighthouseCape: { maxX: -3050, minY: 13600, maxY: 15200 },
+      forestPatchThreshold: 0.54,
+    },
+  },
   elevation: {
     /** Offshore island elevation profiles & operational flattening circles/ellipses. */
     islandProfiles: {

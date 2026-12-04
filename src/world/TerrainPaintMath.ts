@@ -1,10 +1,7 @@
 /**
- * Pure Phaser-free geometry, world-space coastline noise, and 16 px grid
- * rasterization math for terrain brush painting.
- *
- * Shared between chunk texture baking (`WorldTerrain.compositePaintStrokes`),
- * runtime surface/tire-grip lookups (`WorldTerrain.getPaintedMaterialAt`),
- * and the Editor's stepped live brush preview (`EditorScene`).
+ * Pure 2D grid & coastline-dither math for 16 px pixelated terrain painting.
+ * Zero Phaser / DOM dependencies — shared 1:1 between chunk baking (`WorldTerrain`),
+ * live editor brush previews (`EditorScene`), and Node unit tests.
  */
 
 export const TERRAIN_PAINT_CELL_WORLD_PX = 16;
@@ -14,56 +11,40 @@ export interface PaintPoint2D {
   y: number;
 }
 
-export interface PaintCellBounds {
+export interface SnappedPaintCell {
+  cellX: number;
+  cellY: number;
+  originX: number;
+  originY: number;
+  centerX: number;
+  centerY: number;
+}
+
+export interface PaintStrokeBounds {
   minX: number;
   minY: number;
   maxX: number;
   maxY: number;
 }
 
-function hash2i(ix: number, iy: number, seed: number): number {
-  let h =
-    Math.imul(ix | 0, 374761393) +
-    Math.imul(iy | 0, 668265263) +
-    Math.imul(seed | 0, 2246822519);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h = h ^ (h >>> 16);
-  return (h >>> 0) / 4294967295;
+export interface PixelatedBrushPreview {
+  cells: Array<{ x: number; y: number }>;
+  perimeter: Array<{ x1: number; y1: number; x2: number; y2: number }>;
 }
 
-function smoothstep01(t: number): number {
-  const c = Math.max(0, Math.min(1, t));
-  return c * c * (3 - 2 * c);
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function valueNoise2D(x: number, y: number, seed: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = smoothstep01(x - ix);
-  const fy = smoothstep01(y - iy);
-  const a = hash2i(ix, iy, seed);
-  const b = hash2i(ix + 1, iy, seed);
-  const c = hash2i(ix, iy + 1, seed);
-  const d = hash2i(ix + 1, iy + 1, seed);
-  return lerp(lerp(a, b, fx), lerp(c, d, fx), fy);
-}
-
-function fbm2D(x: number, y: number, seed: number, octaves = 2): number {
-  let amp = 0.5;
-  let freq = 1;
-  let sum = 0;
-  let norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    sum += amp * valueNoise2D(x * freq, y * freq, seed + i * 97);
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2;
-  }
-  return sum / norm;
+export function snapWorldToPaintCell(wx: number, wy: number): SnappedPaintCell {
+  const cellX = Math.floor(wx / TERRAIN_PAINT_CELL_WORLD_PX);
+  const cellY = Math.floor(wy / TERRAIN_PAINT_CELL_WORLD_PX);
+  const originX = cellX * TERRAIN_PAINT_CELL_WORLD_PX;
+  const originY = cellY * TERRAIN_PAINT_CELL_WORLD_PX;
+  return {
+    cellX,
+    cellY,
+    originX,
+    originY,
+    centerX: originX + TERRAIN_PAINT_CELL_WORLD_PX * 0.5,
+    centerY: originY + TERRAIN_PAINT_CELL_WORLD_PX * 0.5,
+  };
 }
 
 export function pointToSegmentDistSq2D(
@@ -76,162 +57,158 @@ export function pointToSegmentDistSq2D(
 ): number {
   const dx = bx - ax;
   const dy = by - ay;
-  const l2 = dx * dx + dy * dy;
-  if (l2 <= 1e-6) {
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 0) {
     const ex = px - ax;
     const ey = py - ay;
     return ex * ex + ey * ey;
   }
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
-  const ex = px - (ax + t * dx);
-  const ey = py - (ay + t * dy);
+  let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  const ex = px - cx;
+  const ey = py - cy;
   return ex * ex + ey * ey;
 }
 
-export function pointToPolylineDistSq2D(px: number, py: number, pts: readonly PaintPoint2D[]): number {
-  if (pts.length === 0) return Infinity;
-  if (pts.length === 1) {
-    const dx = px - pts[0].x;
-    const dy = py - pts[0].y;
+export function pointToPolylineDistSq2D(
+  px: number,
+  py: number,
+  points: ReadonlyArray<PaintPoint2D>,
+): number {
+  const n = points.length;
+  if (n === 0) return Infinity;
+  if (n === 1) {
+    const dx = px - points[0].x;
+    const dy = py - points[0].y;
     return dx * dx + dy * dy;
   }
   let best = Infinity;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const d2 = pointToSegmentDistSq2D(px, py, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
+  for (let i = 0; i < n - 1; i++) {
+    const d2 = pointToSegmentDistSq2D(
+      px,
+      py,
+      points[i].x,
+      points[i].y,
+      points[i + 1].x,
+      points[i + 1].y,
+    );
     if (d2 < best) best = d2;
   }
   return best;
 }
 
-/** Snaps any world coordinate to its owning 16 px grid cell index and world-space center. */
-export function snapWorldToPaintCell(wx: number, wy: number): {
-  cellX: number;
-  cellY: number;
-  centerX: number;
-  centerY: number;
-} {
-  const cellX = Math.floor(wx / TERRAIN_PAINT_CELL_WORLD_PX);
-  const cellY = Math.floor(wy / TERRAIN_PAINT_CELL_WORLD_PX);
-  return {
-    cellX,
-    cellY,
-    centerX: cellX * TERRAIN_PAINT_CELL_WORLD_PX + TERRAIN_PAINT_CELL_WORLD_PX * 0.5,
-    centerY: cellY * TERRAIN_PAINT_CELL_WORLD_PX + TERRAIN_PAINT_CELL_WORLD_PX * 0.5,
-  };
+/** Deterministic [0..1] integer cell hash — identical across chunk boundaries. */
+function hashPaintCell(ix: number, iy: number): number {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
-/** Maximum outward coastline noise + dither reach beyond `radius` in world pixels. */
-export function computePixelatedEdgeMaxReach(radius: number): number {
-  const wiggleAmp = Math.min(44, Math.max(8, radius * 0.22));
-  return radius + wiggleAmp + TERRAIN_PAINT_CELL_WORLD_PX * 1.5;
+/** Smooth 2D value noise over cell coordinates for organic coastline bays/headlands. */
+function smoothCellNoise(x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hashPaintCell(ix, iy);
+  const b = hashPaintCell(ix + 1, iy);
+  const c = hashPaintCell(ix, iy + 1);
+  const d = hashPaintCell(ix + 1, iy + 1);
+  const ab = a + (b - a) * sx;
+  const cd = c + (d - c) * sx;
+  return ab + (cd - ab) * sy;
 }
 
-/** Computes conservative world-space bounds for a terrain paint stroke including coastline modulation. */
+function getRimBandMargins(radius: number): { innerRadius: number; outerRadius: number } {
+  const rimPad = Math.min(26, Math.max(8, radius * 0.25));
+  const innerRadius = Math.max(TERRAIN_PAINT_CELL_WORLD_PX * 0.5, radius - rimPad * 0.4);
+  const outerRadius = radius + rimPad;
+  return { innerRadius, outerRadius };
+}
+
 export function computePaintStrokeBounds(
-  points: readonly PaintPoint2D[],
+  points: ReadonlyArray<PaintPoint2D>,
   radius: number,
-): PaintCellBounds {
+): PaintStrokeBounds {
+  if (points.length === 0) {
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  }
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const p of points) {
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
     if (p.x < minX) minX = p.x;
     if (p.y < minY) minY = p.y;
     if (p.x > maxX) maxX = p.x;
     if (p.y > maxY) maxY = p.y;
   }
-  const pad = computePixelatedEdgeMaxReach(radius) + TERRAIN_PAINT_CELL_WORLD_PX;
-  return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+  const { outerRadius } = getRimBandMargins(radius);
+  const pad = outerRadius + TERRAIN_PAINT_CELL_WORLD_PX;
+  return {
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
+  };
 }
 
-/**
- * Determines whether the `16 × 16` world-pixel cell `(cellX, cellY)` is filled by a
- * brush stroke `(points, radius)`.
- *
- * Combines:
- *  - Solid unbroken core (`dist <= max(8, radius * 0.45)`)
- *  - Natural organic coastline perturbation (`fbm2D` scaled smoothly with radius)
- *  - Subtle 1-cell (`~18 px`) deterministic rim dithering matching sand/water shorelines
- */
 export function isPixelatedPaintCellFilled(
   cellX: number,
   cellY: number,
-  points: readonly PaintPoint2D[],
+  points: ReadonlyArray<PaintPoint2D>,
   radius: number,
-  seed = 1337,
 ): boolean {
-  if (points.length === 0 || radius <= 0) return false;
-  const cx = cellX * TERRAIN_PAINT_CELL_WORLD_PX + TERRAIN_PAINT_CELL_WORLD_PX * 0.5;
-  const cy = cellY * TERRAIN_PAINT_CELL_WORLD_PX + TERRAIN_PAINT_CELL_WORLD_PX * 0.5;
+  if (points.length === 0) return false;
+  const centerX = (cellX + 0.5) * TERRAIN_PAINT_CELL_WORLD_PX;
+  const centerY = (cellY + 0.5) * TERRAIN_PAINT_CELL_WORLD_PX;
+  const distSq = pointToPolylineDistSq2D(centerX, centerY, points);
 
-  const maxReach = computePixelatedEdgeMaxReach(radius);
-  const distSq = pointToPolylineDistSq2D(cx, cy, points);
-  if (distSq > maxReach * maxReach) return false;
+  const { innerRadius, outerRadius } = getRimBandMargins(radius);
+  if (distSq <= innerRadius * innerRadius) return true;
+  if (distSq > outerRadius * outerRadius) return false;
 
   const dist = Math.sqrt(distSq);
-  // Always keep a solid unbroken core even at minimum brush radii
-  if (dist <= Math.max(8, radius * 0.45)) return true;
+  const span = Math.max(1, outerRadius - innerRadius);
+  const t = (dist - innerRadius) / span; // 0 at inner rim, 1 at outer rim
 
-  // Natural noisy coastline perturbation (world-space so chunk boundaries are 100% seamless)
-  const wiggleAmp = Math.min(44, Math.max(8, radius * 0.22));
-  const coastalNoise = fbm2D(cx * 0.016, cy * 0.016, seed, 2) - 0.5;
-  const fineCove = valueNoise2D(cx * 0.052 + 13.7, cy * 0.052 + 5.1, seed + 409) - 0.5;
-  const effectiveEdge = radius + coastalNoise * 2 * wiggleAmp * 0.78 + fineCove * 2 * wiggleAmp * 0.22;
-
-  // Subtle ~1-cell dither band around the noisy coastline limit
-  const rimHalf = TERRAIN_PAINT_CELL_WORLD_PX * 0.55;
-  const signedDist = dist - effectiveEdge;
-  if (signedDist <= -rimHalf) return true;
-  if (signedDist >= rimHalf) return false;
-
-  const fillProb = 0.5 - signedDist / (rimHalf * 2);
-  const ditherThreshold = hash2i(cellX, cellY, seed + 911);
-  return ditherThreshold < fillProb;
+  // Blend low-frequency coastal wiggle + per-cell dither for organic 16 px coastlines
+  const macro = smoothCellNoise(cellX * 0.24, cellY * 0.24);
+  const dither = hashPaintCell(cellX, cellY);
+  const threshold = macro * 0.65 + dither * 0.35;
+  return threshold > t;
 }
 
-export interface SteppedEdgeSegment {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-export interface SteppedCellRect {
-  x: number;
-  y: number;
-}
-
-/**
- * Computes the `16 px` filled cells and outer exposed perimeter segments for a circular
- * brush preview at `(wx, wy)`, allowing the Editor to preview the exact noisy pixelated
- * coastline footprint in real time.
- */
 export function buildPixelatedBrushPreview(
   wx: number,
   wy: number,
   radius: number,
-  seed = 1337,
-): { cells: SteppedCellRect[]; perimeter: SteppedEdgeSegment[] } {
-  const maxReach = computePixelatedEdgeMaxReach(radius);
-  const minCX = Math.floor((wx - maxReach) / TERRAIN_PAINT_CELL_WORLD_PX);
-  const maxCX = Math.floor((wx + maxReach) / TERRAIN_PAINT_CELL_WORLD_PX);
-  const minCY = Math.floor((wy - maxReach) / TERRAIN_PAINT_CELL_WORLD_PX);
-  const maxCY = Math.floor((wy + maxReach) / TERRAIN_PAINT_CELL_WORLD_PX);
+): PixelatedBrushPreview {
+  const pts: PaintPoint2D[] = [{ x: wx, y: wy }];
+  const bounds = computePaintStrokeBounds(pts, radius);
+  const c0x = Math.floor(bounds.minX / TERRAIN_PAINT_CELL_WORLD_PX);
+  const c1x = Math.floor(bounds.maxX / TERRAIN_PAINT_CELL_WORLD_PX);
+  const c0y = Math.floor(bounds.minY / TERRAIN_PAINT_CELL_WORLD_PX);
+  const c1y = Math.floor(bounds.maxY / TERRAIN_PAINT_CELL_WORLD_PX);
 
-  const wCells = maxCX - minCX + 1;
-  const hCells = maxCY - minCY + 1;
-  const grid = new Uint8Array(wCells * hCells);
-  const pts: PaintPoint2D[] = [{ x: Math.round(wx), y: Math.round(wy) }];
-  const cells: SteppedCellRect[] = [];
+  const w = Math.max(0, c1x - c0x + 1);
+  const h = Math.max(0, c1y - c0y + 1);
+  const grid = new Uint8Array(w * h);
+  const cells: Array<{ x: number; y: number }> = [];
 
-  for (let gy = 0; gy < hCells; gy++) {
-    const cy = minCY + gy;
-    const rowOff = gy * wCells;
-    for (let gx = 0; gx < wCells; gx++) {
-      const cx = minCX + gx;
-      if (isPixelatedPaintCellFilled(cx, cy, pts, radius, seed)) {
-        grid[rowOff + gx] = 1;
+  for (let gy = 0; gy < h; gy++) {
+    const cy = c0y + gy;
+    const row = gy * w;
+    for (let gx = 0; gx < w; gx++) {
+      const cx = c0x + gx;
+      if (isPixelatedPaintCellFilled(cx, cy, pts, radius)) {
+        grid[row + gx] = 1;
         cells.push({
           x: cx * TERRAIN_PAINT_CELL_WORLD_PX,
           y: cy * TERRAIN_PAINT_CELL_WORLD_PX,
@@ -240,30 +217,123 @@ export function buildPixelatedBrushPreview(
     }
   }
 
-  const perimeter: SteppedEdgeSegment[] = [];
-  for (let gy = 0; gy < hCells; gy++) {
-    const wyTop = (minCY + gy) * TERRAIN_PAINT_CELL_WORLD_PX;
-    const wyBot = wyTop + TERRAIN_PAINT_CELL_WORLD_PX;
-    const rowOff = gy * wCells;
-    for (let gx = 0; gx < wCells; gx++) {
-      if (grid[rowOff + gx] === 0) continue;
-      const wxLeft = (minCX + gx) * TERRAIN_PAINT_CELL_WORLD_PX;
-      const wxRight = wxLeft + TERRAIN_PAINT_CELL_WORLD_PX;
+  const perimeter: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  const step = TERRAIN_PAINT_CELL_WORLD_PX;
 
-      if (gy === 0 || grid[rowOff - wCells + gx] === 0) {
-        perimeter.push({ x1: wxLeft, y1: wyTop, x2: wxRight, y2: wyTop });
+  // Horizontal edges (top & bottom of filled cells), merged per row
+  for (let gy = 0; gy < h; gy++) {
+    const yTop = (c0y + gy) * step;
+    const yBot = yTop + step;
+    const row = gy * w;
+
+    let topStart = -1;
+    let botStart = -1;
+    for (let gx = 0; gx <= w; gx++) {
+      const filled = gx < w && grid[row + gx] === 1;
+      const topExposed = filled && (gy === 0 || grid[(gy - 1) * w + gx] === 0);
+      const botExposed = filled && (gy === h - 1 || grid[(gy + 1) * w + gx] === 0);
+
+      if (topExposed && topStart < 0) topStart = gx;
+      else if (!topExposed && topStart >= 0) {
+        perimeter.push({
+          x1: (c0x + topStart) * step,
+          y1: yTop,
+          x2: (c0x + gx) * step,
+          y2: yTop,
+        });
+        topStart = -1;
       }
-      if (gy === hCells - 1 || grid[rowOff + wCells + gx] === 0) {
-        perimeter.push({ x1: wxLeft, y1: wyBot, x2: wxRight, y2: wyBot });
+
+      if (botExposed && botStart < 0) botStart = gx;
+      else if (!botExposed && botStart >= 0) {
+        perimeter.push({
+          x1: (c0x + botStart) * step,
+          y1: yBot,
+          x2: (c0x + gx) * step,
+          y2: yBot,
+        });
+        botStart = -1;
       }
-      if (gx === 0 || grid[rowOff + gx - 1] === 0) {
-        perimeter.push({ x1: wxLeft, y1: wyTop, x2: wxLeft, y2: wyBot });
+    }
+  }
+
+  // Vertical edges (left & right of filled cells), merged per column
+  for (let gx = 0; gx < w; gx++) {
+    const xLeft = (c0x + gx) * step;
+    const xRight = xLeft + step;
+
+    let leftStart = -1;
+    let rightStart = -1;
+    for (let gy = 0; gy <= h; gy++) {
+      const filled = gy < h && grid[gy * w + gx] === 1;
+      const leftExposed = filled && (gx === 0 || grid[gy * w + (gx - 1)] === 0);
+      const rightExposed = filled && (gx === w - 1 || grid[gy * w + (gx + 1)] === 0);
+
+      if (leftExposed && leftStart < 0) leftStart = gy;
+      else if (!leftExposed && leftStart >= 0) {
+        perimeter.push({
+          x1: xLeft,
+          y1: (c0y + leftStart) * step,
+          x2: xLeft,
+          y2: (c0y + gy) * step,
+        });
+        leftStart = -1;
       }
-      if (gx === wCells - 1 || grid[rowOff + gx + 1] === 0) {
-        perimeter.push({ x1: wxRight, y1: wyTop, x2: wxRight, y2: wyBot });
+
+      if (rightExposed && rightStart < 0) rightStart = gy;
+      else if (!rightExposed && rightStart >= 0) {
+        perimeter.push({
+          x1: xRight,
+          y1: (c0y + rightStart) * step,
+          x2: xRight,
+          y2: (c0y + gy) * step,
+        });
+        rightStart = -1;
       }
     }
   }
 
   return { cells, perimeter };
 }
+
+/**
+ * Caches the latest 16 px pixelated brush footprint by snapped `(cellX, cellY, radius)`.
+ * Stationary cursors reuse the cached cells/perimeter with zero recomputation.
+ */
+export class PixelatedBrushPreviewCache {
+  private lastCellX = NaN;
+  private lastCellY = NaN;
+  private lastRadius = NaN;
+  private cached: PixelatedBrushPreview | null = null;
+
+  public get(
+    wx: number,
+    wy: number,
+    radius: number,
+    builder: (x: number, y: number, r: number) => PixelatedBrushPreview = buildPixelatedBrushPreview,
+  ): PixelatedBrushPreview {
+    const snapped = snapWorldToPaintCell(wx, wy);
+    const roundedRadius = Math.round(radius);
+    if (
+      this.cached &&
+      this.lastCellX === snapped.cellX &&
+      this.lastCellY === snapped.cellY &&
+      this.lastRadius === roundedRadius
+    ) {
+      return this.cached;
+    }
+    this.lastCellX = snapped.cellX;
+    this.lastCellY = snapped.cellY;
+    this.lastRadius = roundedRadius;
+    this.cached = builder(snapped.centerX, snapped.centerY, roundedRadius);
+    return this.cached;
+  }
+
+  public invalidate(): void {
+    this.cached = null;
+    this.lastCellX = NaN;
+    this.lastCellY = NaN;
+    this.lastRadius = NaN;
+  }
+}
+

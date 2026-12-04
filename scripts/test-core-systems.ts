@@ -60,6 +60,7 @@ import {
   getMissionBiomeAdvisories,
   getMissionBiomeCoverage,
   requiresFerryCrossing,
+  validateIslandMissionProfiles,
 } from '../src/systems/MissionSystem';
 import { GarageSystem, ISLAND_HUB_IDS, OFFICIAL_HUB_IDS } from '../src/systems/GarageSystem';
 import {
@@ -137,11 +138,13 @@ import {
   AUDIO_CATALOG,
   AUDIO_CATALOG_MAP,
   ENGINE_RPM_BANDS,
+  MAX_CONCURRENT_AUDIO_LOADS,
   computeDieselRpm,
   computeGearRpmNorm,
   computeRpmBandWeights,
   computeVirtualGear,
   parseAudioManifest,
+  runBoundedAudioQueue,
 } from '../src/systems/AudioCatalog';
 import {
   ROOF_DETAIL_ORDER,
@@ -161,9 +164,11 @@ import {
   writeSpriteVisualStyle,
 } from '../src/systems/SpriteStylePresets';
 import {
+  BITREM_PUP_OFFSET_PX,
   FERRY_BOARDING_CONFIG,
   FERRY_ROUTES,
   FERRY_TERMINAL_IDS,
+  computeFerryApproachCoords,
   computeFerryDisembarkPose,
   computeFerryFareEur,
   evaluateFerryBoarding,
@@ -171,6 +176,7 @@ import {
   getLandmassIdAt,
   getRoutesFromTerminal,
   isFerryTerminalId,
+  validateFerryRoutes,
   worldToBerthLocal,
   type FerryBerthZone,
 } from '../src/systems/FerrySystem';
@@ -179,8 +185,11 @@ import {
   WORLD_GEOGRAPHY_CONFIG,
   getOffshoreIslandAt,
 } from '../src/world/WorldGeographyConfig';
+import { WorldBiomeSystem } from '../src/world/WorldBiomeSystem';
+import { WorldPaintedSurface } from '../src/world/WorldPaintedSurface';
 import { inferImageExtension } from '../src/systems/SpriteUrlUtils';
 import {
+  PixelatedBrushPreviewCache,
   TERRAIN_PAINT_CELL_WORLD_PX,
   buildPixelatedBrushPreview,
   isPixelatedPaintCellFilled,
@@ -2048,7 +2057,10 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     `jardimItems=${jardimCat?.items.length ?? 0}, portoItems=${portoCat?.items.length ?? 0}`,
   );
 
-  const terrainSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+  const terrainFacadeSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+  const paintedSurfaceSrc = fs.readFileSync('src/world/WorldPaintedSurface.ts', 'utf8');
+  const chunkRendererSrc = fs.readFileSync('src/world/WorldChunkRenderer.ts', 'utf8');
+  const terrainSrc = `${terrainFacadeSrc}\n${paintedSurfaceSrc}\n${chunkRendererSrc}`;
   check(
     'WorldTerrain: terrain paint catalog uses 2 map-matched water brushes (water_shallow, water) and migrates water_deep',
     !terrainSrc.includes("id: 'flower_garden'") &&
@@ -3048,6 +3060,325 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         softHardRetired &&
         ferryWired,
       `sameCell=${sameCell}, minTap=${minTapFilled}, rimIn=${rimIn}, rimOut=${rimOut}, cells=${preview.cells.length}, perim=${preview.perimeter.length}, retired=${softHardRetired}, ferry=${ferryWired}`,
+    );
+  }
+
+  // M2: GPS ferry approach coordinates derive dynamically from live berths, stay landside, and fail on unknown terminals
+  {
+    const rawWorld = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+      objects: Array<{
+        id: string;
+        type: string;
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        angle?: number;
+        params?: Record<string, unknown>;
+      }>;
+    };
+    const biomeSys = new WorldBiomeSystem();
+    const berths: FerryBerthZone[] = rawWorld.objects
+      .filter((o) => o.type === 'ferry_berth' && isFerryTerminalId(o.params?.terminalId))
+      .map((o) => {
+        const approach = computeFerryApproachCoords({
+          x: o.x,
+          y: o.y,
+          angleDeg: Number(o.angle) || 0,
+        });
+        return {
+          objectId: o.id,
+          terminalId: o.params!.terminalId as FerryBerthZone['terminalId'],
+          name: String(o.params?.label ?? o.id),
+          color: '#06b6d4',
+          x: o.x,
+          y: o.y,
+          w: o.w,
+          h: o.h,
+          angleDeg: Number(o.angle) || 0,
+          approachX: approach.x,
+          approachY: approach.y,
+        };
+      });
+
+    const gSys = GarageSystem.getInstance();
+    const terminalHubCoord: Record<FerryBerthZone['terminalId'], { x: number; y: number }> = {
+      shipyard_north: { ...gSys.getHub('shipyard')!.locationWorld },
+      downtown_south: { x: 6850, y: 14000 },
+      arctic_fjord: { ...gSys.getHub('arctic')!.locationWorld },
+      desert_fjord: { ...gSys.getHub('desert')!.locationWorld },
+      atlantic_island: { ...gSys.getHub('island_atlantic')!.locationWorld },
+      frost_island: { ...gSys.getHub('island_frost')!.locationWorld },
+      dunes_island: { ...gSys.getHub('island_dunes')!.locationWorld },
+      emerald_island: { ...gSys.getHub('island_emerald')!.locationWorld },
+      south_island: { ...gSys.getHub('island_south')!.locationWorld },
+    };
+
+    // Every berth's approach must point stern-ward toward its inland hub (strictly closer to landside hub than berth center)
+    const allApproachesOnLand =
+      berths.length === 9 &&
+      berths.every((b) => {
+        const anchor = terminalHubCoord[b.terminalId];
+        const distApproach = Math.hypot((b.approachX ?? 0) - b.x, (b.approachY ?? 0) - b.y);
+        const localAp = worldToBerthLocal(b.approachX!, b.approachY!, b);
+        const localAnchor = worldToBerthLocal(anchor.x, anchor.y, b);
+        const closerToLand =
+          Math.hypot(b.approachX! - anchor.x, b.approachY! - anchor.y) <
+          Math.hypot(b.x - anchor.x, b.y - anchor.y);
+        return (
+          !biomeSys.isWater(anchor.x, anchor.y) &&
+          Math.abs(distApproach - FERRY_BOARDING_CONFIG.approachOffsetPx) <= 2 &&
+          localAp.lx < 0 &&
+          localAnchor.lx < 0 &&
+          closerToLand
+        );
+      });
+
+    // Moving a berth updates resolveCrossWaterFerryStep() dynamically
+    const atlanticCore = WORLD_GEOGRAPHY_CONFIG.offshoreIslands.atlantic_island.core;
+    const shipyardBerth = berths.find((b) => b.terminalId === 'shipyard_north')!;
+    const movedBerths = berths.map((b) =>
+      b.terminalId === 'shipyard_north'
+        ? { ...b, x: b.x + 300, y: b.y + 150, approachX: (b.approachX ?? b.x) + 300, approachY: (b.approachY ?? b.y) + 150 }
+        : b,
+    );
+    const stepOrig = resolveCrossWaterFerryStep(9200, 1200, atlanticCore.cx, atlanticCore.cy, berths);
+    const stepMoved = resolveCrossWaterFerryStep(9200, 1200, atlanticCore.cx, atlanticCore.cy, movedBerths);
+    const dynamicShiftWorks =
+      Boolean(stepOrig && stepMoved) &&
+      Math.round(stepMoved!.approachX - stepOrig!.approachX) === 300 &&
+      Math.round(stepMoved!.approachY - stepOrig!.approachY) === 150;
+
+    // Invalid terminal in FERRY_ROUTES must throw explicitly
+    let badRouteThrew = false;
+    try {
+      validateFerryRoutes([{ ...FERRY_ROUTES[0], from: 'nonexistent_port' as FerryBerthZone['terminalId'] }]);
+    } catch {
+      badRouteThrew = true;
+    }
+
+    check(
+      'M2: GPS ferry approach tracks live FerryBerthZone coords, sits on dry land, and validateFerryRoutes rejects unknown terminals',
+      allApproachesOnLand && dynamicShiftWorks && badRouteThrew && Boolean(shipyardBerth),
+      `land=${allApproachesOnLand}, shift=${dynamicShiftWorks}, badRouteThrew=${badRouteThrew}`,
+    );
+  }
+
+  // M3: WorldBiomeSystem.regionAt() uses WORLD_GEOGRAPHY_CONFIG single source of truth across island bounds & ocean
+  {
+    const biomeSys = new WorldBiomeSystem();
+    const atlanticOceanSouth = biomeSys.regionAt(-2250, 18000);
+    const frostCenter = biomeSys.regionAt(8900, -11200);
+    const frostPolarHarbor = biomeSys.regionAt(8900, -8200);
+    const dunesOasis = biomeSys.regionAt(24500, 22700);
+    const emeraldHarbor = biomeSys.regionAt(-7200, 4900);
+    const southPort = biomeSys.regionAt(6300, 22600);
+    const atlanticQuayBefore = biomeSys.regionAt(-800, 14400);
+
+    // Mutate atlantic_island.bounds temporarily and verify regionAt() follows config dynamically
+    const atlBounds = WORLD_GEOGRAPHY_CONFIG.offshoreIslands.atlantic_island.bounds;
+    const prevMaxX = atlBounds.maxX;
+    let atlanticQuayAfterTighten = -1;
+    try {
+      (atlBounds as { maxX?: number }).maxX = -1000;
+      atlanticQuayAfterTighten = biomeSys.regionAt(-800, 14400);
+    } finally {
+      (atlBounds as { maxX?: number }).maxX = prevMaxX;
+    }
+
+    check(
+      'M3: WorldBiomeSystem.regionAt() follows WORLD_GEOGRAPHY_CONFIG offshoreIslands bounds dynamically and classifies ocean neutrally',
+      atlanticOceanSouth === 0 &&
+        (frostCenter === 11 || frostCenter === 12) &&
+        frostPolarHarbor === 10 &&
+        dunesOasis === 16 &&
+        emeraldHarbor === 6 &&
+        southPort === 6 &&
+        atlanticQuayBefore === 6 &&
+        atlanticQuayAfterTighten !== 6 &&
+        biomeSys.elevationAt(-2250, 14400) === 0 &&
+        biomeSys.elevationAt(6300, 25250) === 0,
+      `oceanS=${atlanticOceanSouth}, frostHarbor=${frostPolarHarbor}, oasis=${dunesOasis}, emeraldHarbor=${emeraldHarbor}, southPort=${southPort}, atlQuay=${atlanticQuayBefore}->${atlanticQuayAfterTighten}`,
+    );
+  }
+
+  // B1 & B2: Single BITREM_PUP_OFFSET_PX source of truth + clean pixelated paint stroke API without softness
+  {
+    const berth: FerryBerthZone = {
+      objectId: 'wo_b1',
+      terminalId: 'shipyard_north',
+      name: 'B1',
+      color: '#06b6d4',
+      x: 5000,
+      y: 2000,
+      w: 640,
+      h: 210,
+      angleDeg: 35,
+    };
+    const pose = computeFerryDisembarkPose(berth, { pupSpacingPx: BITREM_PUP_OFFSET_PX });
+    const pupLeadDist = Math.hypot(pose.pupX - pose.trailerX, pose.pupY - pose.trailerY);
+    const mainSceneSrc = fs.readFileSync('src/scenes/MainScene.ts', 'utf8');
+    const spawnUsesConst = mainSceneSrc.includes('const pupOffset = BITREM_PUP_OFFSET_PX');
+    const disembarkUsesConst = mainSceneSrc.includes('pupSpacingPx: BITREM_PUP_OFFSET_PX');
+
+    const surface = new WorldPaintedSurface();
+    const added = surface.addPaintStroke({
+      material: 'concrete_port',
+      radius: 80,
+      clipWater: true,
+      points: [{ x: 1000, y: 1000 }],
+    });
+    const terrainFacade = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+    const paintedSrc = fs.readFileSync('src/world/WorldPaintedSurface.ts', 'utf8');
+    const noSoftnessInApi =
+      !terrainFacade.includes('softness?:') &&
+      !paintedSrc.includes('softness?:');
+
+    check(
+      'B1 & B2: shared BITREM_PUP_OFFSET_PX across spawn/disembark/config & addPaintStroke enforces pixelated API without softness',
+      BITREM_PUP_OFFSET_PX === 112 &&
+        FERRY_BOARDING_CONFIG.disembark.defaultPupSpacingPx === BITREM_PUP_OFFSET_PX &&
+        Math.abs(pupLeadDist - BITREM_PUP_OFFSET_PX) < 0.05 &&
+        spawnUsesConst &&
+        disembarkUsesConst &&
+        added?.stroke.edgeMode === 'pixelated' &&
+        noSoftnessInApi,
+      `pupDist=${pupLeadDist.toFixed(2)}, spawnConst=${spawnUsesConst}, disembarkConst=${disembarkUsesConst}, noSoftness=${noSoftnessInApi}`,
+    );
+  }
+
+  // B3 & B4 & B5: Brush preview caching, bounded concurrent audio queue, and config-driven FerryModal labels
+  {
+    const cache = new PixelatedBrushPreviewCache();
+    let builds = 0;
+    const spyBuilder = (x: number, y: number, r: number) => {
+      builds++;
+      return buildPixelatedBrushPreview(x, y, r);
+    };
+    // 50 calls within same 16 px cell (62, 62) with same radius => 1 computation
+    for (let i = 0; i < 50; i++) {
+      cache.get(1000 + (i % 4), 1000 + (i % 3), 96, spyBuilder);
+    }
+    const afterStationary = builds;
+    const previewCellMoved = cache.get(1020, 1000, 96, spyBuilder);
+    const afterCellMove = builds;
+    cache.get(1020, 1000, 128, spyBuilder);
+    const afterRadiusChange = builds;
+    const gridAligned = previewCellMoved.cells.every(
+      (c) => c.x % TERRAIN_PAINT_CELL_WORLD_PX === 0 && c.y % TERRAIN_PAINT_CELL_WORLD_PX === 0,
+    );
+
+    // Bounded concurrency queue test (B4)
+    let active = 0;
+    let maxActive = 0;
+    let processed = 0;
+    let aborted = false;
+    await runBoundedAudioQueue(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      MAX_CONCURRENT_AUDIO_LOADS,
+      () => aborted,
+      async (item) => {
+        active++;
+        if (active > maxActive) maxActive = active;
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        processed++;
+        if (item >= 5) aborted = true;
+        active--;
+      },
+    );
+
+    // FerryModal config pricing + Sandbox suppression (B5)
+    const ferryModalSrc = fs.readFileSync('src/components/FerryModal.tsx', 'utf8');
+    const ferryModalDerived =
+      ferryModalSrc.includes('FERRY_BOARDING_CONFIG.fareSurchargesEur') &&
+      ferryModalSrc.includes('info.isSandbox') &&
+      !ferryModalSrc.includes('+65 €') &&
+      !ferryModalSrc.includes('+120 €');
+
+    check(
+      'B3, B4 & B5: stationary brush preview cached (1 build), audio queue <= 3 concurrent & aborts cleanly, FerryModal derives prices & hides EUR in Sandbox',
+      afterStationary === 1 &&
+        afterCellMove === 2 &&
+        afterRadiusChange === 3 &&
+        gridAligned &&
+        maxActive <= MAX_CONCURRENT_AUDIO_LOADS &&
+        processed < 10 &&
+        ferryModalDerived,
+      `builds=${afterStationary}->${afterCellMove}->${afterRadiusChange}, audioMaxActive=${maxActive}/${MAX_CONCURRENT_AUDIO_LOADS}, processedBeforeAbort=${processed}/10, ferryModal=${ferryModalDerived}`,
+    );
+  }
+
+  // B6 & B7: Island mission JSON schema validation + WorldTerrain modularization size check
+  {
+    const rawProfiles = JSON.parse(fs.readFileSync('src/data/islandMissionProfiles.json', 'utf8')) as {
+      islandMissionProfiles: Record<string, { cargoFlavors: unknown[] }>;
+    };
+    const rawWorld = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+      objects: Array<{ id: string; type: string; x: number; y: number; params?: Record<string, unknown> }>;
+    };
+    const hubSigns = rawWorld.objects.filter(
+      (o) => o.type === 'hub_sign' && typeof o.params?.hubId === 'string',
+    );
+    const dockCounts: Record<string, number> = {};
+    for (const hid of ISLAND_HUB_IDS) dockCounts[hid] = 0;
+    for (const o of rawWorld.objects) {
+      if (o.type !== 'dock') continue;
+      let bestHubId: string | null = null;
+      let bestDist = Infinity;
+      for (const s of hubSigns) {
+        const hid = String(s.params!.hubId);
+        const radius = Number(s.params?.regionRadius) || 4600;
+        const d = Math.hypot(o.x - s.x, o.y - s.y);
+        if (d <= radius && d < bestDist) {
+          bestDist = d;
+          bestHubId = hid;
+        }
+      }
+      if (bestHubId && bestHubId in dockCounts) {
+        dockCounts[bestHubId] += 1;
+      }
+    }
+
+    const validatedProfiles = validateIslandMissionProfiles(rawProfiles, dockCounts);
+    const totalIslandMissions = MISSION_TEMPLATES.filter(
+      (t) =>
+        ISLAND_HUB_IDS.includes(t.originHub as (typeof ISLAND_HUB_IDS)[number]) ||
+        ISLAND_HUB_IDS.includes(t.targetHub as (typeof ISLAND_HUB_IDS)[number]),
+    ).length;
+
+    let missingIslandThrew = false;
+    try {
+      const broken = JSON.parse(JSON.stringify(rawProfiles)) as {
+        islandMissionProfiles: Record<string, unknown>;
+      };
+      delete broken.islandMissionProfiles.island_frost;
+      validateIslandMissionProfiles(broken, dockCounts);
+    } catch {
+      missingIslandThrew = true;
+    }
+
+    let badDockThrew = false;
+    try {
+      const broken = JSON.parse(JSON.stringify(rawProfiles)) as {
+        islandMissionProfiles: Record<string, { cargoFlavors: Array<{ dockIndex: number }> }>;
+      };
+      broken.islandMissionProfiles.island_atlantic.cargoFlavors[0].dockIndex = 99;
+      validateIslandMissionProfiles(broken, dockCounts);
+    } catch {
+      badDockThrew = true;
+    }
+
+    const worldTerrainLines = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8').split('\n').length;
+
+    check(
+      'B6 & B7: validateIslandMissionProfiles enforces 5×5 profiles, 300 island missions & valid dockIndex; WorldTerrain modularized < 1,500 lines',
+      Object.keys(validatedProfiles.islandMissionProfiles).length === 5 &&
+        totalIslandMissions === 300 &&
+        MISSION_TEMPLATES.length === 341 &&
+        missingIslandThrew &&
+        badDockThrew &&
+        worldTerrainLines < 1500,
+      `islandMissions=${totalIslandMissions}/total=${MISSION_TEMPLATES.length}, missingThrew=${missingIslandThrew}, badDockThrew=${badDockThrew}, WorldTerrainLines=${worldTerrainLines}`,
     );
   }
 }

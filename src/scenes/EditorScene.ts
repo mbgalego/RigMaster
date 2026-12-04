@@ -28,7 +28,7 @@ import {
 } from '../world/WorldObjects';
 import { World } from '../world/World';
 import { TerrainPaintMaterial, TERRAIN_PAINT_MAP } from '../world/WorldTerrain';
-import { buildPixelatedBrushPreview, TERRAIN_PAINT_CELL_WORLD_PX } from '../world/TerrainPaintMath';
+import { PixelatedBrushPreviewCache, TERRAIN_PAINT_CELL_WORLD_PX } from '../world/TerrainPaintMath';
 import { TrailerManager } from '../systems/TrailerManager';
 import {
   cycleRoofDetail,
@@ -335,6 +335,7 @@ export class EditorScene extends Phaser.Scene {
   public terrainBrushRadius: number = 96;
   public terrainBrushClipWater: boolean = true;
   private terrainDrag: { points: Array<{ x: number; y: number }> } | null = null;
+  private terrainBrushPreviewCache = new PixelatedBrushPreviewCache();
 
   /** Rotação com snap para ângulos múltiplos de 45° (ativo por padrão). */
   public rotationSnap: boolean = true;
@@ -894,7 +895,10 @@ export class EditorScene extends Phaser.Scene {
       this.objectDrag = null;
     }
     if (tool !== 'compound') this.compoundDrag = null;
-    if (tool !== 'terrain') this.terrainDrag = null;
+    if (tool !== 'terrain') {
+      this.terrainDrag = null;
+      this.terrainBrushPreviewCache.invalidate();
+    }
     // Intersection selection persists across tools so the user can toggle
     // signals from any tool; cleared explicitly via clearIntersectionSelection.
   }
@@ -2849,7 +2853,7 @@ export class EditorScene extends Phaser.Scene {
           g.lineStyle(1.1 / z, 0x0b1220, 0.7);
           g.strokeCircle(wp.x, wp.y, r + 2 / z);
         } else {
-          const preview = buildPixelatedBrushPreview(wp.x, wp.y, r);
+          const preview = this.terrainBrushPreviewCache.get(wp.x, wp.y, r);
           g.fillStyle(brushCol, 0.22);
           for (const cell of preview.cells) {
             g.fillRect(cell.x, cell.y, TERRAIN_PAINT_CELL_WORLD_PX, TERRAIN_PAINT_CELL_WORLD_PX);

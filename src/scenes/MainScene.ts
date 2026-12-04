@@ -61,6 +61,7 @@ import { WeatherRenderer } from '../systems/WeatherRenderer';
 import { ExamController, type ExamNavTarget } from '../systems/ExamController';
 import { TrafficSystem, type MinimapTrafficDot } from '../systems/TrafficSystem';
 import {
+  BITREM_PUP_OFFSET_PX,
   FERRY_TERMINAL_CATALOG,
   computeFerryDisembarkPose,
   evaluateFerryBoarding,
@@ -1697,7 +1698,7 @@ export class MainScene extends Phaser.Scene {
         mechanicalLockDeg: 95,
       });
 
-      const pupOffset = 112;
+      const pupOffset = BITREM_PUP_OFFSET_PX;
       const px = lx + backwardX * pupOffset;
       const py = ly + backwardY * pupOffset;
 
@@ -4717,6 +4718,7 @@ export class MainScene extends Phaser.Scene {
           time,
           this.truck.speedKmh,
           this.truck.isReversing,
+          this.world.ferryBerths,
         );
         if (gpsRes.arrivedLabel) {
           this.setCouplingNotice(`Chegou ao destino GPS: ${gpsRes.arrivedLabel}`, 'success', 4500);
@@ -5551,6 +5553,7 @@ export class MainScene extends Phaser.Scene {
         now,
         this.truck.speedKmh,
         this.truck.isReversing,
+        this.world.ferryBerths,
       );
       this.lastGpsUpdateAt = now;
       this.telemetry.gps = this.gpsSystem.getHudState();
@@ -5581,6 +5584,7 @@ export class MainScene extends Phaser.Scene {
         now,
         this.truck.speedKmh,
         this.truck.isReversing,
+        this.world.ferryBerths,
       );
       this.lastGpsUpdateAt = now;
       this.telemetry.gps = this.gpsSystem.getHudState();
@@ -5727,7 +5731,7 @@ export class MainScene extends Phaser.Scene {
         hasTrailer: Boolean(this.trailer),
         hasPupTrailer: Boolean(this.pupTrailer),
         leadSpacingPx: leadOffset,
-        pupSpacingPx: 112,
+        pupSpacingPx: BITREM_PUP_OFFSET_PX,
       });
 
       this.truck.setPosition(pose.truckX, pose.truckY, pose.truckAngleRad);

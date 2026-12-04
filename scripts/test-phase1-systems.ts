@@ -1036,6 +1036,86 @@ check(
   );
 }
 
+// 26. M1: Rigid vocational missions match TRUCK_CATALOG requiredLicense and unlock with ONLY 'H' (without 'CE')
+{
+  ReputationSystem.resetInstanceForTests();
+  store.clear();
+  const licM1 = LicenseSystem.getInstance();
+  licM1.resetLicensesForTests(['C', 'H']); // Explicitly keep 'CE' & 'X' LOCKED
+  const repM1 = ReputationSystem.getInstance();
+  repM1.resetCareerProgress();
+  const mM1 = MissionSystem.getInstance();
+  mM1.cancelActiveMission();
+
+  const rigidMissions = mM1.getAllTemplates().filter((t) => t.vehicleMode === 'rigid');
+  const allRigidLicensesMatchCatalog =
+    rigidMissions.length > 0 &&
+    rigidMissions.every((t) =>
+      (t.allowedRigidTypes ?? []).every((rid) => TRUCK_CATALOG[rid]?.requiredLicense === t.requiredLicense),
+    );
+
+  // Concrete Mixer 8x4 (requires H) with ONLY C + H unlocked (no CE!)
+  repM1.addHubReputation('industrial', 3000);
+  repM1.addHubReputation('harbor', 3000);
+  repM1.addHubReputation('serra', 3000);
+  repM1.addHubReputation('historic', 3000);
+  repM1.setCareerMoneyForTests(600_000);
+
+  const dummySnap = {
+    x: 0,
+    y: 0,
+    angle: 0,
+    layer: 0 as const,
+    locationHub: 'industrial' as const,
+    damage: createCleanTruckDamage(),
+    wear: createCleanTruckWear(),
+    fuel: 300,
+  };
+
+  const mixerAcq = repM1.acquireTruckFromDealership(
+    'concrete_mixer_8x4',
+    { x: 0, y: 0, angle: 0, layer: 0, locationHub: 'industrial' },
+    true,
+    dummySnap,
+  );
+  const mixerAvail = (['harbor', 'shipyard', 'industrial', 'historic', 'serra'] as const).flatMap((h) =>
+    mM1.getAvailableMissions(h),
+  );
+  const mixerSeesBoth =
+    mixerAvail.some((m) => m.id === 'rigid_industrial_concrete_rush') &&
+    mixerAvail.some((m) => m.id === 'rigid_harbor_concrete_pier');
+  const mixerAcc = mM1.acceptMission('rigid_industrial_concrete_rush', { coupledTrailerType: null });
+  mM1.cancelActiveMission();
+
+  const tatraAcq = repM1.acquireTruckFromDealership(
+    'tatra_phoenix_8x8',
+    { x: 0, y: 0, angle: 0, layer: 0, locationHub: 'serra' },
+    true,
+    { ...dummySnap, locationHub: 'serra' },
+  );
+  const tatraAvail = (['harbor', 'shipyard', 'industrial', 'historic', 'serra'] as const).flatMap((h) =>
+    mM1.getAvailableMissions(h),
+  );
+  const tatraSeesBoth =
+    tatraAvail.some((m) => m.id === 'rigid_serra_tatra_storm') &&
+    tatraAvail.some((m) => m.id === 'rigid_historic_tatra_rescue');
+  const tatraAcc = mM1.acceptMission('rigid_serra_tatra_storm', { coupledTrailerType: null });
+  mM1.cancelActiveMission();
+
+  check(
+    'M1: Missões rígidas alinham requiredLicense com TruckCatalog e desbloqueiam com apenas C+H (sem CE)',
+    !licM1.isUnlocked('CE') &&
+      allRigidLicensesMatchCatalog &&
+      mixerAcq.ok &&
+      mixerSeesBoth &&
+      mixerAcc.ok &&
+      tatraAcq.ok &&
+      tatraSeesBoth &&
+      tatraAcc.ok,
+    `ceUnlocked=${licM1.isUnlocked('CE')}, matchCatalog=${allRigidLicensesMatchCatalog}, mixer=${mixerAcq.ok}/${mixerSeesBoth}/${mixerAcc.ok}, tatra=${tatraAcq.ok}/${tatraSeesBoth}/${tatraAcc.ok}`,
+  );
+}
+
 if (failures > 0) {
   console.error(`\n❌ ${failures} falha(s) na Fase 1`);
   process.exit(1);

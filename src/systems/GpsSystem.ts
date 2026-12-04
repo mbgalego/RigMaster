@@ -6,8 +6,12 @@ import { TRUCK_CATALOG } from './TruckCatalog';
 import {
   FERRY_ROUTES,
   FERRY_TERMINAL_CATALOG,
+  FERRY_TERMINAL_IDS,
+  computeFerryApproachCoords,
   getLandmassIdAt,
   getTerminalLandmass,
+  validateFerryRoutes,
+  type FerryBerthZone,
   type FerryTerminalId,
   type WorldLandmassId,
 } from './FerrySystem';
@@ -128,8 +132,8 @@ const SURFACE_COST: Record<string, number> = {
   ice: 1.44,
 };
 
-/** Landside staging apron coordinates (460 px stern-ward of each Ferry berth) for cross-island GPS routing. */
-const FERRY_APPROACH_COORDS: Record<FerryTerminalId, { x: number; y: number }> = {
+/** Fallback landside staging apron coordinates used only when live `ferryBerths` are omitted in unit tests. */
+const FALLBACK_FERRY_APPROACH_COORDS: Record<FerryTerminalId, { x: number; y: number }> = {
   shipyard_north: { x: 9200, y: -15 },
   downtown_south: { x: 8061, y: 17655 },
   atlantic_island: { x: -105, y: 14400 },
@@ -141,15 +145,40 @@ const FERRY_APPROACH_COORDS: Record<FerryTerminalId, { x: number; y: number }> =
   south_island: { x: 6300, y: 21735 },
 };
 
+function buildApproachCoordMap(
+  ferryBerths?: readonly FerryBerthZone[],
+): Partial<Record<FerryTerminalId, { x: number; y: number }>> {
+  validateFerryRoutes(FERRY_ROUTES);
+  if (ferryBerths && ferryBerths.length > 0) {
+    const map: Partial<Record<FerryTerminalId, { x: number; y: number }>> = {};
+    for (const berth of ferryBerths) {
+      if (!(berth.terminalId in FERRY_TERMINAL_CATALOG)) continue;
+      if (
+        typeof berth.approachX === 'number' &&
+        Number.isFinite(berth.approachX) &&
+        typeof berth.approachY === 'number' &&
+        Number.isFinite(berth.approachY)
+      ) {
+        map[berth.terminalId] = { x: berth.approachX, y: berth.approachY };
+      } else {
+        map[berth.terminalId] = computeFerryApproachCoords(berth);
+      }
+    }
+    return map;
+  }
+  return FALLBACK_FERRY_APPROACH_COORDS;
+}
+
 /**
  * Finds the best departure Ferry terminal on `originLand` to reach `targetLand` (direct sea route preferred,
- * falling back to shortest 2-hop sea itinerary via a connecting port).
+ * falling back to shortest 2-hop sea itinerary via a connecting port), using live `ferryBerths` coordinates.
  */
 export function resolveCrossWaterFerryStep(
   truckX: number,
   truckY: number,
   destX: number,
   destY: number,
+  ferryBerths?: readonly FerryBerthZone[],
 ): {
   departureTerminalId: FerryTerminalId;
   nextTerminalId: FerryTerminalId;
@@ -161,26 +190,34 @@ export function resolveCrossWaterFerryStep(
   const targetLand: WorldLandmassId = getLandmassIdAt(destX, destY);
   if (originLand === targetLand) return null;
 
-  // Build bidirectional adjacency list from FERRY_ROUTES
+  const approachCoords = buildApproachCoordMap(ferryBerths);
+  const activeTerms = (Object.keys(approachCoords) as FerryTerminalId[]).filter((id) =>
+    FERRY_TERMINAL_IDS.includes(id),
+  );
+  if (activeTerms.length === 0) return null;
+
+  // Build bidirectional adjacency list from FERRY_ROUTES for placed terminals
   const adj = new Map<FerryTerminalId, FerryTerminalId[]>();
-  const allTerms = Object.keys(FERRY_APPROACH_COORDS) as FerryTerminalId[];
-  for (const t of allTerms) adj.set(t, []);
+  for (const t of activeTerms) adj.set(t, []);
   for (const r of FERRY_ROUTES) {
+    if (!approachCoords[r.from] || !approachCoords[r.to]) continue;
     adj.get(r.from)?.push(r.to);
     adj.get(r.to)?.push(r.from);
   }
 
-  const originTerminals = allTerms.filter((t) => getTerminalLandmass(t) === originLand);
+  const originTerminals = activeTerms.filter((t) => getTerminalLandmass(t) === originLand);
   if (originTerminals.length === 0) return null;
 
   // 1. Direct sea route from originLand -> targetLand (pick shortest total road+approach distance)
   let bestDirect: { dep: FerryTerminalId; next: FerryTerminalId; score: number } | null = null;
   for (const dep of originTerminals) {
+    const depPos = approachCoords[dep];
+    if (!depPos) continue;
     const neighbors = adj.get(dep) ?? [];
     for (const next of neighbors) {
       if (getTerminalLandmass(next) !== targetLand) continue;
-      const depPos = FERRY_APPROACH_COORDS[dep];
-      const nextPos = FERRY_APPROACH_COORDS[next];
+      const nextPos = approachCoords[next];
+      if (!nextPos) continue;
       const score = Math.hypot(depPos.x - truckX, depPos.y - truckY) + Math.hypot(nextPos.x - destX, nextPos.y - destY) * 0.4;
       if (!bestDirect || score < bestDirect.score) {
         bestDirect = { dep, next, score };
@@ -188,7 +225,7 @@ export function resolveCrossWaterFerryStep(
     }
   }
   if (bestDirect) {
-    const pos = FERRY_APPROACH_COORDS[bestDirect.dep];
+    const pos = approachCoords[bestDirect.dep]!;
     return {
       departureTerminalId: bestDirect.dep,
       nextTerminalId: bestDirect.next,
@@ -201,6 +238,8 @@ export function resolveCrossWaterFerryStep(
   // 2. Multi-hop BFS (e.g. island -> mainland/intermediary -> target island)
   let bestHop: { dep: FerryTerminalId; next: FerryTerminalId; hops: number; score: number } | null = null;
   for (const dep of originTerminals) {
+    const depPos = approachCoords[dep];
+    if (!depPos) continue;
     const queue: Array<{ cur: FerryTerminalId; firstNext: FerryTerminalId | null; hops: number }> = [
       { cur: dep, firstNext: null, hops: 0 },
     ];
@@ -208,7 +247,6 @@ export function resolveCrossWaterFerryStep(
     while (queue.length > 0) {
       const { cur, firstNext, hops } = queue.shift()!;
       if (hops > 0 && getTerminalLandmass(cur) === targetLand && firstNext) {
-        const depPos = FERRY_APPROACH_COORDS[dep];
         const score = Math.hypot(depPos.x - truckX, depPos.y - truckY);
         if (!bestHop || hops < bestHop.hops || (hops === bestHop.hops && score < bestHop.score)) {
           bestHop = { dep, next: firstNext, hops, score };
@@ -224,7 +262,7 @@ export function resolveCrossWaterFerryStep(
     }
   }
   if (bestHop) {
-    const pos = FERRY_APPROACH_COORDS[bestHop.dep];
+    const pos = approachCoords[bestHop.dep]!;
     return {
       departureTerminalId: bestHop.dep,
       nextTerminalId: bestHop.next,
@@ -583,6 +621,7 @@ export class GpsSystem {
     nowMs: number,
     speedKmh: number = 0,
     isReversing: boolean = false,
+    ferryBerths?: readonly FerryBerthZone[],
   ): { arrivedLabel: string | null; recalculated: boolean } {
     this.ensureGraph(roadNetwork);
 
@@ -638,7 +677,7 @@ export class GpsSystem {
 
     // Cross-water Ferry routing: if the truck and final destination are on different landmasses,
     // guide the driver along local roads straight to the optimal departure Ferry terminal ramp.
-    const ferryStep = resolveCrossWaterFerryStep(truckX, truckY, dest.x, dest.y);
+    const ferryStep = resolveCrossWaterFerryStep(truckX, truckY, dest.x, dest.y, ferryBerths);
     const routeGoalX = ferryStep ? ferryStep.approachX : dest.x;
     const routeGoalY = ferryStep ? ferryStep.approachY : dest.y;
     const effectiveDest: GpsDestination = ferryStep
@@ -1831,10 +1870,9 @@ export function collectWorldPois(
   // 4b. Ro-Ro Ferry Terminals (route GPS to the landside staging apron right in front of the ramp)
   for (const berth of world.ferryBerths) {
     const spec = FERRY_TERMINAL_CATALOG[berth.terminalId];
-    const rad = (berth.angleDeg * Math.PI) / 180;
-    // Place GPS target on the landside staging apron (~460 px stern-ward from berth center)
-    const approachX = Math.round(berth.x - Math.cos(rad) * 460);
-    const approachY = Math.round(berth.y - Math.sin(rad) * 460);
+    const computed = computeFerryApproachCoords(berth);
+    const approachX = berth.approachX ?? computed.x;
+    const approachY = berth.approachY ?? computed.y;
     pois.push({
       id: `ferry:${berth.terminalId}`,
       name: spec.name,

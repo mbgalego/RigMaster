@@ -766,7 +766,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoKind: 'pallets',
     rigidCargoLabel: 'Paletes Comerciais (2 Paragens)',
     rigidPayloadDrag: 1.18,
-    requiredLicense: 'C',
+    requiredLicense: TRUCK_CATALOG.school_rigid_4x2.requiredLicense,
     requiredAxleConfig: '4x2',
     requiredCertificates: [],
     baseReputation: 340,
@@ -790,7 +790,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoKind: 'pallets',
     rigidCargoLabel: 'Encomendas Urbanas (2 Paragens)',
     rigidPayloadDrag: 1.18,
-    requiredLicense: 'C',
+    requiredLicense: TRUCK_CATALOG.school_rigid_4x2.requiredLicense,
     requiredAxleConfig: '4x2',
     requiredCertificates: [],
     baseReputation: 360,
@@ -813,7 +813,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoLabel: 'Betão Fresco C30/37 (9 m³)',
     rigidPayloadDrag: 1.36,
     strictGForceLimit: 0.62,
-    requiredLicense: 'CE',
+    requiredLicense: TRUCK_CATALOG.concrete_mixer_8x4.requiredLicense,
     requiredAxleConfig: '8x4',
     requiredCertificates: [],
     baseReputation: 520,
@@ -834,7 +834,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoLabel: 'Betão Estrutural C35/45',
     rigidPayloadDrag: 1.38,
     strictGForceLimit: 0.6,
-    requiredLicense: 'CE',
+    requiredLicense: TRUCK_CATALOG.concrete_mixer_8x4.requiredLicense,
     requiredAxleConfig: '8x4',
     requiredCertificates: [],
     baseReputation: 490,
@@ -857,7 +857,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoLabel: 'Brita & Inertes (24t)',
     rigidPayloadDrag: 1.38,
     requireReverseUnload: true,
-    requiredLicense: 'C',
+    requiredLicense: TRUCK_CATALOG.tipper_6x4.requiredLicense,
     requiredAxleConfig: '6x4',
     requiredCertificates: [],
     baseReputation: 510,
@@ -879,7 +879,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoLabel: 'Gravilha de Aterro (22t)',
     rigidPayloadDrag: 1.34,
     requireReverseUnload: true,
-    requiredLicense: 'C',
+    requiredLicense: TRUCK_CATALOG.tipper_6x4.requiredLicense,
     requiredAxleConfig: '6x4',
     requiredCertificates: [],
     baseReputation: 430,
@@ -902,7 +902,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoLabel: 'Gerador Marítimo 14t',
     rigidPayloadDrag: 1.28,
     strictGForceLimit: 0.65,
-    requiredLicense: 'C',
+    requiredLicense: TRUCK_CATALOG.flatbed_crane_6x2.requiredLicense,
     requiredAxleConfig: '6x2',
     requiredCertificates: [],
     baseReputation: 460,
@@ -923,7 +923,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoLabel: 'Transformador Eólico 16t',
     rigidPayloadDrag: 1.32,
     strictGForceLimit: 0.62,
-    requiredLicense: 'C',
+    requiredLicense: TRUCK_CATALOG.flatbed_crane_6x2.requiredLicense,
     requiredAxleConfig: '6x2',
     requiredCertificates: [],
     baseReputation: 540,
@@ -946,7 +946,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoKind: 'expedition',
     rigidCargoLabel: 'Módulos de Expedição 8×8',
     rigidPayloadDrag: 1.4,
-    requiredLicense: 'CE',
+    requiredLicense: TRUCK_CATALOG.tatra_phoenix_8x8.requiredLicense,
     requiredAxleConfig: '8x4',
     requiredCertificates: [],
     baseReputation: 640,
@@ -968,7 +968,7 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     rigidCargoKind: 'expedition',
     rigidCargoLabel: 'Equipamento de Apoio Pesado',
     rigidPayloadDrag: 1.36,
-    requiredLicense: 'CE',
+    requiredLicense: TRUCK_CATALOG.tatra_phoenix_8x8.requiredLicense,
     requiredAxleConfig: '8x4',
     requiredCertificates: [],
     baseReputation: 560,
@@ -1002,10 +1002,131 @@ interface IslandMetaInfo {
   }>;
 }
 
-const HUB_SHORT_NAMES: Record<string, string> = islandMissionProfilesData.hubShortNames;
+const VALID_PROFILE_LICENSES = new Set<string>(['C', 'CE', 'H', 'X']);
+const VALID_PROFILE_AXLES = new Set<string>(['4x2', '6x4', '8x4']);
+const VALID_PROFILE_TRAILERS = new Set<string>([
+  'standard',
+  'reefer',
+  'container',
+  'long_cargo',
+  'flatbed_heavy',
+  'timber',
+  'tanker_milk',
+  'tanker_fuel',
+  'tanker_hazmat',
+  'fragile_glass',
+  'bitrem_lead',
+  'bitrem_tanker_lead',
+]);
+
+export interface IslandMissionProfilesJson {
+  hubShortNames: Record<string, string>;
+  islandMissionProfiles: Record<IslandHubId, IslandMetaInfo>;
+}
+
+/**
+ * Runtime schema validator for `islandMissionProfiles.json` so malformed edits fail
+ * immediately with a descriptive error rather than silently generating broken missions.
+ */
+export function validateIslandMissionProfiles(
+  raw: unknown,
+  hubDockCounts?: Partial<Record<string, number>>,
+): IslandMissionProfilesJson {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('[MissionSystem] islandMissionProfiles.json must be a JSON object.');
+  }
+  const root = raw as Record<string, unknown>;
+  if (!root.hubShortNames || typeof root.hubShortNames !== 'object' || Array.isArray(root.hubShortNames)) {
+    throw new Error('[MissionSystem] islandMissionProfiles.json is missing a valid "hubShortNames" map.');
+  }
+  const hubNames = root.hubShortNames as Record<string, unknown>;
+  for (const hubId of [...MAINLAND_HUB_IDS, ...ISLAND_HUB_IDS]) {
+    if (typeof hubNames[hubId] !== 'string' || !hubNames[hubId].trim()) {
+      throw new Error(`[MissionSystem] hubShortNames missing non-empty name for hub "${hubId}".`);
+    }
+  }
+
+  if (
+    !root.islandMissionProfiles ||
+    typeof root.islandMissionProfiles !== 'object' ||
+    Array.isArray(root.islandMissionProfiles)
+  ) {
+    throw new Error('[MissionSystem] islandMissionProfiles.json is missing "islandMissionProfiles".');
+  }
+  const profiles = root.islandMissionProfiles as Record<string, unknown>;
+
+  for (const islandId of ISLAND_HUB_IDS) {
+    const p = profiles[islandId] as Record<string, unknown> | undefined;
+    if (!p || typeof p !== 'object') {
+      throw new Error(`[MissionSystem] Missing island profile for "${islandId}".`);
+    }
+    for (const strKey of ['shortName', 'articleTo', 'articleFrom', 'biomeNote'] as const) {
+      if (typeof p[strKey] !== 'string' || !(p[strKey] as string).trim()) {
+        throw new Error(`[MissionSystem] Island "${islandId}" has invalid "${strKey}".`);
+      }
+    }
+    if (typeof p.offroad !== 'boolean') {
+      throw new Error(`[MissionSystem] Island "${islandId}" field "offroad" must be boolean.`);
+    }
+    if (typeof p.baseTimeBonus !== 'number' || !Number.isFinite(p.baseTimeBonus)) {
+      throw new Error(`[MissionSystem] Island "${islandId}" field "baseTimeBonus" must be a finite number.`);
+    }
+    if (typeof p.repBonus !== 'number' || !Number.isFinite(p.repBonus)) {
+      throw new Error(`[MissionSystem] Island "${islandId}" field "repBonus" must be a finite number.`);
+    }
+    if (!Array.isArray(p.cargoFlavors) || p.cargoFlavors.length !== 5) {
+      throw new Error(`[MissionSystem] Island "${islandId}" must define exactly 5 cargoFlavors.`);
+    }
+
+    const dockLimit = hubDockCounts?.[islandId];
+    p.cargoFlavors.forEach((rawFlavor, idx) => {
+      if (!rawFlavor || typeof rawFlavor !== 'object') {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] must be an object.`);
+      }
+      const f = rawFlavor as Record<string, unknown>;
+      for (const sKey of ['suffix', 'titlePrefix', 'descCargo'] as const) {
+        if (typeof f[sKey] !== 'string' || !(f[sKey] as string).trim()) {
+          throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] missing "${sKey}".`);
+        }
+      }
+      if (typeof f.trailerType !== 'string' || !VALID_PROFILE_TRAILERS.has(f.trailerType)) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] has invalid trailerType "${String(f.trailerType)}".`);
+      }
+      if (typeof f.requiredLicense !== 'string' || !VALID_PROFILE_LICENSES.has(f.requiredLicense)) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] has invalid requiredLicense "${String(f.requiredLicense)}".`);
+      }
+      if (typeof f.requiredAxleConfig !== 'string' || !VALID_PROFILE_AXLES.has(f.requiredAxleConfig)) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] has invalid requiredAxleConfig "${String(f.requiredAxleConfig)}".`);
+      }
+      if (!Array.isArray(f.requiredCertificates) || !f.requiredCertificates.every((c) => typeof c === 'string')) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] field "requiredCertificates" must be string[].`);
+      }
+      if (typeof f.dockIndex !== 'number' || !Number.isInteger(f.dockIndex) || f.dockIndex < 0) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] has invalid dockIndex "${String(f.dockIndex)}".`);
+      }
+      if (typeof dockLimit === 'number' && f.dockIndex >= dockLimit) {
+        throw new Error(
+          `[MissionSystem] ${islandId}.cargoFlavors[${idx}] dockIndex=${f.dockIndex} exceeds available docks (${dockLimit}).`,
+        );
+      }
+      if (typeof f.baseRep !== 'number' || !Number.isFinite(f.baseRep) || f.baseRep <= 0) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] has invalid baseRep.`);
+      }
+      if (typeof f.timeSec !== 'number' || !Number.isFinite(f.timeSec) || f.timeSec <= 0) {
+        throw new Error(`[MissionSystem] ${islandId}.cargoFlavors[${idx}] has invalid timeSec.`);
+      }
+    });
+  }
+
+  return root as unknown as IslandMissionProfilesJson;
+}
+
+const VALIDATED_ISLAND_PROFILES = validateIslandMissionProfiles(islandMissionProfilesData);
+
+const HUB_SHORT_NAMES: Record<string, string> = VALIDATED_ISLAND_PROFILES.hubShortNames;
 
 const ISLAND_MISSION_PROFILES: Record<IslandHubId, IslandMetaInfo> =
-  islandMissionProfilesData.islandMissionProfiles as Record<IslandHubId, IslandMetaInfo>;
+  VALIDATED_ISLAND_PROFILES.islandMissionProfiles;
 
 function buildArchipelagoIslandMissions(): MissionTemplate[] {
   const generated: MissionTemplate[] = [];

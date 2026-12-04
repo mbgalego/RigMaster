@@ -389,6 +389,16 @@ export class LicenseSystem {
     this.notify();
   }
 
+  /** Test helper: resets unlocked license set deterministically without mutating other systems. */
+  public resetLicensesForTests(unlockedIds: ReadonlyArray<LicenseId> = ['C']) {
+    const keep = new Set<LicenseId>(unlockedIds);
+    (Object.keys(this.licenses) as LicenseId[]).forEach((id) => {
+      this.licenses[id].unlocked = keep.has(id);
+    });
+    this.saveProgress();
+    this.notify();
+  }
+
   public subscribe(listener: () => void): () => void {
     this.listeners.push(listener);
     return () => {

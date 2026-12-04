@@ -17,6 +17,7 @@ import {
 } from '../systems/SpriteStylePresets';
 import {
   FERRY_TERMINAL_CATALOG,
+  computeFerryApproachCoords,
   isFerryTerminalId,
   type FerryBerthZone,
 } from '../systems/FerrySystem';
@@ -1199,6 +1200,10 @@ export class WorldObjects {
       const rawId = o.params?.terminalId;
       const terminalId = isFerryTerminalId(rawId) ? rawId : 'shipyard_north';
       const spec = FERRY_TERMINAL_CATALOG[terminalId];
+      const angleDeg = Phaser.Math.RadToDeg(o.angle);
+      const computedApproach = computeFerryApproachCoords({ x: o.x, y: o.y, angleDeg });
+      const rawAx = Number(o.params?.approachX);
+      const rawAy = Number(o.params?.approachY);
       zones.push({
         objectId: o.id,
         terminalId,
@@ -1208,7 +1213,9 @@ export class WorldObjects {
         y: o.y,
         w: o.w,
         h: o.h,
-        angleDeg: Phaser.Math.RadToDeg(o.angle),
+        angleDeg,
+        approachX: Number.isFinite(rawAx) ? Math.round(rawAx) : computedApproach.x,
+        approachY: Number.isFinite(rawAy) ? Math.round(rawAy) : computedApproach.y,
       });
     };
 

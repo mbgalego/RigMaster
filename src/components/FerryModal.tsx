@@ -1,6 +1,7 @@
 import React from 'react';
 import { Anchor, ArrowRight, CheckCircle2, Clock, Compass, Ship, Waves, X } from 'lucide-react';
 import {
+  FERRY_BOARDING_CONFIG,
   formatCrossingDuration,
   type FerryRouteOption,
   type FerryTerminalId,
@@ -35,11 +36,19 @@ export const FerryModal: React.FC<FerryModalProps> = ({
 }) => {
   if (!open || !info) return null;
 
+  const { leadTrailer, pupTrailer } = FERRY_BOARDING_CONFIG.fareSurchargesEur;
+  const bitremSurcharge = leadTrailer + pupTrailer;
   const rigLabel = info.hasPupTrailer
-    ? 'Bitrem B-Double (+120 € convés longo)'
+    ? info.isSandbox
+      ? 'Bitrem B-Double (convés longo)'
+      : `Bitrem B-Double (+${bitremSurcharge} € convés longo)`
     : info.hasTrailer
-      ? 'Camião + Semirreboque (+65 €)'
-      : 'Trator / Rígido Solo (tarifa base)';
+      ? info.isSandbox
+        ? 'Camião + Semirreboque'
+        : `Camião + Semirreboque (+${leadTrailer} €)`
+      : info.isSandbox
+        ? 'Trator / Rígido Solo'
+        : 'Trator / Rígido Solo (tarifa base)';
 
   return (
     <div
