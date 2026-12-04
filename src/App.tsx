@@ -109,9 +109,6 @@ import {
   Map as MapIcon,
   FlaskConical,
   Cloud,
-  CloudLightning,
-  CloudRain,
-  CloudFog,
   Paintbrush,
   Eraser,
   Waves,
@@ -121,8 +118,6 @@ import {
   Palette,
   Sparkles,
   Dices,
-  Globe,
-  Settings,
 } from 'lucide-react';
 
 export default function App() {
@@ -134,12 +129,6 @@ export default function App() {
   const [debugWireframe, setDebugWireframe] = useState<boolean>(false);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(true);
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
-  const [menuExpandedSections, setMenuExpandedSections] = useState<Record<string, boolean>>({
-    settings: true,
-    time: true,
-    world: true,
-    tools: true,
-  });
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [cameraZoom, setCameraZoom] = useState<number>(1.0);
   const lastZoomRef = useRef<number>(1.0);
@@ -1126,575 +1115,208 @@ export default function App() {
             {isMenuOpen && (
               <div
                 data-testid="hud-menu-dropdown"
-                className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain touch-pan-y bg-slate-950 border border-cyan-500/50 rounded-xl shadow-2xl p-2.5 z-50 text-xs flex flex-col gap-2 backdrop-blur-xl"
+                className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain touch-pan-y bg-slate-950 border border-cyan-500/50 rounded-xl shadow-2xl p-2.5 z-50 text-xs flex flex-col gap-2.5 backdrop-blur-xl"
               >
-                {/* Helper: Foldable Section */}
-                {(() => {
-                  const toggleSection = (key: string) => setMenuExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
-                  const Section = ({
-                    key,
-                    title,
-                    icon,
-                    iconColor,
-                    children,
-                    showInCareer = true,
-                    showInSandbox = true,
-                    initiallyExpanded = true,
-                  }: {
-                    key: string;
-                    title: string;
-                    icon: React.ReactNode;
-                    iconColor: string;
-                    children: React.ReactNode;
-                    showInCareer?: boolean;
-                    showInSandbox?: boolean;
-                    initiallyExpanded?: boolean;
-                  }) => {
-                    const isSandbox = telemetry.gameMode === 'sandbox';
-                    const isCareer = !isSandbox;
-                    if (isCareer && !showInCareer) return null;
-                    if (isSandbox && !showInSandbox) return null;
-                    const expanded = menuExpandedSections[key] ?? initiallyExpanded;
-                    return (
-                      <div className="flex flex-col gap-1">
-                        <button
-                          type="button"
-                          onClick={() => toggleSection(key)}
-                          className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800/80 hover:border-cyan-500/50 transition-colors w-full text-left"
-                          aria-expanded={expanded}
-                        >
-                          <span className={`text-${iconColor} shrink-0`}>{icon}</span>
-                          <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-white flex-1 truncate">{title}</span>
-                          <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                        </button>
-                        {expanded && (
-                          <div className="ml-6 mt-1 space-y-1 border-l border-slate-800/50 pl-2">
-                            {children}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  };
+                {/* 1. Mode Selector (Career vs Sandbox) */}
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
+                    Modo de Jogo
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 p-1 mt-1 bg-slate-900 rounded-lg border border-slate-800">
+                    <button
+                      type="button"
+                      data-testid="btn-mode-career"
+                      onClick={() => handleSetGameMode('career')}
+                      className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        telemetry.gameMode === 'career'
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Carreira
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-mode-sandbox"
+                      onClick={() => handleSetGameMode('sandbox')}
+                      className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
+                        telemetry.gameMode === 'sandbox'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <FlaskConical className="w-3 h-3" />
+                      Sandbox
+                    </button>
+                  </div>
+                </div>
 
-                  return (
-                    <>
-                      {/* 1. Mode Selector (Always visible, not foldable) */}
-                      <div className="mb-1">
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
-                          Modo de Jogo
-                        </div>
-                        <div className="grid grid-cols-2 gap-1 p-1 mt-1 bg-slate-900 rounded-lg border border-slate-800">
+                <div className="h-px bg-slate-800" />
+
+                {/* 2. Vehicles (Direct spawn available in Sandbox only) */}
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold flex items-center justify-between">
+                    <span>Tipologia de Veículo & Carga</span>
+                    {telemetry.gameMode !== 'sandbox' && (
+                      <span className="text-[9px] text-amber-400/90 font-normal">SANDBOX</span>
+                    )}
+                  </div>
+                  {telemetry.gameMode === 'sandbox' ? (
+                    <div className="flex flex-col gap-0.5 mt-1">
+                      {([
+                        { id: 'solo', name: telemetry.isRigidTruck ? `${telemetry.activeTruckName} (Solo)` : 'Solo (Sem Atrelado)', badge: 'SOLO', req: 'C' },
+                        { id: 'standard', name: 'Standard 13.6m', badge: 'C', req: 'C' },
+                        { id: 'reefer', name: 'Frigorífico 13.6m', badge: 'C', req: 'C' },
+                        { id: 'container', name: 'Porta-Contentores ISO 40ft', badge: 'C', req: 'C' },
+                        { id: 'tanker_milk', name: 'Cisterna Leite / Alimentar', badge: 'C', req: 'C' },
+                        { id: 'long_cargo', name: 'Pá Eólica 62m', badge: 'C+E', req: 'CE' },
+                        { id: 'flatbed_heavy', name: 'Prancha Pesada / Escavadora', badge: 'C+E', req: 'CE' },
+                        { id: 'timber', name: 'Florestal / Toros de Madeira', badge: 'C+E', req: 'CE' },
+                        { id: 'tanker_fuel', name: 'Cisterna Petróleo / Combustível', badge: 'C+E', req: 'CE' },
+                        { id: 'bitrem', name: 'Bitrem B-Double Standard', badge: 'H', req: 'H' },
+                        { id: 'bitrem_tanker', name: 'Bitrem Cisterna Combustível', badge: 'H', req: 'H' },
+                        { id: 'fragile_glass', name: 'Vidro Óptico Especial', badge: 'X', req: 'X' },
+                        { id: 'tanker_hazmat', name: 'Cisterna Líquidos Perigosos ADR', badge: 'X', req: 'X' },
+                      ] as Array<{ id: VehicleConfigType; name: string; badge: string; req: LicenseId }>).map((v) => {
+                        const unlocked = v.req === 'C' || (licenses.find((l) => l.id === v.req)?.unlocked ?? false);
+                        const lockedByExam = Boolean(activeExam?.active);
+                        const lockedByRigid = telemetry.isRigidTruck && v.id !== 'solo';
+                        const previewUrl =
+                          v.id === 'solo'
+                            ? SpriteRegistry.getTruckMenuPreview(telemetry.activeTruckType).url
+                            : SpriteRegistry.getTrailerMenuPreview(
+                                v.id === 'bitrem'
+                                  ? 'bitrem_lead'
+                                  : v.id === 'bitrem_tanker'
+                                    ? 'bitrem_tanker_lead'
+                                    : (v.id as TrailerType),
+                              );
+                        return (
                           <button
-                            type="button"
-                            data-testid="btn-mode-career"
-                            onClick={() => handleSetGameMode('career')}
-                            className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                              telemetry.gameMode === 'career'
-                                ? 'bg-cyan-500 text-slate-950'
-                                : 'text-slate-300 hover:text-white'
+                            key={v.id}
+                            disabled={lockedByRigid}
+                            onClick={() => {
+                              handleSelectVehicle(v.id);
+                              setIsMenuOpen(false);
+                            }}
+                            title={
+                              lockedByRigid
+                                ? 'Camião rígido não possui quinta-roda para semi-reboques'
+                                : lockedByExam
+                                  ? 'Troca de veículo bloqueada durante exame ativo'
+                                  : undefined
+                            }
+                            className={`text-left px-2 py-1 rounded flex items-center justify-between gap-2 transition ${
+                              vehicleConfig === v.id && !lockedByRigid
+                                ? 'bg-cyan-500 text-black font-bold'
+                                : lockedByExam || lockedByRigid
+                                  ? 'text-slate-600 opacity-50 cursor-not-allowed'
+                                  : unlocked
+                                    ? 'text-slate-300 hover:bg-slate-900'
+                                    : 'text-slate-500 hover:bg-slate-900/70'
                             }`}
                           >
-                            Carreira
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="btn-mode-sandbox"
-                            onClick={() => handleSetGameMode('sandbox')}
-                            className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
-                              telemetry.gameMode === 'sandbox'
-                                ? 'bg-amber-400 text-slate-950'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                          >
-                            <FlaskConical className="w-3 h-3" />
-                            Sandbox
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="h-px bg-slate-800 my-1" />
-
-                      {/* 2. Vehicle Type (Sandbox only — completely hidden in Career) */}
-                      {telemetry.gameMode === 'sandbox' && (
-                        <div className="mb-1">
-                          <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold">
-                            Tipologia de Veículo & Carga
-                          </div>
-                          <div className="flex flex-col gap-0.5 mt-1">
-                            {([
-                              { id: 'solo', name: telemetry.isRigidTruck ? `${telemetry.activeTruckName} (Solo)` : 'Solo (Sem Atrelado)', badge: 'SOLO', req: 'C' },
-                              { id: 'standard', name: 'Standard 13.6m', badge: 'C', req: 'C' },
-                              { id: 'reefer', name: 'Frigorífico 13.6m', badge: 'C', req: 'C' },
-                              { id: 'container', name: 'Porta-Contentores ISO 40ft', badge: 'C', req: 'C' },
-                              { id: 'tanker_milk', name: 'Cisterna Leite / Alimentar', badge: 'C', req: 'C' },
-                              { id: 'long_cargo', name: 'Pá Eólica 62m', badge: 'C+E', req: 'CE' },
-                              { id: 'flatbed_heavy', name: 'Prancha Pesada / Escavadora', badge: 'C+E', req: 'CE' },
-                              { id: 'timber', name: 'Florestal / Toros de Madeira', badge: 'C+E', req: 'CE' },
-                              { id: 'tanker_fuel', name: 'Cisterna Petróleo / Combustível', badge: 'C+E', req: 'CE' },
-                              { id: 'bitrem', name: 'Bitrem B-Double Standard', badge: 'H', req: 'H' },
-                              { id: 'bitrem_tanker', name: 'Bitrem Cisterna Combustível', badge: 'H', req: 'H' },
-                              { id: 'fragile_glass', name: 'Vidro Óptico Especial', badge: 'X', req: 'X' },
-                              { id: 'tanker_hazmat', name: 'Cisterna Líquidos Perigosos ADR', badge: 'X', req: 'X' },
-                            ] as Array<{ id: VehicleConfigType; name: string; badge: string; req: LicenseId }>).map((v) => {
-                              const unlocked = v.req === 'C' || (licenses.find((l) => l.id === v.req)?.unlocked ?? false);
-                              const lockedByExam = Boolean(activeExam?.active);
-                              const lockedByRigid = telemetry.isRigidTruck && v.id !== 'solo';
-                              const previewUrl =
-                                v.id === 'solo'
-                                  ? SpriteRegistry.getTruckMenuPreview(telemetry.activeTruckType).url
-                                  : SpriteRegistry.getTrailerMenuPreview(
-                                      v.id === 'bitrem'
-                                        ? 'bitrem_lead'
-                                        : v.id === 'bitrem_tanker'
-                                          ? 'bitrem_tanker_lead'
-                                          : (v.id as TrailerType),
-                                    );
-                              return (
-                                <button
-                                  key={v.id}
-                                  disabled={lockedByRigid}
-                                  onClick={() => {
-                                    handleSelectVehicle(v.id);
-                                    setIsMenuOpen(false);
-                                  }}
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-12 h-6 rounded px-1 py-0.5 flex items-center justify-center shrink-0 ${
+                                  vehicleConfig === v.id && !lockedByRigid ? 'bg-slate-950/25' : 'bg-slate-900/90 border border-slate-800/80'
+                                }`}
+                              >
+                                <img
+                                  src={previewUrl}
+                                  alt=""
+                                  aria-hidden="true"
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  className="max-w-full max-h-full object-contain"
+                                />
+                              </span>
+                              <span className="truncate">{v.name}</span>
+                            </span>
+                            <span className="flex items-center gap-1 ml-1 shrink-0">
+                              {(!unlocked || lockedByExam || lockedByRigid) && (
+                                <span
+                                  className="text-[9px]"
                                   title={
                                     lockedByRigid
-                                      ? 'Camião rígido não possui quinta-roda para semi-reboques'
+                                      ? 'Incompatível com camião rígido'
                                       : lockedByExam
-                                        ? 'Troca de veículo bloqueada durante exame ativo'
-                                        : undefined
+                                        ? 'Bloqueado durante exame ativo'
+                                        : `Requer licença ${v.badge}`
                                   }
-                                  className={`text-left px-2 py-1 rounded flex items-center justify-between gap-2 transition ${
-                                    vehicleConfig === v.id && !lockedByRigid
-                                      ? 'bg-cyan-500 text-black font-bold'
-                                      : lockedByExam || lockedByRigid
-                                        ? 'text-slate-600 opacity-50 cursor-not-allowed'
-                                        : unlocked
-                                          ? 'text-slate-300 hover:bg-slate-900'
-                                          : 'text-slate-500 hover:bg-slate-900/70'
-                                  }`}
                                 >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className={`w-12 h-6 rounded px-1 py-0.5 flex items-center justify-center shrink-0 ${
-                                        vehicleConfig === v.id && !lockedByRigid ? 'bg-slate-950/25' : 'bg-slate-900/90 border border-slate-800/80'
-                                      }`}
-                                    >
-                                      <img
-                                        src={previewUrl}
-                                        alt=""
-                                        aria-hidden="true"
-                                        referrerPolicy="no-referrer"
-                                        loading="lazy"
-                                        className="max-w-full max-h-full object-contain"
-                                      />
-                                    </span>
-                                    <span className="truncate">{v.name}</span>
-                                  </span>
-                                  <span className="flex items-center gap-1 ml-1 shrink-0">
-                                    {(!unlocked || lockedByExam || lockedByRigid) && (
-                                      <span
-                                        className="text-[9px]"
-                                        title={
-                                          lockedByRigid
-                                            ? 'Incompatível com camião rígido'
-                                            : lockedByExam
-                                              ? 'Bloqueado durante exame ativo'
-                                              : `Requer licença ${v.badge}`
-                                        }
-                                      >
-                                        🔒
-                                      </span>
-                                    )}
-                                    <span className="text-[9px] font-mono px-1 rounded bg-black/40 text-white">{v.badge}</span>
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="h-px bg-slate-800 my-1" />
-
-                      {/* 3. Progressão, Frota & Oficina (Always visible) */}
-                      <div>
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
-                          Progressão, Frota & Oficina
-                        </div>
-                        <div className="flex flex-col gap-0.5 mt-1">
-                          {telemetry.gameMode === 'sandbox' && (
-                            <button
-                              type="button"
-                              data-testid="btn-open-missions"
-                              onClick={() => {
-                                setMissionsDispatchHubId(null);
-                                setShowMissionsModal(true);
-                                setIsMenuOpen(false);
-                              }}
-                              className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
-                            >
-                              <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
-                              <span>Missões & Certificados</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            data-testid="btn-open-fleet"
-                            onClick={() => {
-                              setShowFleetModal(true);
-                              setIsMenuOpen(false);
-                            }}
-                            className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
-                          >
-                            <Truck className="w-4 h-4 text-cyan-400 shrink-0" />
-                            <span>Frota & Camiões ({telemetry.activeTruckName})</span>
+                                  🔒
+                                </span>
+                              )}
+                              <span className="text-[9px] font-mono px-1 rounded bg-black/40 text-white">{v.badge}</span>
+                            </span>
                           </button>
-                          <button
-                            type="button"
-                            data-testid="btn-open-workshop"
-                            onClick={() => {
-                              const hasAnyDamage =
-                                telemetry.truckHealth < 100 ||
-                                telemetry.truckWear.engine < 99.5 ||
-                                telemetry.truckWear.brakes < 99.5 ||
-                                telemetry.truckWear.tires < 99.5 ||
-                                (telemetry.hasCoupledTrailer && telemetry.trailerHealth < 100);
-                              setWorkshopInitialTab(hasAnyDamage ? 'repairs' : 'upgrades');
-                              setShowWorkshopModal(true);
-                              setIsMenuOpen(false);
-                            }}
-                            className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
-                          >
-                            <Wrench className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>Oficina (Reparações & Melhorias)</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="btn-open-worldmap"
-                            onClick={() => {
-                              setMapFocusTruckId(null);
-                              setMapInitialPoiFilter('all');
-                              setShowWorldMapModal(true);
-                              setIsMenuOpen(false);
-                            }}
-                            className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
-                          >
-                            <MapIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                            <span>Mapa Estratégico &amp; GPS (M)</span>
-                          </button>
-                          {telemetry.gameMode === 'sandbox' && (
-                            <button
-                              onClick={() => {
-                                setShowLicenseModal(true);
-                                setIsMenuOpen(false);
-                              }}
-                              className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                            >
-                              <Award className="w-4 h-4 text-cyan-400 shrink-0" />
-                              <span>Exames de Licença (C, C+E, H, X)</span>
-                            </button>
-                          )}
-                          <button
-                            onClick={() => {
-                              setShowGarageModal(true);
-                              setIsMenuOpen(false);
-                            }}
-                            className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                          >
-                            <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
-                            <span>Garagens & Hubs Regionais</span>
-                          </button>
-                        </div>
-                      </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="career-tipologia-notice"
+                      className="mt-1 mx-1 px-2.5 py-2 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 leading-snug"
+                    >
+                      Na Carreira os atrelados são acoplados fisicamente nos parques ou missões. Troca direta disponível no modo <span className="text-amber-300 font-semibold">Sandbox</span>.
+                    </div>
+                  )}
+                </div>
 
-                      <div className="h-px bg-slate-800 my-1" />
+                <div className="h-px bg-slate-800" />
 
-                      {/* 4. Definições (Settings) — FOLDABLE, contains Weather, Time, Import/Export, Restore, Hitbox */}
-                      <Section
-                        key="settings"
-                        title="Definições"
-                        icon={<Settings className="w-3.5 h-3.5" />}
-                        iconColor="cyan-400"
-                        initiallyExpanded={true}
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
+                    Progressão, Frota & Oficina
+                  </div>
+                  <div className="flex flex-col gap-0.5 mt-1">
+                    {telemetry.gameMode === 'sandbox' && (
+                      <button
+                        type="button"
+                        data-testid="btn-open-missions"
+                        onClick={() => {
+                          setMissionsDispatchHubId(null);
+                          setShowMissionsModal(true);
+                          setIsMenuOpen(false);
+                        }}
+                        className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
                       >
-                        {/* Weather (Sandbox only) */}
-                        {telemetry.gameMode === 'sandbox' && (
-                          <div className="space-y-2">
-                            <div className="text-[10px] font-mono uppercase tracking-wider text-sky-400 px-1 py-0.5 font-bold">
-                              Meteorologia
-                            </div>
-                            <div className="flex flex-col gap-0.5">
-                              <button
-                                type="button"
-                                data-testid="btn-weather-dynamic"
-                                onClick={() => {
-                                  handleSetDynamicWeather();
-                                  setIsMenuOpen(false);
-                                }}
-                                className={`px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 ${
-                                  activeWeather === 'clear' && weatherDynamic
-                                    ? 'bg-sky-400 text-slate-950 font-bold'
-                                    : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
-                                }`}
-                              >
-                                <Cloud className="w-3 h-3" />
-                                Dinâmico
-                              </button>
-                              {(['clear', 'rain', 'storm', 'fog', 'night'] as const).map((weather) => {
-                                const unlocked = GarageSystem.getInstance().getUnlockedModifiers().includes(weather);
-                                const isActive = weather === 'clear' ? activeWeather === 'clear' && !weatherDynamic : activeWeather === weather;
-                                const Icon = weather === 'storm' ? CloudLightning : weather === 'rain' ? CloudRain : weather === 'fog' ? CloudFog : weather === 'night' ? Moon : Sun;
-                                return (
-                                  <button
-                                    key={weather}
-                                    data-testid={`btn-weather-${weather}`}
-                                    onClick={() => {
-                                      handleSetWeather(weather);
-                                      setIsMenuOpen(false);
-                                    }}
-                                    disabled={!unlocked}
-                                    title={unlocked ? undefined : 'Bloqueado: domina o Hub correspondente a 100%'}
-                                    className={`px-2 py-1 rounded text-[11px] font-semibold capitalize transition whitespace-nowrap ${
-                                      isActive
-                                        ? weather === 'storm'
-                                          ? 'bg-indigo-400 text-slate-950 font-bold'
-                                          : 'bg-cyan-500 text-black font-bold'
-                                        : unlocked
-                                          ? 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
-                                          : 'bg-slate-950 text-slate-600 border border-slate-900 cursor-not-allowed'
-                                    }`}
-                                  >
-                                    <Icon className="w-3 h-3" />
-                                    {weather === 'storm' ? 'Trovoada' : weather === 'rain' ? 'Chuva' : weather === 'fog' ? 'Nevoeiro' : weather === 'night' ? 'Noturno' : 'Limpo'}
-                                    {!unlocked && ' 🔒'}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Time Period / Hora do Dia & Iluminação (Sandbox only) */}
-                        {telemetry.gameMode === 'sandbox' && (
-                          <div className="space-y-2 pt-2 border-t border-slate-800/50">
-                            <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 px-1 py-0.5 font-bold">
-                              Hora do Dia &amp; Iluminação
-                            </div>
-                            <div className="space-y-1.5">
-                              <button
-                                type="button"
-                                data-testid="btn-time-autocycle"
-                                onClick={() => {
-                                  const garSys = GarageSystem.getInstance();
-                                  if (garSys.getActiveModifier() === 'night') garSys.setActiveModifier('clear');
-                                  TimeOfDaySystem.getInstance().setAutoCycle(!telemetry.autoTimeCycle);
-                                  setIsMenuOpen(false);
-                                }}
-                                className={`w-full px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
-                                  telemetry.autoTimeCycle
-                                    ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-bold'
-                                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
-                                }`}
-                              >
-                                <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                                <span>Ciclo Automático 24h</span>
-                                <span className="ml-auto text-[10px] font-mono">{telemetry.autoTimeCycle ? 'ON' : 'OFF'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="btn-time-realtime"
-                                onClick={() => {
-                                  const garSys = GarageSystem.getInstance();
-                                  if (telemetry.timeRealTime && garSys.getActiveModifier() === 'night') garSys.setActiveModifier('clear');
-                                  TimeOfDaySystem.getInstance().setRealTime(!telemetry.timeRealTime);
-                                  setIsMenuOpen(false);
-                                }}
-                                className={`w-full px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
-                                  telemetry.timeRealTime
-                                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
-                                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
-                                }`}
-                              >
-                                <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>Tempo Real (relógio do dispositivo)</span>
-                                <span className="ml-auto text-[10px] font-mono">{telemetry.timeRealTime ? 'ON' : 'OFF'}</span>
-                              </button>
-                              {([
-                                { id: 'dawn' as TimePeriod, label: 'Amanhecer', icon: Sunrise },
-                                { id: 'day' as TimePeriod, label: 'Dia', icon: Sun },
-                                { id: 'dusk' as TimePeriod, label: 'Entardecer', icon: Sunset },
-                                { id: 'night' as TimePeriod, label: 'Noite', icon: Moon },
-                              ]).map((p) => {
-                                const Icon = p.icon;
-                                const active = !telemetry.autoTimeCycle && !telemetry.timeRealTime && telemetry.timePeriod === p.id;
-                                return (
-                                  <button
-                                    key={p.id}
-                                    data-testid={`btn-period-${p.id}`}
-                                    onClick={() => {
-                                      const garSys = GarageSystem.getInstance();
-                                      if (p.id !== 'night' && garSys.getActiveModifier() === 'night') garSys.setActiveModifier('clear');
-                                      TimeOfDaySystem.getInstance().setPeriod(p.id);
-                                      setIsMenuOpen(false);
-                                    }}
-                                    className={`w-full px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
-                                      active
-                                        ? 'bg-amber-400 text-black font-bold border-amber-300'
-                                        : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
-                                    }`}
-                                  >
-                                    <Icon className={`w-3.5 h-3.5 ${active ? 'text-black' : 'text-amber-300'}`} />
-                                    <span>{p.label}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Importar / Exportar JSON */}
-                        <div className="pt-2 border-t border-slate-800/50">
-                          <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 px-1 py-0.5 font-bold">
-                            Mundo &amp; Dados
-                          </div>
-                          <div className="flex flex-col gap-0.5">
-                            <button
-                              onClick={() => {
-                                handleOpenExport();
-                                setIsMenuOpen(false);
-                              }}
-                              className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                            >
-                              <FileCode className="w-4 h-4 text-slate-400" />
-                              <span>Importar / Exportar JSON</span>
-                            </button>
-                            <button
-                              onClick={() => {
-                                handleReseedWorld();
-                                setIsMenuOpen(false);
-                              }}
-                              className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900"
-                            >
-                              Restaurar RigWorld Original
-                            </button>
-                            <button
-                              onClick={() => {
-                                handleToggleDebug();
-                                setIsMenuOpen(false);
-                              }}
-                              className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
-                            >
-                              <Eye className="w-4 h-4 text-slate-400" />
-                              <span>Mostrar hitbox: {debugWireframe ? 'ON' : 'OFF'} (P)</span>
-                            </button>
-                          </div>
-                        </div>
-                      </Section>
-
-                      <div className="h-px bg-slate-800 my-1" />
-
-                      {/* 5. Mundo (Foldable) — minimal, just for reference */}
-                      <Section
-                        key="world"
-                        title="Mundo"
-                        icon={<Globe className="w-3.5 h-3.5" />}
-                        iconColor="slate-400"
-                        initiallyExpanded={false}
-                      >
-                        <div className="text-[11px] text-slate-400 px-1 py-1 leading-snug">
-                          Ver Definições para opções de mundo (Importar/Exportar, Restaurar, Hitbox).
-                        </div>
-                      </Section>
-
-                      <div className="h-px bg-slate-800 my-1" />
-
-                      {/* 6. Hora do Dia & Iluminação (Foldable, Sandbox only) — renamed from "Período do Dia" */}
-                      {telemetry.gameMode === 'sandbox' && (
-                        <Section
-                          key="time"
-                          title="Hora do Dia &amp; Iluminação"
-                          icon={<Sun className="w-3.5 h-3.5" />}
-                          iconColor="amber-300"
-                          initiallyExpanded={true}
-                        >
-                          <div className="space-y-1.5">
-                            <button
-                              type="button"
-                              data-testid="btn-time-autocycle"
-                              onClick={() => {
-                                const garSys = GarageSystem.getInstance();
-                                if (garSys.getActiveModifier() === 'night') garSys.setActiveModifier('clear');
-                                TimeOfDaySystem.getInstance().setAutoCycle(!telemetry.autoTimeCycle);
-                                setIsMenuOpen(false);
-                              }}
-                              className={`w-full px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
-                                telemetry.autoTimeCycle
-                                  ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-bold'
-                                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
-                              }`}
-                            >
-                              <Clock className="w-3.5 h-3.5 text-cyan-400" />
-                              <span>Ciclo Automático 24h</span>
-                              <span className="ml-auto text-[10px] font-mono">{telemetry.autoTimeCycle ? 'ON' : 'OFF'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="btn-time-realtime"
-                              onClick={() => {
-                                const garSys = GarageSystem.getInstance();
-                                if (telemetry.timeRealTime && garSys.getActiveModifier() === 'night') garSys.setActiveModifier('clear');
-                                TimeOfDaySystem.getInstance().setRealTime(!telemetry.timeRealTime);
-                                setIsMenuOpen(false);
-                              }}
-                              className={`w-full px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
-                                telemetry.timeRealTime
-                                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
-                                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
-                              }`}
-                            >
-                              <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>Tempo Real (relógio do dispositivo)</span>
-                              <span className="ml-auto text-[10px] font-mono">{telemetry.timeRealTime ? 'ON' : 'OFF'}</span>
-                            </button>
-                            {([
-                              { id: 'dawn' as TimePeriod, label: 'Amanhecer', icon: Sunrise },
-                              { id: 'day' as TimePeriod, label: 'Dia', icon: Sun },
-                              { id: 'dusk' as TimePeriod, label: 'Entardecer', icon: Sunset },
-                              { id: 'night' as TimePeriod, label: 'Noite', icon: Moon },
-                            ]).map((p) => {
-                              const Icon = p.icon;
-                              const active = !telemetry.autoTimeCycle && !telemetry.timeRealTime && telemetry.timePeriod === p.id;
-                              return (
-                                <button
-                                  key={p.id}
-                                  data-testid={`btn-period-${p.id}`}
-                                  onClick={() => {
-                                    const garSys = GarageSystem.getInstance();
-                                    if (p.id !== 'night' && garSys.getActiveModifier() === 'night') garSys.setActiveModifier('clear');
-                                    TimeOfDaySystem.getInstance().setPeriod(p.id);
-                                    setIsMenuOpen(false);
-                                  }}
-                                  className={`w-full px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
-                                    active
-                                      ? 'bg-amber-400 text-black font-bold border-amber-300'
-                                      : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
-                                  }`}
-                                >
-                                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-black' : 'text-amber-300'}`} />
-                                  <span>{p.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </Section>
-                      )}
-
-                    </>
-                  );
-                })()}
-              </div>
-            )}
+                        <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>Missões & Certificados</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="btn-open-fleet"
+                      onClick={() => {
+                        setShowFleetModal(true);
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <Truck className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <span>Frota & Camiões ({telemetry.activeTruckName})</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-open-workshop"
+                      onClick={() => {
+                        const hasAnyDamage =
+                          telemetry.truckHealth < 100 ||
+                          telemetry.truckWear.engine < 99.5 ||
+                          telemetry.truckWear.brakes < 99.5 ||
+                          telemetry.truckWear.tires < 99.5 ||
+                          (telemetry.hasCoupledTrailer && telemetry.trailerHealth < 100);
+                        setWorkshopInitialTab(hasAnyDamage ? 'repairs' : 'upgrades');
+                        setShowWorkshopModal(true);
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <Wrench className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span>Oficina (Reparações & Melhorias)</span>
+                    </button>
                     <button
                       type="button"
                       data-testid="btn-open-worldmap"
@@ -1919,6 +1541,85 @@ export default function App() {
                 })()}
 
                 <div className="h-px bg-slate-800" />
+
+                {/* 5. Settings */}
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold">
+                    Definições
+                  </div>
+                  <div className="flex flex-col gap-0.5 mt-1">
+                    <button
+                      onClick={() => {
+                        handleToggleSound();
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      {soundEnabled ? <Volume2 className="w-4 h-4 text-cyan-400" /> : <VolumeX className="w-4 h-4 text-slate-600" />}
+                      <span>Som</span>
+                      <span className="ml-auto text-[10px]">{soundEnabled ? 'Ligado' : 'Mudo'}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowTouchControls(!showTouchControls);
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <Smartphone className="w-4 h-4 text-cyan-400" />
+                      <span>Comandos Touch no HUD</span>
+                      <span className="ml-auto text-[10px]">{showTouchControls ? 'Visíveis' : 'Ocultos'}</span>
+                    </button>
+                    <button
+                      onClick={handleCycleShadowMode}
+                      className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
+                      title="Alterna oclusão de luz 2D por raycasting (Completo, Só Faróis ou Desligado)"
+                    >
+                      <Lamp className={`w-4 h-4 ${shadowMode === 'off' ? 'text-slate-600' : 'text-amber-400'}`} />
+                      <span>Sombras 2D</span>
+                      <span className="ml-auto text-[10px]">
+                        {shadowMode === 'full' ? 'Completo' : shadowMode === 'headlights' ? 'Só Faróis' : 'Desligado'}
+                      </span>
+                    </button>
+
+                    {/* Zoom Slider (covers exceptions without wheel/pinch) */}
+                    <div className="px-2 py-1.5 rounded bg-slate-900/60 border border-slate-800/80 flex flex-col gap-1.5 mt-0.5">
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span className="flex items-center gap-1.5">
+                          <ZoomIn className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>Zoom da Câmara</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-cyan-300 font-bold">
+                          {Math.round(cameraZoom * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={isEditorMode ? 0.04 : 0.45}
+                        max={1.8}
+                        step={0.02}
+                        value={Math.max(isEditorMode ? 0.04 : 0.45, Math.min(1.8, cameraZoom))}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value);
+                          lastZoomRef.current = val;
+                          setCameraZoom(val);
+                          const scene = getMainScene();
+                          const edScene = getEditorScene();
+                          if (scene?.isEditorMode && edScene) {
+                            edScene.cameras.main.setZoom(Math.max(0.04, Math.min(1.8, val)));
+                          } else if (scene) {
+                            scene.setZoom(val);
+                          }
+                        }}
+                        className="w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </header>
 
       {/* EXAM RESULT POPUP */}
