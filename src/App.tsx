@@ -3050,6 +3050,7 @@ export default function App() {
               GarageSystem.getInstance().dominateAllHubs();
               addToast('Todos os hubs dominados — sinais néon, biomas e meteorologia desbloqueados', 'success', 2800);
             }}
+            gameMode={telemetry.gameMode}
           />
         )}
 

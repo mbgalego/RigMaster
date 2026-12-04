@@ -1,5 +1,5 @@
-import React from 'react';
-import { Cloud, MapPin, Sparkles } from 'lucide-react';
+import React, { useState } from 'react';
+import { Cloud, MapPin, Sparkles, Settings, X, Sun, CloudRain, CloudLightning, CloudFog, Moon } from 'lucide-react';
 import { GarageSystem, type HubData, type WeatherModifier } from '../systems/GarageSystem';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 
@@ -13,6 +13,7 @@ export interface GaragesModalProps {
   onSetWeather: (weather: WeatherModifier) => void;
   onContractCompleted: () => void;
   onDominateAll: () => void;
+  gameMode: 'career' | 'sandbox';
 }
 
 export const GaragesModal: React.FC<GaragesModalProps> = ({
@@ -25,7 +26,10 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
   onSetWeather,
   onContractCompleted,
   onDominateAll,
+  gameMode,
 }) => {
+  const [showSettings, setShowSettings] = useState(false);
+  const isSandbox = gameMode === 'sandbox';
   if (!open) return null;
 
   const unlockedModifiers = GarageSystem.getInstance().getUnlockedModifiers();
@@ -63,66 +67,164 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
           </button>
         </div>
 
-        {/* Weather Modifier Quick Bar */}
-        <div className="bg-slate-900/80 p-2.5 sm:p-3 rounded-xl border border-slate-800 mb-3 sm:mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-white">Modificadores de Ambiente</div>
-            <div className="text-[11px] text-slate-400">
-              Dinâmico (frentes móveis e sombras de nuvens) ou clima fixo dos hubs.
+        {/* Weather / Environment Section */}
+        <div className="bg-slate-900/80 p-2.5 sm:p-3 rounded-xl border border-slate-800 mb-3 sm:mb-4 shrink-0">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white">Ambiente & Meteorologia</div>
+              <div className="text-[11px] text-slate-400">
+                {isSandbox
+                  ? 'Gerir clima fixo, dinâmico e outras definições nas Configurações.'
+                  : 'Modo Carreira: meteorologia sempre dinâmica (frentes móveis, sombras de nuvens, rajadas).'}
+              </div>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="btn-weather-dynamic"
-              onClick={onSetDynamicWeather}
-              className={`px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold transition whitespace-nowrap flex items-center gap-1 ${
-                activeWeather === 'clear' && weatherDynamic
-                  ? 'bg-sky-400 text-slate-950 font-bold shadow-md shadow-sky-400/30'
-                  : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
-              }`}
-            >
-              <Cloud className="w-3 h-3" />
-              Dinâmico
-            </button>
-            {(['clear', 'rain', 'storm', 'fog', 'night'] as const).map((weather) => {
-              const unlocked = unlockedModifiers.includes(weather);
-              const isActive =
-                weather === 'clear'
-                  ? activeWeather === 'clear' && !weatherDynamic
-                  : activeWeather === weather;
-              return (
-                <button
-                  key={weather}
-                  data-testid={`btn-weather-${weather}`}
-                  onClick={() => onSetWeather(weather)}
-                  disabled={!unlocked}
-                  title={unlocked ? undefined : 'Bloqueado: domina o Hub correspondente a 100%'}
-                  className={`px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold capitalize transition whitespace-nowrap ${
-                    isActive
-                      ? weather === 'storm'
-                        ? 'bg-indigo-400 text-slate-950 font-bold shadow-md shadow-indigo-400/30'
-                        : 'bg-cyan-500 text-black font-bold shadow-md shadow-cyan-500/30'
-                      : unlocked
-                        ? 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
-                        : 'bg-slate-950 text-slate-600 border border-slate-900 cursor-not-allowed'
-                  }`}
+            {isSandbox ? (
+              <button
+                type="button"
+                data-testid="btn-open-settings"
+                onClick={() => setShowSettings(true)}
+                className="px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold bg-slate-950 text-cyan-300 border border-slate-700 hover:border-cyan-500 hover:text-cyan-200 transition whitespace-nowrap flex items-center gap-1"
+              >
+                <Settings className="w-3 h-3" />
+                Configurações
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <div
+                  data-testid="btn-weather-dynamic"
+                  className="px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold bg-sky-400 text-slate-950 shadow-md shadow-sky-400/30 flex items-center gap-1"
                 >
-                  {weather === 'storm'
-                    ? 'Trovoada'
-                    : weather === 'rain'
-                      ? 'Chuva'
-                      : weather === 'fog'
-                        ? 'Nevoeiro'
-                        : weather === 'night'
-                          ? 'Noturno'
-                          : 'Limpo'}
-                  {!unlocked && ' 🔒'}
-                </button>
-              );
-            })}
+                  <Cloud className="w-3 h-3" />
+                  Dinâmico
+                </div>
+              </div>
+            )}
           </div>
         </div>
+
+        {/* Settings Modal (Sandbox only) */}
+        {isSandbox && showSettings && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configurações"
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[70] flex items-center justify-center p-2 sm:p-4"
+            onClick={() => setShowSettings(false)}
+          >
+            <div
+              className="bg-slate-950 border border-cyan-500/50 max-w-md w-full rounded-xl sm:rounded-2xl shadow-2xl p-3.5 sm:p-6 flex flex-col max-h-[92dvh] overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 pb-3 sm:pb-4 mb-3 sm:mb-4 shrink-0">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <div className="p-1.5 sm:p-2 bg-cyan-500/20 text-cyan-400 rounded-lg border border-cyan-500/40 shrink-0">
+                    <Settings className="w-5 h-5 sm:w-6 sm:h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-xl font-black text-white leading-snug">Configurações</h2>
+                    <p className="text-[11px] sm:text-xs text-slate-400">Modo Sandbox — ajustes de ambiente e interface.</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowSettings(false)}
+                  aria-label="Fechar"
+                  className="text-slate-400 hover:text-white text-sm px-2 py-1 bg-slate-900 rounded shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto overscroll-contain flex-1 min-h-0 pr-0.5 sm:pr-1 space-y-4">
+                {/* Weather Modifier Section */}
+                <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-800 space-y-3">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Cloud className="w-3.5 h-3.5 text-cyan-400" />
+                    Modificador de Clima
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Escolhe um clima fixo ou deixa em Dinâmico para frentes móveis e sombras de nuvens.
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="btn-weather-dynamic"
+                      onClick={onSetDynamicWeather}
+                      className={`px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold transition whitespace-nowrap flex items-center gap-1 ${
+                        activeWeather === 'clear' && weatherDynamic
+                          ? 'bg-sky-400 text-slate-950 font-bold shadow-md shadow-sky-400/30'
+                          : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      <Cloud className="w-3 h-3" />
+                      Dinâmico
+                    </button>
+                    {(['clear', 'rain', 'storm', 'fog', 'night'] as const).map((weather) => {
+                      const unlocked = unlockedModifiers.includes(weather);
+                      const isActive =
+                        weather === 'clear'
+                          ? activeWeather === 'clear' && !weatherDynamic
+                          : activeWeather === weather;
+                      const Icon = weather === 'storm' ? CloudLightning : weather === 'rain' ? CloudRain : weather === 'fog' ? CloudFog : weather === 'night' ? Moon : Sun;
+                      return (
+                        <button
+                          key={weather}
+                          data-testid={`btn-weather-${weather}`}
+                          onClick={() => {
+                            onSetWeather(weather);
+                            setShowSettings(false);
+                          }}
+                          disabled={!unlocked}
+                          title={unlocked ? undefined : 'Bloqueado: domina o Hub correspondente a 100%'}
+                          className={`px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold capitalize transition whitespace-nowrap flex items-center gap-1 ${
+                            isActive
+                              ? weather === 'storm'
+                                ? 'bg-indigo-400 text-slate-950 font-bold shadow-md shadow-indigo-400/30'
+                                : 'bg-cyan-500 text-black font-bold shadow-md shadow-cyan-500/30'
+                              : unlocked
+                                ? 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                                : 'bg-slate-950 text-slate-600 border border-slate-900 cursor-not-allowed'
+                          }`}
+                        >
+                          <Icon className="w-3 h-3" />
+                          {weather === 'storm'
+                            ? 'Trovoada'
+                            : weather === 'rain'
+                              ? 'Chuva'
+                              : weather === 'fog'
+                                ? 'Nevoeiro'
+                                : weather === 'night'
+                                  ? 'Noturno'
+                                  : 'Limpo'}
+                          {!unlocked && ' 🔒'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Future: other sandbox settings can go here */}
+                <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-800 space-y-2">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    Outras Definições (breve)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Mute, unidades, HUD, etc. serão adicionados aqui.
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-slate-800 flex justify-end shrink-0">
+                <button
+                  onClick={() => setShowSettings(false)}
+                  className="px-4 py-1.5 rounded-lg bg-slate-950 text-cyan-300 border border-slate-700 hover:border-cyan-500 hover:text-cyan-200 font-semibold text-xs sm:text-sm transition-colors"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="overflow-y-auto overscroll-contain flex-1 min-h-0 pr-0.5 sm:pr-1">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
