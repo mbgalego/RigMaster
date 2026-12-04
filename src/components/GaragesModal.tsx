@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Cloud, MapPin, Sparkles, Settings, X, Sun, CloudRain, CloudLightning, CloudFog, Moon } from 'lucide-react';
+import { Cloud, MapPin, Sparkles, Settings, X, Sun, CloudRain, CloudLightning, CloudFog, Moon, Clock, Sunrise, Sunset } from 'lucide-react';
 import { GarageSystem, type HubData, type WeatherModifier } from '../systems/GarageSystem';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
+import { TimeOfDaySystem, type TimePeriod } from '../systems/TimeOfDaySystem';
+import type { GameTelemetry } from '../hooks/useGameTelemetry';
 
 export interface GaragesModalProps {
   open: boolean;
@@ -14,6 +16,7 @@ export interface GaragesModalProps {
   onContractCompleted: () => void;
   onDominateAll: () => void;
   gameMode: 'career' | 'sandbox';
+  telemetry: GameTelemetry;
 }
 
 export const GaragesModal: React.FC<GaragesModalProps> = ({
@@ -27,6 +30,7 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
   onContractCompleted,
   onDominateAll,
   gameMode,
+  telemetry,
 }) => {
   const [showSettings, setShowSettings] = useState(false);
   const isSandbox = gameMode === 'sandbox';
@@ -202,14 +206,85 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
                   </div>
                 </div>
 
-                {/* Future: other sandbox settings can go here */}
-                <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-800 space-y-2">
+                {/* Time Period Settings (Sandbox) */}
+                <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-800 space-y-3">
                   <div className="text-xs font-bold text-white flex items-center gap-1.5">
                     <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    Outras Definições (breve)
+                    Período do Dia
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Mute, unidades, HUD, etc. serão adicionados aqui.
+                    Define um período fixo ou deixa em Ciclo Automático 24h / Tempo Real.
+                  </div>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      data-testid="btn-time-autocycle"
+                      onClick={() => {
+                        TimeOfDaySystem.getInstance().setAutoCycle(true);
+                        setShowSettings(false);
+                      }}
+                      className={`w-full px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
+                        telemetry.autoTimeCycle
+                          ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-bold'
+                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Ciclo Automático 24h</span>
+                      <span className="ml-auto text-[10px] font-mono">
+                        {telemetry.autoTimeCycle ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-time-realtime"
+                      onClick={() => {
+                        TimeOfDaySystem.getInstance().setRealTime(!telemetry.timeRealTime);
+                        setShowSettings(false);
+                      }}
+                      className={`w-full px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
+                        telemetry.timeRealTime
+                          ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold'
+                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Tempo Real (relógio do dispositivo)</span>
+                      <span className="ml-auto text-[10px] font-mono">
+                        {telemetry.timeRealTime ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    {([
+                      { id: 'dawn' as TimePeriod, label: 'Amanhecer', icon: Sunrise },
+                      { id: 'day' as TimePeriod, label: 'Dia', icon: Sun },
+                      { id: 'dusk' as TimePeriod, label: 'Entardecer', icon: Sunset },
+                      { id: 'night' as TimePeriod, label: 'Noite', icon: Moon },
+                    ]).map((p) => {
+                      const Icon = p.icon;
+                      const active = !telemetry.autoTimeCycle && !telemetry.timeRealTime && telemetry.timePeriod === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          data-testid={`btn-period-${p.id}`}
+                          onClick={() => {
+                            const garSys = GarageSystem.getInstance();
+                            if (p.id !== 'night' && garSys.getActiveModifier() === 'night') {
+                              garSys.setActiveModifier('clear');
+                            }
+                            TimeOfDaySystem.getInstance().setPeriod(p.id);
+                            setShowSettings(false);
+                          }}
+                          className={`w-full px-2.5 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-semibold transition whitespace-nowrap flex items-center gap-1 text-left ${
+                            active
+                              ? 'bg-amber-400 text-black font-bold border-amber-300'
+                              : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-900'
+                          }`}
+                        >
+                          <Icon className={`w-3.5 h-3.5 ${active ? 'text-black' : 'text-amber-300'}`} />
+                          <span>{p.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

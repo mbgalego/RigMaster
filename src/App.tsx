@@ -1420,46 +1420,43 @@ export default function App() {
                       </div>
                       {!isSandbox && (
                         <div className="px-2 pb-1 text-[10px] text-slate-500">
-                          Modos fixos disponíveis apenas no modo Sandbox
+                          Modo Carreira: apenas ciclo automático e tempo real disponíveis
                         </div>
                       )}
-                      <div className="grid grid-cols-2 gap-1 mt-1">
-                        {([
-                          { id: 'dawn' as TimePeriod, label: 'Amanhecer', icon: Sunrise },
-                          { id: 'day' as TimePeriod, label: 'Dia', icon: Sun },
-                          { id: 'dusk' as TimePeriod, label: 'Entardecer', icon: Sunset },
-                          { id: 'night' as TimePeriod, label: 'Noite', icon: Moon },
-                        ]).map((p) => {
-                          const Icon = p.icon;
-                          const active = isSandbox && !telemetry.autoTimeCycle && !telemetry.timeRealTime && telemetry.timePeriod === p.id;
-                          return (
-                            <button
-                              key={p.id}
-                              data-testid={`btn-period-${p.id}`}
-                              disabled={!isSandbox}
-                              title={!isSandbox ? 'Disponível apenas no modo Sandbox' : undefined}
-                              onClick={() => {
-                                if (!isSandbox) return;
-                                const garSys = GarageSystem.getInstance();
-                                if (p.id !== 'night' && garSys.getActiveModifier() === 'night') {
-                                  garSys.setActiveModifier('clear');
-                                }
-                                TimeOfDaySystem.getInstance().setPeriod(p.id);
-                              }}
-                              className={`px-2 py-1.5 rounded flex items-center gap-1.5 text-[11px] transition border ${
-                                !isSandbox
-                                  ? 'bg-slate-900/40 text-slate-600 border-slate-800/60 cursor-not-allowed opacity-60'
-                                  : active
+                      {isSandbox && (
+                        <div className="grid grid-cols-2 gap-1 mt-1">
+                          {([
+                            { id: 'dawn' as TimePeriod, label: 'Amanhecer', icon: Sunrise },
+                            { id: 'day' as TimePeriod, label: 'Dia', icon: Sun },
+                            { id: 'dusk' as TimePeriod, label: 'Entardecer', icon: Sunset },
+                            { id: 'night' as TimePeriod, label: 'Noite', icon: Moon },
+                          ]).map((p) => {
+                            const Icon = p.icon;
+                            const active = !telemetry.autoTimeCycle && !telemetry.timeRealTime && telemetry.timePeriod === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                data-testid={`btn-period-${p.id}`}
+                                onClick={() => {
+                                  const garSys = GarageSystem.getInstance();
+                                  if (p.id !== 'night' && garSys.getActiveModifier() === 'night') {
+                                    garSys.setActiveModifier('clear');
+                                  }
+                                  TimeOfDaySystem.getInstance().setPeriod(p.id);
+                                }}
+                                className={`px-2 py-1.5 rounded flex items-center gap-1.5 text-[11px] transition border ${
+                                  active
                                     ? 'bg-amber-400 text-black font-bold border-amber-300'
                                     : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-900'
-                              }`}
-                            >
-                              <Icon className={`w-3.5 h-3.5 ${!isSandbox ? 'text-slate-600' : active ? 'text-black' : 'text-amber-300'}`} />
-                              <span>{p.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                                }`}
+                              >
+                                <Icon className={`w-3.5 h-3.5 ${active ? 'text-black' : 'text-amber-300'}`} />
+                                <span>{p.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       <button
                         data-testid="btn-time-autocycle"
                         onClick={() => {
@@ -3051,6 +3048,7 @@ export default function App() {
               addToast('Todos os hubs dominados — sinais néon, biomas e meteorologia desbloqueados', 'success', 2800);
             }}
             gameMode={telemetry.gameMode}
+            telemetry={telemetry}
           />
         )}
 
