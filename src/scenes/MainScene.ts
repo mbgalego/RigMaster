@@ -4491,12 +4491,7 @@ export class MainScene extends Phaser.Scene {
       // Update Active Hub Mission & render world GPS marker
       const activeMissionBefore = this.missionSystem.getActiveMission();
       if (activeMissionBefore) {
-        const td = this.garageSystem.resolveLiveDock(
-          activeMissionBefore.mission.targetHub,
-          activeMissionBefore.mission.targetDockId ?? activeMissionBefore.mission.targetDock.id,
-          activeMissionBefore.mission.targetDockIndex,
-          activeMissionBefore.mission.targetDock,
-        );
+        const td = this.resolveMissionDeliveryDock(activeMissionBefore);
         const mDock = this.checkSpecificDockAlignment(td);
         const distToDock = Phaser.Math.Distance.Between(tx, ty, td.x, td.y);
         const colDelta = Math.max(0, totalRigCollisions - this.missionCollisionTracker);
@@ -5033,6 +5028,78 @@ export class MainScene extends Phaser.Scene {
     return { inZone: false, alignmentDeg: 999 };
   }
 
+  /**
+   * Resolves the live delivery target for an active mission.
+   *
+   * Prefers a FREE universal `parking_pad` belonging to the target hub (aligned with the
+   * bay and clear of loose trailers, parked fleet trucks and the player's own rig) so the
+   * delivery zone always lines up with the painted pads and never lands on an occupied bay.
+   * Falls back to the target `dock` when the hub has no suitable free pad.
+   */
+  private resolveMissionDeliveryDock(active: ActiveMissionState): HubDockSpec {
+    const gar = this.garageSystem;
+    const liveDock = gar.resolveLiveDock(
+      active.mission.targetHub,
+      active.mission.targetDockId ?? active.mission.targetDock.id,
+      active.mission.targetDockIndex,
+      active.mission.targetDock,
+    );
+
+    const hub = gar.getHub(active.mission.targetHub);
+    const regionRadius = hub.regionRadius ?? 2400;
+    const isBitrem =
+      active.mission.trailerType === 'bitrem_lead' ||
+      active.mission.trailerType === 'bitrem_tanker_lead';
+    const neededLen = isBitrem
+      ? 340
+      : active.mission.trailerType === 'long_cargo'
+        ? 320
+        : active.mission.trailerType === 'flatbed_heavy'
+          ? 285
+          : 240;
+
+    const candidates = this.world.parkingPads
+      .map((pad) => ({
+        pad,
+        dist: Phaser.Math.Distance.Between(liveDock.x, liveDock.y, pad.x, pad.y),
+      }))
+      .filter((entry) => entry.dist <= regionRadius && entry.pad.h >= neededLen)
+      .sort((a, b) => a.dist - b.dist);
+
+    const isPadClear = (x: number, y: number): boolean => {
+      const mgr = TrailerManager.getInstance(this);
+      for (const tr of mgr.loose) {
+        if (tr === this.trailer || tr === this.pupTrailer) continue;
+        if (Phaser.Math.Distance.Between(tr.body.position.x, tr.body.position.y, x, y) < 120) {
+          return false;
+        }
+      }
+      if (this.parkedTruckManager) {
+        for (const parked of this.parkedTruckManager.getAll()) {
+          if (Phaser.Math.Distance.Between(parked.fleet.x, parked.fleet.y, x, y) < 120) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    for (const { pad } of candidates) {
+      if (!isPadClear(pad.x, pad.y)) continue;
+      return {
+        id: pad.id,
+        label: `Estacionamento ${hub.name}`,
+        x: Math.round(pad.x),
+        y: Math.round(pad.y),
+        width: Math.round(pad.w),
+        height: Math.round(pad.h),
+        requiredAngleDeg: Math.round(Phaser.Math.RadToDeg(pad.angle)),
+      };
+    }
+
+    return liveDock;
+  }
+
   /** Evaluates rig alignment against a specific hub delivery dock in its rotated local frame (supports single trailers & bitrens). */
   private checkSpecificDockAlignment(td: HubDockSpec): { inZone: boolean; alignmentDeg: number } {
     const checkBody = this.trailer?.body || this.truck.body;
@@ -5082,12 +5149,7 @@ export class MainScene extends Phaser.Scene {
 
     const tx = this.truck.body.position.x;
     const ty = this.truck.body.position.y;
-    const liveDock = this.garageSystem.resolveLiveDock(
-      active.mission.targetHub,
-      active.mission.targetDockId ?? active.mission.targetDock.id,
-      active.mission.targetDockIndex,
-      active.mission.targetDock,
-    );
+    const liveDock = this.resolveMissionDeliveryDock(active);
     const deliveryPos = {
       x: liveDock.x,
       y: liveDock.y,
@@ -5217,7 +5279,7 @@ export class MainScene extends Phaser.Scene {
         needsPupOnly,
         pickupHubName,
         targetHubName: active.mission.targetHubName,
-        targetDockLabel: active.mission.targetDock.label,
+        targetDockLabel: liveDock.label,
         pickupPos: { x: bestX, y: bestY },
         deliveryPos,
         hasWrongTrailerCoupled,
@@ -5234,7 +5296,7 @@ export class MainScene extends Phaser.Scene {
       needsPupOnly: false,
       pickupHubName: active.mission.originHubName,
       targetHubName: active.mission.targetHubName,
-      targetDockLabel: active.mission.targetDock.label,
+      targetDockLabel: liveDock.label,
       pickupPos: null,
       deliveryPos,
       hasWrongTrailerCoupled: false,
@@ -5412,12 +5474,7 @@ export class MainScene extends Phaser.Scene {
         g.lineStyle(2, 0xfef3c7, 0.5 + 0.3 * pulse);
         g.strokeCircle(target.x, target.y, 38 + 4 * pulse);
       } else {
-        const td = this.garageSystem.resolveLiveDock(
-          active.mission.targetHub,
-          active.mission.targetDockId ?? active.mission.targetDock.id,
-          active.mission.targetDockIndex,
-          active.mission.targetDock,
-        );
+        const td = this.resolveMissionDeliveryDock(active);
         const angleRad = Phaser.Math.DegToRad(td.requiredAngleDeg);
         const hw = td.width / 2;
         const hh = td.height / 2;
