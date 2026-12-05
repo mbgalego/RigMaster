@@ -398,9 +398,14 @@ function distSq(ax: number, ay: number, bx: number, by: number): number {
   return dx * dx + dy * dy;
 }
 
-/** Deterministic Catmull-Rom point evaluation matching RoadNetwork.ts. */
-function sampleRoadCenterline(road: RoadData): Array<{ x: number; y: number; w: number }> {
-  const samples = RoadNetwork.sampleRoad(road, 32);
+/** Deterministic Catmull-Rom point evaluation matching RoadNetwork.ts (with highway convergence). */
+function sampleRoadCenterline(
+  road: RoadData,
+  allRoads?: ReadonlyArray<RoadData>,
+): Array<{ x: number; y: number; w: number }> {
+  const samples = allRoads
+    ? RoadNetwork.sampleRoadWithConvergence(road, 32, allRoads)
+    : RoadNetwork.sampleRoad(road, 32);
   if (samples.length < 2) return [];
   return samples.map((s) => ({ x: s.x, y: s.y, w: s.w }));
 }
@@ -569,109 +574,264 @@ export function buildTrafficLaneGraph(
   const lanes: TrafficLane[] = [];
   const laneById = new Map<string, TrafficLane>();
 
+  const mergedEndLanes = new Set<string>();
+  const taperedStartLanes = new Set<string>();
+
   // 1. Build directed right-hand lanes for each road
   for (const road of roads) {
-    const center = sampleRoadCenterline(road);
+    const center = sampleRoadCenterline(road, roads);
     if (center.length < 2) continue;
 
     const layer: 0 | 1 = road.layer === 1 ? 1 : 0;
     const avgW = center.reduce((acc, p) => acc + p.w, 0) / center.length;
     const speedLimitPxS = defaultRoadSpeedLimit(road, avgW);
     const lanesPerDir = road.lanesPerDir ?? 1;
+    const isMultiHighway =
+      lanesPerDir >= 2 && road.surface !== 'dirt' && road.surface !== 'desert_sand';
+    const nominalFullW = Math.max(
+      center.reduce((m, p) => (p.w > m ? p.w : m), 0),
+      road.oneWay ? (lanesPerDir === 3 ? 208 : 144) : (lanesPerDir === 3 ? 336 : 240),
+    );
+    const INNER = 6;
+    const EDGE = 5;
+    const laneW = road.oneWay
+      ? Math.max(14, (nominalFullW - 2 * EDGE) / lanesPerDir)
+      : Math.max(14, (nominalFullW * 0.5 - EDGE - INNER) / lanesPerDir);
+    const usableW = (w: number) => Math.max(0, road.oneWay ? w - 2 * EDGE : w * 0.5 - EDGE - INNER);
     const dirs: Array<1 | -1> = road.oneWay ? [1] : [1, -1];
+
+    const computeOffset = (w: number, laneIdx: number): number => {
+      if (!isMultiHighway || lanesPerDir === 1) {
+        if (lanesPerDir === 1) {
+          return road.oneWay ? 0 : clamp(w * 0.25, 16, 44);
+        }
+        if (road.oneWay) {
+          const edge = Math.max(12, w * 0.5 - 5);
+          const frac = (laneIdx + 0.5) / lanesPerDir;
+          return (-1 + 2 * frac) * edge;
+        }
+        const outer = Math.max(INNER + 14, w * 0.5 - EDGE);
+        const frac = (laneIdx + 0.5) / lanesPerDir;
+        return INNER + (outer - INNER) * frac;
+      }
+      if (road.oneWay) {
+        const u = usableW(w);
+        if (laneIdx === 0 && u < 1.32 * laneW) {
+          return 0;
+        }
+        return Math.max(12, w * 0.5 - EDGE) - (laneIdx + 0.5) * laneW;
+      }
+      return INNER + (laneIdx + 0.5) * laneW;
+    };
+
+    const buildSpanLane = (
+      ordered: Array<{ x: number; y: number; w: number }>,
+      dir: 1 | -1,
+      laneIdx: number,
+      iStart: number,
+      iEnd: number,
+      spanSuffix: string,
+    ): { lane: TrafficLane; idxToS: Map<number, number> } | null => {
+      const lanePts: LanePoint[] = [];
+      const idxToS = new Map<number, number>();
+      let cumS = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (let i = iStart; i <= iEnd; i++) {
+        const prev = ordered[Math.max(0, i - 1)];
+        const curr = ordered[i];
+        const next = ordered[Math.min(ordered.length - 1, i + 1)];
+        let dx = next.x - prev.x;
+        let dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+
+        // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
+        const rx = -dy;
+        const ry = dx;
+        const laneOff = computeOffset(curr.w, laneIdx);
+        const lx = curr.x + rx * laneOff;
+        const ly = curr.y + ry * laneOff;
+
+        if (lanePts.length > 0) {
+          const prevPt = lanePts[lanePts.length - 1];
+          cumS += Math.hypot(lx - prevPt.x, ly - prevPt.y);
+        }
+        if (lx < minX) minX = lx;
+        if (ly < minY) minY = ly;
+        if (lx > maxX) maxX = lx;
+        if (ly > maxY) maxY = ly;
+
+        idxToS.set(i, cumS);
+        lanePts.push({
+          x: lx,
+          y: ly,
+          s: cumS,
+          tx: dx,
+          ty: dy,
+          angle: tangentToVehicleAngle(dx, dy),
+          w: curr.w,
+        });
+      }
+
+      if (cumS < (laneIdx > 0 ? 50 : 40) || lanePts.length < 2) return null;
+
+      // Recompute clean forward tangents from the offset polyline itself
+      for (let i = 0; i < lanePts.length; i++) {
+        const a = lanePts[Math.max(0, i - 1)];
+        const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
+        const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        lanePts[i].tx = (b.x - a.x) / d;
+        lanePts[i].ty = (b.y - a.y) / d;
+        lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
+      }
+
+      const laneSpeed = Math.round(speedLimitPxS * (1 - laneIdx * 0.08));
+      const lane: TrafficLane = {
+        id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}${laneIdx === 0 ? '' : `_L${laneIdx}`}${spanSuffix}`,
+        roadId: road.id,
+        dir,
+        layer,
+        oneWay: !!road.oneWay,
+        surface: road.surface,
+        speedLimitPxS: laneSpeed,
+        points: lanePts,
+        totalLength: cumS,
+        controls: [],
+        connections: [],
+        junctions: [],
+        minX,
+        minY,
+        maxX,
+        maxY,
+      };
+      return { lane, idxToS };
+    };
 
     for (const dir of dirs) {
       const ordered = dir === 1 ? center : [...center].reverse();
+      type BuiltSpan = {
+        lane: TrafficLane;
+        idxToS: Map<number, number>;
+        iStart: number;
+        iEnd: number;
+      };
+      const spansByIdx: BuiltSpan[][] = Array.from({ length: lanesPerDir }, () => []);
+
       for (let laneIdx = 0; laneIdx < lanesPerDir; laneIdx++) {
-        const lanePts: LanePoint[] = [];
-        let cumS = 0;
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
+        if (!isMultiHighway || laneIdx === 0) {
+          const built = buildSpanLane(ordered, dir, laneIdx, 0, ordered.length - 1, '');
+          if (built) {
+            lanes.push(built.lane);
+            laneById.set(built.lane.id, built.lane);
+            spansByIdx[laneIdx].push({
+              ...built,
+              iStart: 0,
+              iEnd: ordered.length - 1,
+            });
+          }
+          continue;
+        }
 
+        // Auxiliary lanes (L1, L2): exist only across widened carriageway spans
+        const minUsable = (laneIdx + 0.8) * laneW;
+        const activeSpans: Array<{ iStart: number; iEnd: number }> = [];
+        let runStart = -1;
         for (let i = 0; i < ordered.length; i++) {
-          const prev = ordered[Math.max(0, i - 1)];
-          const curr = ordered[i];
-          const next = ordered[Math.min(ordered.length - 1, i + 1)];
-          let dx = next.x - prev.x;
-          let dy = next.y - prev.y;
-          const len = Math.hypot(dx, dy) || 1;
-          dx /= len;
-          dy /= len;
-
-          // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
-          const rx = -dy;
-          const ry = dx;
-          let laneOff: number;
-          if (lanesPerDir === 1) {
-            laneOff = road.oneWay ? 0 : clamp(curr.w * 0.25, 16, 44);
-          } else if (road.oneWay) {
-            const edge = Math.max(12, curr.w * 0.5 - 5);
-            const frac = (laneIdx + 0.5) / lanesPerDir;
-            laneOff = (-1 + 2 * frac) * edge;
-          } else {
-            const inner = 6;
-            const outer = Math.max(inner + 14, curr.w * 0.5 - 5);
-            const frac = (laneIdx + 0.5) / lanesPerDir;
-            laneOff = inner + (outer - inner) * frac;
+          const active = usableW(ordered[i].w) >= minUsable;
+          if (active && runStart === -1) {
+            runStart = i;
+          } else if (!active && runStart !== -1) {
+            if (i - 1 - runStart >= 1) {
+              activeSpans.push({ iStart: runStart, iEnd: i - 1 });
+            }
+            runStart = -1;
           }
-          const lx = curr.x + rx * laneOff;
-          const ly = curr.y + ry * laneOff;
+        }
+        if (runStart !== -1 && ordered.length - 1 - runStart >= 1) {
+          activeSpans.push({ iStart: runStart, iEnd: ordered.length - 1 });
+        }
 
-          if (i > 0) {
-            cumS += Math.hypot(lx - lanePts[i - 1].x, ly - lanePts[i - 1].y);
-          }
-          if (lx < minX) minX = lx;
-          if (ly < minY) minY = ly;
-          if (lx > maxX) maxX = lx;
-          if (ly > maxY) maxY = ly;
-
-          lanePts.push({
-            x: lx,
-            y: ly,
-            s: cumS,
-            tx: dx,
-            ty: dy,
-            angle: tangentToVehicleAngle(dx, dy),
-            w: curr.w,
+        activeSpans.forEach((sp, sIdx) => {
+          const suffix = sIdx === 0 ? '' : `_s${sIdx}`;
+          const built = buildSpanLane(ordered, dir, laneIdx, sp.iStart, sp.iEnd, suffix);
+          if (!built) return;
+          lanes.push(built.lane);
+          laneById.set(built.lane.id, built.lane);
+          spansByIdx[laneIdx].push({
+            ...built,
+            iStart: sp.iStart,
+            iEnd: sp.iEnd,
           });
+        });
+      }
+
+      // Connect auxiliary highway lanes to their adjacent parent lane at converge/diverge tapers
+      if (isMultiHighway) {
+        for (let laneIdx = 1; laneIdx < lanesPerDir; laneIdx++) {
+          const parents = spansByIdx[laneIdx - 1];
+          for (const sub of spansByIdx[laneIdx]) {
+            const parent =
+              parents.find((p) => p.iStart <= sub.iStart && p.iEnd >= sub.iStart) ??
+              parents.find((p) => p.iStart <= sub.iEnd && p.iEnd >= sub.iEnd) ??
+              parents[0];
+            if (!parent) continue;
+
+            let divergeToS = 0;
+            if (sub.iStart > 0) {
+              taperedStartLanes.add(sub.lane.id);
+              const parentJoinS = parent.idxToS.get(sub.iStart);
+              if (parentJoinS !== undefined) {
+                const fromS = Math.max(10, parentJoinS - 65);
+                const toS = Math.min(sub.lane.totalLength * 0.35, 42);
+                divergeToS = toS;
+                const pFrom = sampleLaneAtS(parent.lane, fromS);
+                const pTo = sampleLaneAtS(sub.lane, toS);
+                const pivotX = (pFrom.x + pTo.x) * 0.5;
+                const pivotY = (pFrom.y + pTo.y) * 0.5;
+                const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+                parent.lane.connections.push({
+                  fromLaneId: parent.lane.id,
+                  fromS,
+                  toLaneId: sub.lane.id,
+                  toS,
+                  turn: 'straight',
+                  arc,
+                  arcLength: length,
+                  isMidRoad: true,
+                });
+              }
+            }
+
+            if (sub.iEnd < ordered.length - 1) {
+              mergedEndLanes.add(sub.lane.id);
+              const parentDropS = parent.idxToS.get(sub.iEnd);
+              if (parentDropS !== undefined) {
+                const fromS = Math.max(divergeToS + 6, sub.lane.totalLength - 32);
+                const toS = Math.min(parent.lane.totalLength - 15, parentDropS + 65);
+                const pFrom = sampleLaneAtS(sub.lane, fromS);
+                const pTo = sampleLaneAtS(parent.lane, toS);
+                const pivotX = (pFrom.x + pTo.x) * 0.5;
+                const pivotY = (pFrom.y + pTo.y) * 0.5;
+                const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+                sub.lane.connections.push({
+                  fromLaneId: sub.lane.id,
+                  fromS,
+                  toLaneId: parent.lane.id,
+                  toS,
+                  turn: 'straight',
+                  arc,
+                  arcLength: length,
+                  isMidRoad: false,
+                });
+              }
+            }
+          }
         }
-
-        if (cumS < 40) continue;
-
-        // Recompute clean forward tangents from the offset polyline itself
-        for (let i = 0; i < lanePts.length; i++) {
-          const a = lanePts[Math.max(0, i - 1)];
-          const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
-          const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-          lanePts[i].tx = (b.x - a.x) / d;
-          lanePts[i].ty = (b.y - a.y) / d;
-          lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
-        }
-
-        // Fast inner lane runs full highway limit; outer lanes step down slightly
-        const laneSpeed = Math.round(speedLimitPxS * (1 - laneIdx * 0.08));
-        const lane: TrafficLane = {
-          id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}${laneIdx === 0 ? '' : `_L${laneIdx}`}`,
-          roadId: road.id,
-          dir,
-          layer,
-          oneWay: !!road.oneWay,
-          surface: road.surface,
-          speedLimitPxS: laneSpeed,
-          points: lanePts,
-          totalLength: cumS,
-          controls: [],
-          connections: [],
-          junctions: [],
-          minX,
-          minY,
-          maxX,
-          maxY,
-        };
-        lanes.push(lane);
-        laneById.set(lane.id, lane);
       }
     }
   }
@@ -692,6 +852,7 @@ export function buildTrafficLaneGraph(
 
   // 2a. End-of-lane connections (same-layer junctions AND ground <-> bridge ramp portals at z≈0)
   for (const laneA of lanes) {
+    if (mergedEndLanes.has(laneA.id)) continue;
     const endPt = laneA.points[laneA.points.length - 1];
     const searchRadius = Math.max(135, endPt.w * 1.15);
     // Bridge ramp portals are welded directly to their approach roads (never 200px away across an underpass!)
@@ -728,6 +889,8 @@ export function buildTrafficLaneGraph(
 
       const proj = projectPointOntoLane(laneB, endPt.x, endPt.y);
       if (proj.dist > effectiveRadius) continue;
+      // Auxiliary lanes that spawn mid-highway should only be entered via diverge from their inner lane, not raw endpoint jumps
+      if (taperedStartLanes.has(laneB.id) && proj.s < 40) continue;
       // Must leave enough runway on laneB
       if (proj.s > laneB.totalLength - 45) continue;
 
@@ -940,7 +1103,7 @@ export function buildTrafficLaneGraph(
   // 2c. Dead-end turnaround fallback: if a lane has NO end connections, allow smooth U-turn to reverse lane
   for (const lane of lanes) {
     const hasEndConn = lane.connections.some((c) => !c.isMidRoad);
-    if (!hasEndConn && !lane.oneWay) {
+    if (!hasEndConn && !mergedEndLanes.has(lane.id) && !lane.oneWay) {
       const oppId = `${lane.roadId}:${lane.dir > 0 ? 'rev' : 'fwd'}`;
       const opp = laneById.get(oppId);
       if (opp && opp.totalLength > 60) {

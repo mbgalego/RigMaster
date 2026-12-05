@@ -4174,7 +4174,13 @@ export class MainScene extends Phaser.Scene {
         else if (reg === 16) effectiveTerrainMat = 'oasis';
       }
       const effectiveRoadSurf: RoadSurface | 'offroad' =
-        roadSurf !== null ? roadSurf : padGrip > 0 ? 'asphalt' : 'offroad';
+        roadSurf !== 'offroad'
+          ? roadSurf
+          : padGrip >= 0.8
+            ? 'asphalt'
+            : padGrip > 0
+              ? 'dirt'
+              : 'offroad';
       const effectiveGrip =
         roadSurf === 'ice'
           ? 0.18
@@ -6186,7 +6192,7 @@ export class MainScene extends Phaser.Scene {
       // 3. Centreline / multi-lane highway divider + dashed white lane markings / one-way chevrons
       const lanesPerDir = road.lanesPerDir ?? 1;
       if (lanesPerDir >= 2 && road.surface !== 'dirt' && road.surface !== 'desert_sand') {
-        this.drawMultiLaneMarkings(g, samples, lanesPerDir, Boolean(road.oneWay), vx0, vy0, vx1, vy1);
+        this.drawMultiLaneMarkings(g, samples, lanesPerDir, Boolean(road.oneWay), style.dash, vx0, vy0, vx1, vy1);
       } else if (road.oneWay) {
         this.drawDirectionChevrons(g, samples, vx0, vy0, vx1, vy1);
       } else if (style.dash !== null) {
@@ -6630,6 +6636,7 @@ export class MainScene extends Phaser.Scene {
         samples,
         lanesPerDir,
         Boolean(road.oneWay),
+        style.dash,
         vx0, vy0, vx1, vy1,
         rg !== bg ? rg : undefined,
         RAMP_PORTAL_Z,
@@ -7030,33 +7037,61 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Draws double-amber highway median dividers and dashed white multi-lane separators. */
+  /** Draws double-amber highway median dividers and dashed white multi-lane separators, adapting cleanly through 1<->2<->3 convergence tapers. */
   private drawMultiLaneMarkings(
     g: Phaser.GameObjects.Graphics,
     samples: RoadSample[],
     lanesPerDir: number,
     oneWay: boolean,
+    styleDash: number | null,
     vx0: number, vy0: number, vx1: number, vy1: number,
     lowG?: Phaser.GameObjects.Graphics,
     lowZThreshold = 0,
   ) {
+    const nominalFullW = Math.max(
+      samples.reduce((m, s) => (s.w > m ? s.w : m), 0),
+      oneWay ? (lanesPerDir === 3 ? 208 : 144) : (lanesPerDir === 3 ? 336 : 240),
+    );
+    const INNER = 6;
+    const EDGE = 5;
+
     if (!oneWay) {
-      // Median barrier strip + twin solid amber center lines
-      this.drawOffsetPathLine(g, samples, () => 0, vx0, vy0, vx1, vy1, 5.5, 0x0f172a, 0.84, lowG, lowZThreshold);
-      this.drawOffsetPathLine(g, samples, () => -4.2, vx0, vy0, vx1, vy1, 2.4, 0xfbbf24, 0.94, lowG, lowZThreshold);
-      this.drawOffsetPathLine(g, samples, () => 4.2, vx0, vy0, vx1, vy1, 2.4, 0xfbbf24, 0.94, lowG, lowZThreshold);
+      const laneW = Math.max(14, (nominalFullW * 0.5 - EDGE - INNER) / lanesPerDir);
+      const usableHalf = (w: number) => Math.max(0, w * 0.5 - EDGE - INNER);
+      const multiMedianActive = (s: RoadSample) => usableHalf(s.w) >= 1.32 * laneW;
+      const singleThroatActive = (s: RoadSample) => usableHalf(s.w) < 1.32 * laneW;
+
+      // Standard 1+1 dashed centreline inside 1-lane convergence throats
+      if (styleDash !== null) {
+        this.drawDashedOffsetLine(
+          g,
+          samples,
+          () => 0,
+          vx0, vy0, vx1, vy1,
+          5,
+          styleDash,
+          0.9,
+          MainScene.ROAD_DASH_LEN,
+          MainScene.ROAD_DASH_GAP,
+          lowG,
+          lowZThreshold,
+          singleThroatActive,
+        );
+      }
+
+      // Median barrier strip + twin solid amber center lines wherever >=2 lanes per direction open
+      this.drawOffsetPathLine(g, samples, () => 0, vx0, vy0, vx1, vy1, 5.5, 0x0f172a, 0.84, lowG, lowZThreshold, multiMedianActive);
+      this.drawOffsetPathLine(g, samples, () => -4.2, vx0, vy0, vx1, vy1, 2.4, 0xfbbf24, 0.94, lowG, lowZThreshold, multiMedianActive);
+      this.drawOffsetPathLine(g, samples, () => 4.2, vx0, vy0, vx1, vy1, 2.4, 0xfbbf24, 0.94, lowG, lowZThreshold, multiMedianActive);
 
       for (const side of [-1, 1]) {
         for (let k = 1; k < lanesPerDir; k++) {
-          const frac = k / lanesPerDir;
+          const fixedOffset = side * (INNER + k * laneW);
+          const thresholdHalf = (k + 0.34) * laneW;
           this.drawDashedOffsetLine(
             g,
             samples,
-            (w) => {
-              const inner = 6;
-              const outer = Math.max(inner + 14, w * 0.5 - 5);
-              return side * (inner + (outer - inner) * frac);
-            },
+            () => fixedOffset,
             vx0, vy0, vx1, vy1,
             2.6,
             0xf8fafc,
@@ -7065,19 +7100,19 @@ export class MainScene extends Phaser.Scene {
             24,
             lowG,
             lowZThreshold,
+            (s) => usableHalf(s.w) >= thresholdHalf,
           );
         }
       }
     } else {
+      const laneW = Math.max(14, (nominalFullW - 2 * EDGE) / lanesPerDir);
+      const usableFull = (w: number) => Math.max(0, w - 2 * EDGE);
       for (let k = 1; k < lanesPerDir; k++) {
-        const frac = k / lanesPerDir;
+        const thresholdFull = (k + 0.34) * laneW;
         this.drawDashedOffsetLine(
           g,
           samples,
-          (w) => {
-            const edge = Math.max(12, w * 0.5 - 5);
-            return (-1 + 2 * frac) * edge;
-          },
+          (w) => Math.max(12, w * 0.5 - EDGE) - k * laneW,
           vx0, vy0, vx1, vy1,
           2.6,
           0xf8fafc,
@@ -7086,6 +7121,7 @@ export class MainScene extends Phaser.Scene {
           24,
           lowG,
           lowZThreshold,
+          (s) => usableFull(s.w) >= thresholdFull,
         );
       }
       this.drawDirectionChevrons(g, samples, vx0, vy0, vx1, vy1, lowG, lowZThreshold);
@@ -7102,6 +7138,7 @@ export class MainScene extends Phaser.Scene {
     alpha: number,
     lowG?: Phaser.GameObjects.Graphics,
     lowZThreshold = 0,
+    activeFn?: (s: RoadSample) => boolean,
   ) {
     const targets = lowG && lowG !== g ? [lowG, g] : [g];
     const inView = (s: RoadSample) => s.x >= vx0 - 200 && s.x <= vx1 + 200 && s.y >= vy0 - 200 && s.y <= vy1 + 200;
@@ -7112,6 +7149,10 @@ export class MainScene extends Phaser.Scene {
       for (let i = 0; i < samples.length - 1; i++) {
         const a = samples[i], b = samples[i + 1];
         if (a.tx * b.tx + a.ty * b.ty < 0.2) {
+          if (drawing) { target.strokePath(); drawing = false; }
+          continue;
+        }
+        if (activeFn && (!activeFn(a) || !activeFn(b))) {
           if (drawing) { target.strokePath(); drawing = false; }
           continue;
         }
@@ -7148,6 +7189,7 @@ export class MainScene extends Phaser.Scene {
     dashGap: number,
     lowG?: Phaser.GameObjects.Graphics,
     lowZThreshold = 0,
+    activeFn?: (s: RoadSample) => boolean,
   ) {
     const PERIOD = dashOn + dashGap;
     g.lineStyle(lineW, color, alpha);
@@ -7158,6 +7200,7 @@ export class MainScene extends Phaser.Scene {
       const len = Math.hypot(bS.x - a.x, bS.y - a.y);
       if (len < 0.001) continue;
       if (a.tx * bS.tx + a.ty * bS.ty < 0.2) { s += len; continue; }
+      if (activeFn && (!activeFn(a) || !activeFn(bS))) { s += len; continue; }
       const offA = offsetFn(a.w);
       const offB = offsetFn(bS.w);
       const ax = a.x - a.ty * offA, ay = a.y + a.tx * offA;

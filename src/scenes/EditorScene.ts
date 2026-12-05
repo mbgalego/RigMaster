@@ -288,6 +288,7 @@ export class EditorScene extends Phaser.Scene {
     index: number | null;
     grabX: number;
     grabY: number;
+    startBounds?: { minX: number; minY: number; maxX: number; maxY: number } | null;
     pendingUndo?: { json: string; version: number; bytes: number } | null;
   } | null = null;
   private pendingRoad: {
@@ -696,6 +697,7 @@ export class EditorScene extends Phaser.Scene {
       if (this.gesture && this.gesture.toolDrag && this.editorTool === 'terrain') {
         this.finishTerrainDrag();
       }
+      const draggedRoadStartBounds = this.roadDrag?.startBounds ?? null;
       this.cancelGesture();
       this.lastSnapResult = null;
       this.isDraggingPan = false;
@@ -706,6 +708,9 @@ export class EditorScene extends Phaser.Scene {
       }
       if (this.roadDirtySinceRelease) {
         this.roadDirtySinceRelease = false;
+        if (draggedRoadStartBounds) {
+          this.invalidateTerrainRegionBounds(draggedRoadStartBounds);
+        }
         if (this.editorTool === 'road' && this.selectedRoad) {
           this.invalidateTerrainForRoad(this.selectedRoad);
         }
@@ -1272,6 +1277,7 @@ export class EditorScene extends Phaser.Scene {
         this.selectedPointIndex = wi;
         this.roadDrag = {
           road: this.selectedRoad, kind: 'width', index: wi, grabX: x, grabY: y,
+          startBounds: { ...this.roadNetwork.getRoadBounds(this.selectedRoad) },
           pendingUndo: this.captureUndoSnapshot(),
         };
         return true;
@@ -1282,6 +1288,7 @@ export class EditorScene extends Phaser.Scene {
           const hp = RoadNetwork.extendHandlePos(this.selectedRoad, which);
           if (Phaser.Math.Distance.Between(x, y, hp.x, hp.y) <= handleTol) {
             this.pushUndo();
+            const startBounds = { ...this.roadNetwork.getRoadBounds(this.selectedRoad) };
             const end = which === 'end'
               ? this.selectedRoad.points[this.selectedRoad.points.length - 1]
               : this.selectedRoad.points[0];
@@ -1291,7 +1298,7 @@ export class EditorScene extends Phaser.Scene {
             const point = { x: Math.round(hp.x), y: Math.round(hp.y), w: end?.w ?? this.newRoadWidth };
             this.roadNetwork.addPointAtEnd(this.selectedRoad.id, which, point);
             this.selectedPointIndex = idx;
-            this.roadDrag = { road: this.selectedRoad, kind: 'point', index: idx, grabX: hp.x, grabY: hp.y };
+            this.roadDrag = { road: this.selectedRoad, kind: 'point', index: idx, grabX: hp.x, grabY: hp.y, startBounds };
             this.roadDirtySinceRelease = true;
             return true;
           }
@@ -1303,6 +1310,7 @@ export class EditorScene extends Phaser.Scene {
         if (tp && Phaser.Math.Distance.Between(x, y, tp.x, tp.y) <= handleTol) {
           this.roadDrag = {
             road: this.selectedRoad, kind: 'twist', index: this.selectedPointIndex, grabX: x, grabY: y,
+            startBounds: { ...this.roadNetwork.getRoadBounds(this.selectedRoad) },
             pendingUndo: this.captureUndoSnapshot(),
           };
           return true;
@@ -1315,6 +1323,7 @@ export class EditorScene extends Phaser.Scene {
         this.selectedPointIndex = selPt.index;
         this.roadDrag = {
           road: this.selectedRoad, kind: 'point', index: selPt.index, grabX: x, grabY: y,
+          startBounds: { ...this.roadNetwork.getRoadBounds(this.selectedRoad) },
           pendingUndo: this.captureUndoSnapshot(),
         };
         return true;
@@ -1325,6 +1334,7 @@ export class EditorScene extends Phaser.Scene {
       if (selBody) {
         this.roadDrag = {
           road: selBody, kind: 'road', index: null, grabX: x, grabY: y,
+          startBounds: { ...this.roadNetwork.getRoadBounds(selBody) },
           pendingUndo: this.captureUndoSnapshot(),
         };
         return true;
@@ -1342,6 +1352,7 @@ export class EditorScene extends Phaser.Scene {
       this.overlappingRoads = [handle.road];
       this.roadDrag = {
         road: handle.road, kind: 'point', index: handle.index, grabX: x, grabY: y,
+        startBounds: { ...this.roadNetwork.getRoadBounds(handle.road) },
         pendingUndo: this.captureUndoSnapshot(),
       };
       return true;
@@ -1356,6 +1367,7 @@ export class EditorScene extends Phaser.Scene {
       this.overlappingRoads = candidates;
       this.roadDrag = {
         road: body, kind: 'road', index: null, grabX: x, grabY: y,
+        startBounds: { ...this.roadNetwork.getRoadBounds(body) },
         pendingUndo: this.captureUndoSnapshot(),
       };
       return true;
@@ -1468,18 +1480,23 @@ export class EditorScene extends Phaser.Scene {
     }
   }
 
-  private invalidateTerrainForRoad(road: Pick<RoadData, 'points'> | null | undefined, extraPad: number = 140) {
+  private invalidateTerrainRegionBounds(
+    b: { minX: number; minY: number; maxX: number; maxY: number },
+    extraPad: number = 96,
+  ) {
+    this.mainScene.world.terrain.invalidateRegion(
+      b.minX - extraPad,
+      b.minY - extraPad,
+      b.maxX + extraPad,
+      b.maxY + extraPad,
+      true,
+    );
+  }
+
+  private invalidateTerrainForRoad(road: RoadData | null | undefined, extraPad: number = 96) {
     if (!road || road.points.length === 0) return;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, maxW = 0;
-    for (const p of road.points) {
-      if (p.x < minX) minX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y > maxY) maxY = p.y;
-      if (p.w > maxW) maxW = p.w;
-    }
-    const pad = maxW * 0.5 + extraPad;
-    this.mainScene.world.terrain.invalidateRegion(minX - pad, minY - pad, maxX + pad, maxY + pad, true);
+    const b = this.roadNetwork.getRoadBounds(road);
+    this.invalidateTerrainRegionBounds(b, extraPad);
   }
 
   public finishPendingRoad() {
@@ -1518,9 +1535,10 @@ export class EditorScene extends Phaser.Scene {
   public deleteSelectedRoad() {
     if (!this.selectedRoad) return;
     const deleted = this.selectedRoad;
+    const deletedBounds = { ...this.roadNetwork.getRoadBounds(deleted) };
     this.pushUndo();
     this.roadNetwork.removeRoad(deleted.id);
-    this.invalidateTerrainForRoad(deleted);
+    this.invalidateTerrainRegionBounds(deletedBounds);
     this.selectedRoad = null;
     this.selectedPointIndex = null;
     this.roadDrag = null;
@@ -3158,10 +3176,14 @@ export class EditorScene extends Phaser.Scene {
       : null;
 
     const previewPts = snapped ? [...pts, { x: snapped.x, y: snapped.y, w: this.newRoadWidth }] : pts;
+    const previewLanes = this.pendingRoad.lanesPerDir ?? 1;
+    const previewOneWay = Boolean(this.pendingRoad.oneWay);
     const preview: RoadData = {
       id: '_preview',
       surface: this.pendingRoad.surface,
       closed: false,
+      ...(previewOneWay ? { oneWay: true } : {}),
+      ...(previewLanes > 1 ? { lanesPerDir: previewLanes } : {}),
       layer: this.pendingRoad.layer,
       points: previewPts,
     };
@@ -3182,8 +3204,8 @@ export class EditorScene extends Phaser.Scene {
 
     if (previewPts.length >= 2) {
       const samples: BridgeSample[] | RoadSample[] = isBridge
-        ? RoadNetwork.sampleBridgeRoad(preview, 26).samples
-        : RoadNetwork.sampleRoad(preview, 26);
+        ? RoadNetwork.sampleBridgeRoadWithConvergence(preview, 26, this.roadNetwork.roads).samples
+        : RoadNetwork.sampleRoadWithConvergence(preview, 26, this.roadNetwork.roads);
       if (samples.length >= 2) {
         for (let i = 0; i < samples.length - 1; i++) {
           const a = samples[i], b = samples[i + 1];
@@ -3203,6 +3225,45 @@ export class EditorScene extends Phaser.Scene {
         g.beginPath();
         samples.forEach((s, i) => (i === 0 ? g.moveTo(s.x, s.y) : g.lineTo(s.x, s.y)));
         g.strokePath();
+
+        if (previewLanes >= 2 && this.pendingRoad.surface !== 'dirt' && this.pendingRoad.surface !== 'desert_sand') {
+          const nominalW = Math.max(
+            samples.reduce((m, s) => (s.w > m ? s.w : m), 0),
+            previewOneWay ? (previewLanes === 3 ? 208 : 144) : (previewLanes === 3 ? 336 : 240),
+          );
+          const EDGE = 5;
+          const INNER = 6;
+          if (!previewOneWay) {
+            const laneW = Math.max(14, (nominalW * 0.5 - EDGE - INNER) / previewLanes);
+            for (const side of [-1, 1]) {
+              for (let k = 1; k < previewLanes; k++) {
+                const off = side * (INNER + k * laneW);
+                const minHalf = (k + 0.34) * laneW;
+                g.lineStyle(1.4 / z, 0xf8fafc, 0.55);
+                let drawing = false;
+                for (let i = 0; i < samples.length; i++) {
+                  const sPt = samples[i];
+                  const usable = Math.max(0, sPt.w * 0.5 - EDGE - INNER);
+                  if (usable >= minHalf) {
+                    const lx = sPt.x - sPt.ty * off;
+                    const ly = sPt.y + sPt.tx * off;
+                    if (!drawing) {
+                      g.beginPath();
+                      g.moveTo(lx, ly);
+                      drawing = true;
+                    } else {
+                      g.lineTo(lx, ly);
+                    }
+                  } else if (drawing) {
+                    g.strokePath();
+                    drawing = false;
+                  }
+                }
+                if (drawing) g.strokePath();
+              }
+            }
+          }
+        }
       }
     }
 

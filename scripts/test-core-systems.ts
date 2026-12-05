@@ -3802,6 +3802,143 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         overlappingAuthoredTrees.length === 0,
       `lanes=(2x2:${lanes2x2.length}, 2x3:${lanes2x3.length}, 1w3:${lanes1w3.length}), curveBlocked=${curveApexBlocked}, hwBlocked=${hw336ShoulderBlocked}, authoredTreeOverlaps=${overlappingAuthoredTrees.length}`,
     );
+
+    // Highway convergence tests:
+    // 1) 1+1 -> 3x3 -> 1+1 automatically starts 1->2->3 and steps down 3->2->1
+    const rnConv = new RoadNetwork();
+    rnConv.addRoad('asphalt', [{ x: -600, y: 0, w: 128 }, { x: 0, y: 0, w: 128 }], false, false, 0, 'none', 1);
+    const hwMain = rnConv.addRoad('asphalt', [{ x: 0, y: 0, w: 336 }, { x: 1600, y: 0, w: 336 }], false, false, 0, 'both', 3);
+    rnConv.addRoad('asphalt', [{ x: 1600, y: 0, w: 128 }, { x: 2200, y: 0, w: 128 }], false, false, 0, 'none', 1);
+
+    const convSamples = rnConv.getRoadSamples(hwMain, 25);
+    const profMain = rnConv.getHighwayConvergence(hwMain);
+    const wStart = convSamples[0]?.w ?? 0;
+    const wPlateau2Start = RoadNetwork.evaluateConvergenceWidthAtS(profMain!, 220, 336);
+    const wMid = RoadNetwork.evaluateConvergenceWidthAtS(profMain!, 800, 336);
+    const wPlateau2End = RoadNetwork.evaluateConvergenceWidthAtS(profMain!, 1380, 336);
+    const wEnd = convSamples[convSamples.length - 1]?.w ?? 0;
+
+    // 2) Chained 3x3 -> 3x3 keeps 336px across seam and tapers only at external 1+1 junctions
+    const rnChain = new RoadNetwork();
+    rnChain.addRoad('asphalt', [{ x: -500, y: 0, w: 128 }, { x: 0, y: 0, w: 128 }], false, false, 0, 'none', 1);
+    const hwChain1 = rnChain.addRoad('asphalt', [{ x: 0, y: 0, w: 336 }, { x: 1200, y: 0, w: 336 }], false, false, 0, 'both', 3);
+    const hwChain2 = rnChain.addRoad('asphalt', [{ x: 1200, y: 0, w: 336 }, { x: 2400, y: 0, w: 336 }], false, false, 0, 'both', 3);
+    rnChain.addRoad('asphalt', [{ x: 2400, y: 0, w: 128 }, { x: 3000, y: 0, w: 128 }], false, false, 0, 'none', 1);
+
+    const sChain1 = rnChain.getRoadSamples(hwChain1, 25);
+    const sChain2 = rnChain.getRoadSamples(hwChain2, 25);
+    const chainOk =
+      sChain1[0].w === 128 &&
+      sChain1[sChain1.length - 1].w === 336 &&
+      sChain2[0].w === 336 &&
+      sChain2[sChain2.length - 1].w === 128;
+
+    // 3) Traffic graph on tapered 1->2->3->2->1 highway builds diverge & mandatory merge links without auxiliary U-turns
+    const convGraph = buildTrafficLaneGraph(rnConv.roads, []);
+    const fwd0 = convGraph.lanes.find((l) => l.id === `${hwMain.id}:fwd`);
+    const fwd1 = convGraph.lanes.find((l) => l.id === `${hwMain.id}:fwd_L1`);
+    const fwd2 = convGraph.lanes.find((l) => l.id === `${hwMain.id}:fwd_L2`);
+    const fwd0DivergesTo1 = !!fwd0?.connections.some((c) => c.isMidRoad && c.toLaneId === fwd1?.id);
+    const fwd1DivergesTo2 = !!fwd1?.connections.some((c) => c.isMidRoad && c.toLaneId === fwd2?.id);
+    const fwd2MergesTo1 = !!fwd2?.connections.some((c) => !c.isMidRoad && c.toLaneId === fwd1?.id);
+    const fwd1MergesTo0 = !!fwd1?.connections.some((c) => !c.isMidRoad && c.toLaneId === fwd0?.id);
+    const fwd2NoUTurn = !fwd2?.connections.some((c) => c.toLaneId === `${hwMain.id}:rev`);
+    const laneLenHierarchy =
+      !!fwd0 && !!fwd1 && !!fwd2 && fwd0.totalLength > fwd1.totalLength && fwd1.totalLength > fwd2.totalLength;
+
+    check(
+      'Automatic highway 1->2->3 / 3->2->1 convergence, chained highways & tapered AI merges',
+      !!profMain &&
+        wStart === 128 &&
+        wPlateau2Start === profMain.w2 &&
+        wPlateau2Start > 180 &&
+        wPlateau2Start < 280 &&
+        wMid === 336 &&
+        wPlateau2End === profMain.w2 &&
+        wEnd === 128 &&
+        chainOk &&
+        fwd0DivergesTo1 &&
+        fwd1DivergesTo2 &&
+        fwd2MergesTo1 &&
+        fwd1MergesTo0 &&
+        fwd2NoUTurn &&
+        laneLenHierarchy,
+      `w=(${wStart}->${wPlateau2Start}->${wMid}->${wPlateau2End}->${wEnd}), chain=${chainOk}, diverges=(${fwd0DivergesTo1},${fwd1DivergesTo2}), merges=(${fwd2MergesTo1},${fwd1MergesTo0}), lenOrder=${laneLenHierarchy}`,
+    );
+
+    // 4) Regression: ALL curved 1-lane & multi-lane roads in rigworld.json must index spline samples
+    // so surfaceAt() never returns 'offroad' on road curves (e.g. rd_cont_mato_central_east) and
+    // getRoadBounds() / isPointClearOfRoads() cover the full curved spline envelope.
+    let offroadCenterlineSamples = 0;
+    let outOfBoundsSamples = 0;
+    let treeClearanceLeaks = 0;
+    let matoCentralEastInteriorSamples = 0;
+    let matoCentralEastInteriorAsphalt = 0;
+    for (const road of rnReal.roads) {
+      const bounds = rnReal.getRoadBounds(road);
+      const samples = rnReal.getRoadSamples(road, 26);
+      for (let idx = 0; idx < samples.length; idx++) {
+        const s = samples[idx];
+        const surf = rnReal.surfaceAt(s.x, s.y);
+        if (surf === 'offroad') offroadCenterlineSamples++;
+        if (
+          road.id === 'rd_cont_mato_central_east' &&
+          idx > 0 &&
+          idx < samples.length - 1
+        ) {
+          matoCentralEastInteriorSamples++;
+          if (surf === 'asphalt') matoCentralEastInteriorAsphalt++;
+        }
+        if (
+          s.x < bounds.minX ||
+          s.x > bounds.maxX ||
+          s.y < bounds.minY ||
+          s.y > bounds.maxY
+        ) {
+          outOfBoundsSamples++;
+        }
+        if (rnReal.isPointClearOfRoads(s.x, s.y, 16)) {
+          treeClearanceLeaks++;
+        }
+      }
+    }
+
+    // Also verify editing a curved road updates both bounds and surfaceAt immediately
+    const rnCurveEdit = new RoadNetwork();
+    const editRoad = rnCurveEdit.addRoad(
+      'dirt',
+      [
+        { x: 0, y: 0, w: 120 },
+        { x: 1000, y: 0, w: 120 },
+        { x: 2000, y: 800, w: 120 },
+      ],
+      false,
+      false,
+      0,
+      'none',
+      1,
+    );
+    rnCurveEdit.movePoint(editRoad.id, 1, 1000, -1400);
+    rnCurveEdit.setRoadSurface(editRoad.id, 'asphalt');
+    const editedSamples = rnCurveEdit.getRoadSamples(editRoad, 32);
+    const editedMid = editedSamples[Math.floor(editedSamples.length / 2)];
+    const editedBounds = rnCurveEdit.getRoadBounds(editRoad);
+    const editedMidCovered =
+      rnCurveEdit.surfaceAt(editedMid.x, editedMid.y) === 'asphalt' &&
+      !rnCurveEdit.isPointClearOfRoads(editedMid.x, editedMid.y, 16) &&
+      editedMid.y >= editedBounds.minY &&
+      editedMid.y <= editedBounds.maxY;
+
+    check(
+      'Curved 1-lane road splines match surfaceAt, getRoadBounds & tree clearance across rigworld.json',
+      offroadCenterlineSamples === 0 &&
+        outOfBoundsSamples === 0 &&
+        treeClearanceLeaks === 0 &&
+        matoCentralEastInteriorSamples > 100 &&
+        matoCentralEastInteriorAsphalt === matoCentralEastInteriorSamples &&
+        editedMidCovered,
+      `offroad=${offroadCenterlineSamples}, oob=${outOfBoundsSamples}, leaks=${treeClearanceLeaks}, matoEast=${matoCentralEastInteriorAsphalt}/${matoCentralEastInteriorSamples}, editedMid=${editedMidCovered}`,
+    );
   }
 }
 

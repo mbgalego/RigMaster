@@ -128,6 +128,26 @@ export interface BridgeRoadCache {
   maxY: number;
 }
 
+export interface HighwayConvergenceProfile {
+  nominalLanes: RoadLanesPerDir;
+  fullWidth: number;
+  startLanes: RoadLanesPerDir;
+  endLanes: RoadLanesPerDir;
+  startTargetW: number;
+  endTargetW: number;
+  w2: number;
+  startEndS: number;
+  endStartS: number;
+  startThroatEndS: number;
+  startFlare1EndS: number;
+  startPlateau2EndS: number;
+  endFlare2StartS: number;
+  endPlateau2StartS: number;
+  endFlare1StartS: number;
+  endThroatStartS: number;
+  totalLen: number;
+}
+
 interface RoadSegment {
   road: RoadData;
   index: number; // control-point index of segment start
@@ -188,6 +208,7 @@ export class RoadNetwork {
   private roadGuardrailRuns: Map<string, RoadGuardrailRun[]> = new Map();
   private sampleCache: Map<string, RoadSample[]> = new Map();
   private roadBoundsCache: Map<string, { minX: number; minY: number; maxX: number; maxY: number }> = new Map();
+  private convergenceCache: Map<string, HighwayConvergenceProfile | null> = new Map();
   private nextId: number = 1;
 
   public static readonly BRIDGE_DEFAULT_RAMP_LEN = 180;
@@ -291,10 +312,8 @@ export class RoadNetwork {
     if ((road.lanesPerDir ?? 1) === norm) return;
     if (norm > 1) road.lanesPerDir = norm;
     else delete road.lanesPerDir;
-    // Lane count only changes markings, traffic lanes & GPS speed bonus (geometry unchanged)
-    this.version++;
-    const b = this.getRoadBounds(road);
-    this.lastEditBounds = { version: this.version, minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY };
+    // Lane count affects highway convergence taper, markings, traffic lanes & GPS priority
+    this.rebuildIndex(false, id);
   }
 
   public setRoadLayer(id: string, layer: number) {
@@ -326,7 +345,13 @@ export class RoadNetwork {
     if (!road || road.surface === surface) return;
     const wasDirt = road.surface === 'dirt';
     const isDirt = surface === 'dirt';
+    const wasUnpaved = road.surface === 'dirt' || road.surface === 'desert_sand';
+    const isUnpaved = surface === 'dirt' || surface === 'desert_sand';
     road.surface = surface;
+    if ((road.lanesPerDir ?? 1) >= 2 && wasUnpaved !== isUnpaved) {
+      this.rebuildIndex(false, id);
+      return;
+    }
     if (wasDirt !== isDirt) {
       this.rebuildIntersections();
     }
@@ -658,8 +683,15 @@ export class RoadNetwork {
       snappedCount++;
 
       if (snap.width !== undefined && Math.abs(p.w - snap.width) >= 1) {
-        p.w = clamp(Math.round(snap.width), MIN_ROAD_WIDTH, MAX_ROAD_WIDTH);
-        widthMatched = true;
+        const otherForW = snap.targetRoadId ? this.getRoad(snap.targetRoadId) : null;
+        const myLanes = road.lanesPerDir ?? 1;
+        const otherLanes = otherForW ? (otherForW.lanesPerDir ?? 1) : myLanes;
+        // Never flatten a highway's nominal width or inflate a 1+1 road to 336px when welding across classes:
+        // automatic highway convergence tapers the junction smoothly instead.
+        if (myLanes === otherLanes) {
+          p.w = clamp(Math.round(snap.width), MIN_ROAD_WIDTH, MAX_ROAD_WIDTH);
+          widthMatched = true;
+        }
       }
 
       // Smooth collinear twist alignment when meeting another endpoint head-to-tail (< 35 deg)
@@ -825,37 +857,6 @@ export class RoadNetwork {
   // ======================================================================
 
   public rebuildIndex(deferIntersections = false, changedRoadId?: string) {
-    this.segments = [];
-    for (const road of this.roads) {
-      const pts = road.points;
-      const n = pts.length;
-      if (n < 2) continue;
-      const last = road.closed ? n : n - 1;
-      for (let i = 0; i < last; i++) {
-        const a = pts[i];
-        const b = pts[(i + 1) % n];
-        this.segments.push({ road, index: i, ax: a.x, ay: a.y, bx: b.x, by: b.y, wa: a.w, wb: b.w });
-      }
-    }
-
-    this.grid.clear();
-    for (const seg of this.segments) {
-      const minX = Math.floor(Math.min(seg.ax, seg.bx) / CELL);
-      const maxX = Math.floor(Math.max(seg.ax, seg.bx) / CELL);
-      const minY = Math.floor(Math.min(seg.ay, seg.by) / CELL);
-      const maxY = Math.floor(Math.max(seg.ay, seg.by) / CELL);
-      for (let cy = minY; cy <= maxY; cy++) {
-        for (let cx = minX; cx <= maxX; cx++) {
-          const key = `${cx}_${cy}`;
-          let list = this.grid.get(key);
-          if (!list) {
-            list = [];
-            this.grid.set(key, list);
-          }
-          list.push(seg);
-        }
-      }
-    }
     let prevBounds: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
     if (changedRoadId) {
       prevBounds = this.roadBoundsCache.get(changedRoadId);
@@ -864,16 +865,86 @@ export class RoadNetwork {
         if (k.startsWith(prefix)) this.sampleCache.delete(k);
       }
       this.roadBoundsCache.delete(changedRoadId);
+      this.convergenceCache.delete(changedRoadId);
     } else {
       this.sampleCache.clear();
       this.roadBoundsCache.clear();
+      this.convergenceCache.clear();
     }
+
     const changedRoad = changedRoadId ? this.getRoad(changedRoadId) : null;
+    // Invalidate nearby highways whose automatic endpoint convergence might be affected by changedRoadId
+    let extraEditBounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+    if (changedRoadId) {
+      const nextB = changedRoad ? this.getRoadBounds(changedRoad) : undefined;
+      const checkB = prevBounds && nextB
+        ? {
+            minX: Math.min(prevBounds.minX, nextB.minX),
+            minY: Math.min(prevBounds.minY, nextB.minY),
+            maxX: Math.max(prevBounds.maxX, nextB.maxX),
+            maxY: Math.max(prevBounds.maxY, nextB.maxY),
+          }
+        : (nextB ?? prevBounds);
+      const pad = 180;
+      for (const other of this.roads) {
+        if (other.id === changedRoadId) continue;
+        if ((other.lanesPerDir ?? 1) < 2) continue;
+        if (checkB) {
+          const ob = this.getRoadBounds(other);
+          if (
+            ob.maxX < checkB.minX - pad ||
+            ob.minX > checkB.maxX + pad ||
+            ob.maxY < checkB.minY - pad ||
+            ob.minY > checkB.maxY + pad
+          ) {
+            continue;
+          }
+        }
+        const oPrefix = `${other.id}:`;
+        for (const k of this.sampleCache.keys()) {
+          if (k.startsWith(oPrefix)) this.sampleCache.delete(k);
+        }
+        this.roadBoundsCache.delete(other.id);
+        this.convergenceCache.delete(other.id);
+        const ob = this.getRoadBounds(other);
+        if (!extraEditBounds) {
+          extraEditBounds = { ...ob };
+        } else {
+          extraEditBounds.minX = Math.min(extraEditBounds.minX, ob.minX);
+          extraEditBounds.minY = Math.min(extraEditBounds.minY, ob.minY);
+          extraEditBounds.maxX = Math.max(extraEditBounds.maxX, ob.maxX);
+          extraEditBounds.maxY = Math.max(extraEditBounds.maxY, ob.maxY);
+        }
+      }
+    }
+
+    // Build spline-accurate spatial segments for ALL roads (so curved roads & converged highways
+    // match rendered asphalt exactly in surfaceAt, gripAt, query, and hitTestRoadAll).
+    this.segments = [];
+    this.grid.clear();
+    for (const road of this.roads) {
+      if (road.points.length < 2) continue;
+      const samples = this.getRoadSamples(road, 32);
+      if (samples.length >= 2) {
+        this.appendSplineSegments(road, samples);
+      } else {
+        const pts = road.points;
+        const n = pts.length;
+        const last = road.closed ? n : n - 1;
+        for (let i = 0; i < last; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % n];
+          this.pushSpatialSegment(road, i, a.x, a.y, b.x, b.y, a.w, b.w);
+        }
+      }
+    }
+
     if (
       !changedRoadId ||
       !deferIntersections ||
       (changedRoad?.layer ?? 0) > 0 ||
-      this.bridgeCaches.some((c) => c.road.id === changedRoadId)
+      this.bridgeCaches.some((c) => c.road.id === changedRoadId) ||
+      extraEditBounds !== null
     ) {
       // Build elevated bridge caches (used for rendering, vehicle elevation & intersections)
       this.rebuildBridgeCaches();
@@ -882,17 +953,29 @@ export class RoadNetwork {
 
     if (changedRoadId) {
       const nextBounds = changedRoad ? this.getRoadBounds(changedRoad) : undefined;
+      let merged: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
       if (prevBounds && nextBounds) {
-        this.lastEditBounds = {
-          version: this.version,
+        merged = {
           minX: Math.min(prevBounds.minX, nextBounds.minX),
           minY: Math.min(prevBounds.minY, nextBounds.minY),
           maxX: Math.max(prevBounds.maxX, nextBounds.maxX),
           maxY: Math.max(prevBounds.maxY, nextBounds.maxY),
         };
-      } else if (nextBounds ?? prevBounds) {
-        const b = (nextBounds ?? prevBounds)!;
-        this.lastEditBounds = { version: this.version, minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY };
+      } else {
+        merged = nextBounds ?? prevBounds;
+      }
+      if (merged && extraEditBounds) {
+        merged = {
+          minX: Math.min(merged.minX, extraEditBounds.minX),
+          minY: Math.min(merged.minY, extraEditBounds.minY),
+          maxX: Math.max(merged.maxX, extraEditBounds.maxX),
+          maxY: Math.max(merged.maxY, extraEditBounds.maxY),
+        };
+      } else if (!merged && extraEditBounds) {
+        merged = extraEditBounds;
+      }
+      if (merged) {
+        this.lastEditBounds = { version: this.version, minX: merged.minX, minY: merged.minY, maxX: merged.maxX, maxY: merged.maxY };
       } else {
         this.lastEditBounds = null;
       }
@@ -909,37 +992,127 @@ export class RoadNetwork {
     }
   }
 
-  /** Cached Hermite spline samples for a road (invalidated automatically on rebuildIndex). */
+  /** Cached Hermite spline samples for a road (with automatic highway 1->2->3 convergence applied). */
   public getRoadSamples(road: RoadData, stepPx = 26): RoadSample[] {
     const key = `${road.id}:${stepPx}`;
     let cached = this.sampleCache.get(key);
     if (!cached) {
-      cached = RoadNetwork.sampleRoad(road, stepPx);
+      cached = RoadNetwork.sampleRoadWithConvergence(road, stepPx, this.roads);
       this.sampleCache.set(key, cached);
     }
     return cached;
   }
 
-  /** Cached padded axis-aligned bounds for a road (includes half-width + spline slack). */
+  /** Cached convergence envelope for a highway road, or null for standard 1-lane / dirt / closed roads. */
+  public getHighwayConvergence(road: RoadData): HighwayConvergenceProfile | null {
+    if (this.convergenceCache.has(road.id)) {
+      return this.convergenceCache.get(road.id) ?? null;
+    }
+    const base = RoadNetwork.sampleRoad(road, 32);
+    const prof = RoadNetwork.computeHighwayConvergence(road, this.roads, base);
+    this.convergenceCache.set(road.id, prof);
+    return prof;
+  }
+
+  private pushSpatialSegment(
+    road: RoadData,
+    index: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    wa: number,
+    wb: number,
+  ) {
+    const seg: RoadSegment = { road, index, ax, ay, bx, by, wa, wb };
+    this.segments.push(seg);
+    const minX = Math.floor(Math.min(ax, bx) / CELL);
+    const maxX = Math.floor(Math.max(ax, bx) / CELL);
+    const minY = Math.floor(Math.min(ay, by) / CELL);
+    const maxY = Math.floor(Math.max(ay, by) / CELL);
+    for (let cy = minY; cy <= maxY; cy++) {
+      for (let cx = minX; cx <= maxX; cx++) {
+        const key = `${cx}_${cy}`;
+        let list = this.grid.get(key);
+        if (!list) {
+          list = [];
+          this.grid.set(key, list);
+        }
+        list.push(seg);
+      }
+    }
+  }
+
+  private appendSplineSegments(road: RoadData, samples: RoadSample[]) {
+    if (samples.length < 2) return;
+    let startIdx = 0;
+    for (let i = 2; i < samples.length; i++) {
+      const a = samples[startIdx];
+      const b = samples[i];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const len = Math.hypot(abx, aby);
+      let tooCurved = len > 460 || Math.abs(b.w - a.w) > 1.2;
+      if (!tooCurved && len > 0.001) {
+        const invLen = 1 / len;
+        for (let k = startIdx + 1; k < i; k++) {
+          const m = samples[k];
+          const dev = Math.abs((m.x - a.x) * aby - (m.y - a.y) * abx) * invLen;
+          if (dev > 1.2 || Math.abs(m.w - (a.w + (b.w - a.w) * 0.5)) > 48) {
+            tooCurved = true;
+            break;
+          }
+        }
+      }
+      if (tooCurved) {
+        const prev = samples[i - 1];
+        this.pushSpatialSegment(road, a.pointIndex ?? 0, a.x, a.y, prev.x, prev.y, a.w, prev.w);
+        startIdx = i - 1;
+      }
+    }
+    const startPt = samples[startIdx];
+    const endPt = samples[samples.length - 1];
+    this.pushSpatialSegment(road, startPt.pointIndex ?? 0, startPt.x, startPt.y, endPt.x, endPt.y, startPt.w, endPt.w);
+  }
+
+  /** Cached padded axis-aligned bounds for a road (computed from sampled spline geometry + half-width + slack). */
   public getRoadBounds(road: RoadData): { minX: number; minY: number; maxX: number; maxY: number } {
     let cached = this.roadBoundsCache.get(road.id);
     if (!cached) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      let maxHalf = 0;
-      for (const p of road.points) {
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
-        if (p.w > maxHalf) maxHalf = p.w;
+      const samples = road.points.length >= 2 ? this.getRoadSamples(road, 32) : [];
+      if (samples.length >= 2) {
+        for (const s of samples) {
+          const hw = s.w * 0.5;
+          if (s.x - hw < minX) minX = s.x - hw;
+          if (s.y - hw < minY) minY = s.y - hw;
+          if (s.x + hw > maxX) maxX = s.x + hw;
+          if (s.y + hw > maxY) maxY = s.y + hw;
+        }
+        const slack = 56;
+        cached = {
+          minX: minX - slack,
+          minY: minY - slack,
+          maxX: maxX + slack,
+          maxY: maxY + slack,
+        };
+      } else {
+        let maxHalf = 0;
+        for (const p of road.points) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+          if (p.w > maxHalf) maxHalf = p.w;
+        }
+        const pad = maxHalf * 0.5 + 96;
+        cached = {
+          minX: minX - pad,
+          minY: minY - pad,
+          maxX: maxX + pad,
+          maxY: maxY + pad,
+        };
       }
-      const pad = maxHalf * 0.5 + 96;
-      cached = {
-        minX: minX - pad,
-        minY: minY - pad,
-        maxX: maxX + pad,
-        maxY: maxY + pad,
-      };
       this.roadBoundsCache.set(road.id, cached);
     }
     return cached;
@@ -998,7 +1171,7 @@ export class RoadNetwork {
     this.bridgeCaches = [];
     for (const road of this.roads) {
       if ((road.layer ?? 0) <= 0) continue;
-      const { samples, totalLen, rampLen, tooShort } = RoadNetwork.sampleBridgeRoad(road, 26);
+      const { samples, totalLen, rampLen, tooShort } = RoadNetwork.sampleBridgeRoadWithConvergence(road, 26, this.roads);
       if (samples.length < 2) continue;
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const s of samples) {
@@ -1547,12 +1720,296 @@ export class RoadNetwork {
     return out;
   }
 
+  /**
+   * Computes automatic progressive lane convergence (`1 -> 2 -> 3` at start,
+   * and `3 -> 2 -> 1` at end when connecting with a 2-way / narrower road)
+   * for any open paved/snow/ice highway (`lanesPerDir >= 2`).
+   */
+  public static computeHighwayConvergence(
+    road: RoadData,
+    allRoads: ReadonlyArray<RoadData>,
+    precomputedBaseSamples?: ReadonlyArray<RoadSample>,
+  ): HighwayConvergenceProfile | null {
+    const nominalLanes = normalizeRoadLanesPerDir(road.lanesPerDir);
+    if (
+      nominalLanes < 2 ||
+      road.closed ||
+      road.points.length < 2 ||
+      road.surface === 'dirt' ||
+      road.surface === 'desert_sand'
+    ) {
+      return null;
+    }
+
+    const base = precomputedBaseSamples ?? RoadNetwork.sampleRoad(road, 32);
+    if (base.length < 2) return null;
+
+    let totalLen = 0;
+    for (let i = 1; i < base.length; i++) {
+      totalLen += Math.hypot(base[i].x - base[i - 1].x, base[i].y - base[i - 1].y);
+    }
+    if (totalLen < 40) return null;
+
+    const myLayer = road.layer ?? 0;
+    const oneWay = Boolean(road.oneWay);
+    const defaultMinW = oneWay ? (nominalLanes === 3 ? 208 : 144) : (nominalLanes === 3 ? 336 : 240);
+    let maxPtW = 0;
+    for (const p of road.points) {
+      if (p.w > maxPtW) maxPtW = p.w;
+    }
+    const fullWidth = Math.max(defaultMinW, maxPtW);
+
+    const INNER = 6;
+    const EDGE = 5;
+    const w2 =
+      nominalLanes === 2
+        ? fullWidth
+        : oneWay
+          ? Math.round(2 * EDGE + ((fullWidth - 2 * EDGE) / 3) * 2)
+          : Math.round(2 * (INNER + ((fullWidth * 0.5 - EDGE - INNER) / 3) * 2 + EDGE));
+
+    const findConnectedAt = (ex: number, ey: number): Array<{ lanes: RoadLanesPerDir; width: number }> => {
+      const hits: Array<{ lanes: RoadLanesPerDir; width: number }> = [];
+      for (const other of allRoads) {
+        if (other.id === road.id || other.points.length < 2) continue;
+        const otherLayer = other.layer ?? 0;
+        if (otherLayer !== myLayer && (road.closed || other.closed)) continue;
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, otherMaxW = 0;
+        for (const p of other.points) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+          if (p.w > otherMaxW) otherMaxW = p.w;
+        }
+        const pad = otherMaxW * 0.5 + 96;
+        if (ex < minX - pad || ex > maxX + pad || ey < minY - pad || ey > maxY + pad) continue;
+
+        const otherLanes = normalizeRoadLanesPerDir(other.lanesPerDir);
+        let bestDist = Infinity;
+        let contactW = other.points[0].w;
+
+        // 1. Check endpoints first (works for same layer and ground<->bridge ramp portals)
+        const checkPts = otherLayer === myLayer
+          ? other.points
+          : [other.points[0], other.points[other.points.length - 1]];
+        for (let k = 0; k < checkPts.length; k++) {
+          const op = checkPts[k];
+          const isEnd = !other.closed && (otherLayer !== myLayer || k === 0 || k === checkPts.length - 1);
+          const d = distBetween(ex, ey, op.x, op.y);
+          const thresh = isEnd ? Math.max(54, op.w * 0.5 + 26) : Math.max(44, op.w * 0.5 + 22);
+          if (d <= thresh && d < bestDist) {
+            bestDist = d;
+            contactW = op.w;
+          }
+        }
+
+        // 2. Check spline centerline for T-junction snaps onto another road's carriageway
+        if (otherLayer === myLayer || (myLayer > 0 && otherLayer === 0)) {
+          const oSamples = RoadNetwork.sampleRoad(other, 40);
+          for (let i = 0; i < oSamples.length - 1; i++) {
+            const a = oSamples[i], b = oSamples[i + 1];
+            const abx = b.x - a.x, aby = b.y - a.y;
+            const len2 = abx * abx + aby * aby;
+            const t = len2 > 0 ? clamp(((ex - a.x) * abx + (ey - a.y) * aby) / len2, 0, 1) : 0;
+            const px = a.x + abx * t;
+            const py = a.y + aby * t;
+            const w = a.w + (b.w - a.w) * t;
+            const d = Math.hypot(ex - px, ey - py);
+            if (d <= w * 0.5 + 24 && d < bestDist) {
+              bestDist = d;
+              contactW = w;
+            }
+          }
+        }
+
+        if (Number.isFinite(bestDist)) {
+          hits.push({ lanes: otherLanes, width: contactW });
+        }
+      }
+      return hits;
+    };
+
+    const startPt = road.points[0];
+    const endPt = road.points[road.points.length - 1];
+    const startConns = findConnectedAt(startPt.x, startPt.y);
+    const endConns = findConnectedAt(endPt.x, endPt.y);
+
+    // Start: always start with 1 lane per direction unless continuing directly from a >=2 lane highway
+    const maxStartLanes = startConns.reduce((m, c) => (c.lanes > m ? c.lanes : m), 0);
+    const startLanes: RoadLanesPerDir =
+      maxStartLanes >= 2 ? (Math.min(nominalLanes, maxStartLanes) as RoadLanesPerDir) : 1;
+
+    // End: keep full lanes if open/continuing a highway, or step down to match a connected 1+1 / narrower road
+    const maxEndLanes = endConns.length > 0
+      ? endConns.reduce((m, c) => (c.lanes > m ? c.lanes : m), 0)
+      : nominalLanes;
+    const endLanes: RoadLanesPerDir = clamp(maxEndLanes, 1, nominalLanes) as RoadLanesPerDir;
+
+    const pickTargetW = (conns: Array<{ lanes: RoadLanesPerDir; width: number }>, targetLanes: RoadLanesPerDir): number => {
+      if (targetLanes >= nominalLanes) return fullWidth;
+      const matching = conns.filter((c) => c.lanes === targetLanes);
+      if (targetLanes === 1) {
+        const default1 = oneWay ? 96 : 128;
+        if (matching.length === 0) return default1;
+        const avg = matching.reduce((acc, c) => acc + c.width, 0) / matching.length;
+        return clamp(Math.round(avg), 90, 160);
+      }
+      // targetLanes === 2 (on a 3-lane highway)
+      if (matching.length === 0) return w2;
+      const avg = matching.reduce((acc, c) => acc + c.width, 0) / matching.length;
+      return clamp(Math.round(avg), 184, 264);
+    };
+
+    const startTargetW = pickTargetW(startConns, startLanes);
+    const endTargetW = pickTargetW(endConns, endLanes);
+
+    const THROAT_LEN = 70;
+    const FLARE_LEN = 115;
+    const PLATEAU_LEN = 95;
+
+    const startSteps = nominalLanes - startLanes; // 0, 1, or 2
+    const endSteps = nominalLanes - endLanes;     // 0, 1, or 2
+
+    const idealStartSpan =
+      startSteps === 0 ? 0 : startSteps === 1 ? THROAT_LEN + FLARE_LEN : THROAT_LEN + FLARE_LEN * 2 + PLATEAU_LEN;
+    const idealEndSpan =
+      endSteps === 0 ? 0 : endSteps === 1 ? THROAT_LEN + FLARE_LEN : THROAT_LEN + FLARE_LEN * 2 + PLATEAU_LEN;
+
+    const minMid = idealStartSpan > 0 && idealEndSpan > 0 ? Math.min(120, totalLen * 0.14) : 0;
+    const avail = Math.max(20, totalLen - minMid);
+    const needed = idealStartSpan + idealEndSpan;
+    const scale = needed > avail && needed > 0 ? avail / needed : 1;
+
+    const sThroat = THROAT_LEN * scale;
+    const sFlare = FLARE_LEN * scale;
+    const sPlateau = PLATEAU_LEN * scale;
+
+    const startThroatEndS = startSteps > 0 ? sThroat : 0;
+    const startFlare1EndS = startSteps > 0 ? startThroatEndS + sFlare : 0;
+    const startPlateau2EndS = startSteps === 2 ? startFlare1EndS + sPlateau : startFlare1EndS;
+    const startEndS = startSteps === 2 ? startPlateau2EndS + sFlare : startFlare1EndS;
+
+    const endThroatStartS = endSteps > 0 ? totalLen - sThroat : totalLen;
+    const endFlare1StartS = endSteps > 0 ? endThroatStartS - sFlare : totalLen;
+    const endPlateau2StartS = endSteps === 2 ? endFlare1StartS - sPlateau : endFlare1StartS;
+    const endStartS = endSteps === 2 ? endPlateau2StartS - sFlare : endFlare1StartS;
+
+    return {
+      nominalLanes,
+      fullWidth,
+      startLanes,
+      endLanes,
+      startTargetW,
+      endTargetW,
+      w2,
+      startEndS,
+      endStartS,
+      startThroatEndS,
+      startFlare1EndS,
+      startPlateau2EndS,
+      endFlare2StartS: endStartS,
+      endPlateau2StartS,
+      endFlare1StartS,
+      endThroatStartS,
+      totalLen,
+    };
+  }
+
+  /** Evaluates the converged carriageway width at arc-length station `s` along a highway profile. */
+  public static evaluateConvergenceWidthAtS(
+    prof: HighwayConvergenceProfile,
+    s: number,
+    baseWidth: number,
+  ): number {
+    const smooth = (a: number, b: number, val: number): number => {
+      const span = b - a;
+      if (span <= 0.001) return 1;
+      const u = clamp((val - a) / span, 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    const fullW = Math.min(baseWidth, prof.fullWidth);
+
+    // Start taper (1 -> 2 -> 3, or 1 -> 2, or 2 -> 3)
+    if (prof.startEndS > 0 && s <= prof.startEndS) {
+      if (s <= prof.startThroatEndS) return prof.startTargetW;
+      if (prof.nominalLanes === 3 && prof.startLanes === 1) {
+        if (s <= prof.startFlare1EndS) {
+          const t = smooth(prof.startThroatEndS, prof.startFlare1EndS, s);
+          return Math.round(prof.startTargetW + (prof.w2 - prof.startTargetW) * t);
+        }
+        if (s <= prof.startPlateau2EndS) return prof.w2;
+        const t = smooth(prof.startPlateau2EndS, prof.startEndS, s);
+        return Math.round(prof.w2 + (fullW - prof.w2) * t);
+      }
+      const t = smooth(prof.startThroatEndS, prof.startEndS, s);
+      return Math.round(prof.startTargetW + (fullW - prof.startTargetW) * t);
+    }
+
+    // End taper (3 -> 2 -> 1, or 2 -> 1, or 3 -> 2)
+    if (prof.endStartS < prof.totalLen && s >= prof.endStartS) {
+      if (s >= prof.endThroatStartS) return prof.endTargetW;
+      if (prof.nominalLanes === 3 && prof.endLanes === 1) {
+        if (s >= prof.endFlare1StartS) {
+          const t = smooth(prof.endFlare1StartS, prof.endThroatStartS, s);
+          return Math.round(prof.w2 + (prof.endTargetW - prof.w2) * t);
+        }
+        if (s >= prof.endPlateau2StartS) return prof.w2;
+        const t = smooth(prof.endFlare2StartS, prof.endPlateau2StartS, s);
+        return Math.round(fullW + (prof.w2 - fullW) * t);
+      }
+      const t = smooth(prof.endStartS, prof.endThroatStartS, s);
+      return Math.round(fullW + (prof.endTargetW - fullW) * t);
+    }
+
+    return baseWidth;
+  }
+
+  /** Samples a road with automatic highway convergence applied when `allRoads` is supplied. */
+  public static sampleRoadWithConvergence(
+    road: RoadData,
+    stepPx = 24,
+    allRoads?: ReadonlyArray<RoadData>,
+  ): RoadSample[] {
+    const base = RoadNetwork.sampleRoad(road, stepPx);
+    if (!allRoads || base.length < 2) return base;
+    if ((road.lanesPerDir ?? 1) < 2 || road.closed || road.surface === 'dirt' || road.surface === 'desert_sand') {
+      return base;
+    }
+
+    const sVals: number[] = new Array(base.length);
+    sVals[0] = 0;
+    for (let i = 1; i < base.length; i++) {
+      sVals[i] = sVals[i - 1] + Math.hypot(base[i].x - base[i - 1].x, base[i].y - base[i - 1].y);
+    }
+    const prof = RoadNetwork.computeHighwayConvergence(road, allRoads, base);
+    if (!prof) {
+      for (let i = 0; i < base.length; i++) base[i].s = sVals[i];
+      return base;
+    }
+
+    for (let i = 0; i < base.length; i++) {
+      base[i].s = sVals[i];
+      base[i].w = RoadNetwork.evaluateConvergenceWidthAtS(prof, sVals[i], base[i].w);
+    }
+    return base;
+  }
+
   /** Samples a road with cumulative arc length `s` and bridge elevation `z` in [0, 1]. */
   public static sampleBridgeRoad(
     road: RoadData,
     stepPx = 26,
   ): { samples: BridgeSample[]; totalLen: number; rampLen: number; tooShort: boolean } {
-    const base = RoadNetwork.sampleRoad(road, stepPx);
+    return RoadNetwork.sampleBridgeRoadWithConvergence(road, stepPx);
+  }
+
+  public static sampleBridgeRoadWithConvergence(
+    road: RoadData,
+    stepPx = 26,
+    allRoads?: ReadonlyArray<RoadData>,
+  ): { samples: BridgeSample[]; totalLen: number; rampLen: number; tooShort: boolean } {
+    const base = RoadNetwork.sampleRoadWithConvergence(road, stepPx, allRoads);
     if (base.length === 0) return { samples: [], totalLen: 0, rampLen: 0, tooShort: false };
 
     let totalLen = 0;

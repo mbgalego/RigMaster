@@ -745,7 +745,7 @@ export class WorldChunkRenderer {
           if (rand(ix, iy, 11) > rockChance) continue;
           const r = 4 + rand(ix, iy, 13) * 5;
           const worldPad = r * 1.45 * pxToWorld;
-          if (region === 18 && this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
+          if (this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
           if (this.rockOutcropImg) {
             const rot = rand(ix, iy, 17) * Math.PI * 2;
             const rw = r * 2.85;

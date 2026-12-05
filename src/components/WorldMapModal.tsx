@@ -14,6 +14,7 @@ import {
 import { FERRY_ROUTES, FERRY_TERMINAL_CATALOG } from '../systems/FerrySystem';
 import { World } from '../world/World';
 import { TERRAIN_PAINT_MAP, isWaterPaintMaterial } from '../world/WorldTerrain';
+import { RoadNetwork } from '../systems/RoadNetwork';
 import type { MainScene } from '../scenes/MainScene';
 
 interface WorldMapModalProps {
@@ -178,13 +179,67 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     return roads.map((r) => {
       const pts = r.points ?? [];
       if (pts.length < 2) return null;
+      const lanesPerDir = r.lanesPerDir ?? 1;
+      const isConvergedHighway =
+        lanesPerDir >= 2 && !r.closed && r.surface !== 'dirt' && r.surface !== 'desert_sand';
+      if (isConvergedHighway) {
+        const samples = RoadNetwork.sampleRoadWithConvergence(r, 70, roads);
+        if (samples.length >= 2) {
+          const leftPts: string[] = [];
+          const rightPts: string[] = [];
+          const multiSegs: string[] = [];
+          let multiOpen = false;
+          let maxW = 0;
+          const nominalW = Math.max(
+            samples.reduce((m, sp) => (sp.w > m ? sp.w : m), 0),
+            r.oneWay ? (lanesPerDir === 3 ? 208 : 144) : (lanesPerDir === 3 ? 336 : 240),
+          );
+          const laneW = Math.max(14, (nominalW * 0.5 - 11) / lanesPerDir);
+          for (let i = 0; i < samples.length; i++) {
+            const p = samples[i];
+            if (p.w > maxW) maxW = p.w;
+            const hw = p.w * 0.5;
+            const nx = -p.ty * hw;
+            const ny = p.tx * hw;
+            const rx = Math.round(p.x);
+            const ry = Math.round(p.y);
+            leftPts.push(`${i === 0 ? 'M' : 'L'}${Math.round(p.x + nx)} ${Math.round(p.y + ny)}`);
+            rightPts.push(`L${Math.round(p.x - nx)} ${Math.round(p.y - ny)}`);
+            const usable = Math.max(0, hw - 11);
+            if (!r.oneWay && usable >= 1.32 * laneW) {
+              multiSegs.push(`${multiOpen ? 'L' : 'M'}${rx} ${ry}`);
+              multiOpen = true;
+            } else {
+              multiOpen = false;
+            }
+          }
+          rightPts.reverse();
+          const areaD = `${leftPts.join(' ')} ${rightPts.join(' ')} Z`;
+          const centerD = samples
+            .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${Math.round(p.x)} ${Math.round(p.y)}`)
+            .join(' ');
+          return {
+            id: r.id,
+            d: centerD,
+            areaD,
+            multiD: multiSegs.length >= 2 ? multiSegs.join(' ') : null,
+            surface: r.surface,
+            layer: r.layer ?? 0,
+            lanesPerDir,
+            oneWay: Boolean(r.oneWay),
+            width: Math.max(90, maxW),
+          };
+        }
+      }
       const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${Math.round(p.x)} ${Math.round(p.y)}`).join(' ');
       return {
         id: r.id,
         d,
+        areaD: null as string | null,
+        multiD: null as string | null,
         surface: r.surface,
         layer: r.layer ?? 0,
-        lanesPerDir: r.lanesPerDir ?? 1,
+        lanesPerDir,
         oneWay: Boolean(r.oneWay),
         width: Math.max(90, pts.reduce((m, p) => Math.max(m, p.w ?? 0), 0)),
       };
@@ -938,6 +993,37 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                               : isHighway
                                 ? '#475569'
                                 : '#334155';
+                if (isHighway && r.areaD) {
+                  return (
+                    <g key={r.id}>
+                      <path
+                        d={r.areaD}
+                        fill="#0f172a"
+                        stroke="#0f172a"
+                        strokeWidth={Math.max(24, 42 * s)}
+                        strokeLinejoin="round"
+                        opacity={0.92}
+                      />
+                      <path
+                        d={r.areaD}
+                        fill={coreStroke}
+                        stroke="none"
+                        opacity={r.layer > 0 ? 0.94 : 0.9}
+                      />
+                      {!r.oneWay && r.multiD && (
+                        <path
+                          d={r.multiD}
+                          fill="none"
+                          stroke="#fbbf24"
+                          strokeWidth={Math.max(16 * s, sw * 0.08)}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={0.85}
+                        />
+                      )}
+                    </g>
+                  );
+                }
                 return (
                   <g key={r.id}>
                     {isHighway && (
