@@ -25,6 +25,69 @@ import { SAVE_KEYS } from './SaveManager';
 
 export type GameMode = 'career' | 'sandbox';
 export type MissionRating = 'S' | 'A' | 'B' | 'C';
+export type ExpenseCategory = 'fuel' | 'repair' | 'upgrade' | 'truck' | 'ferry' | 'other';
+
+export interface CareerStats {
+  missionsCompleted: number;
+  missionsByRating: Record<MissionRating, number>;
+  perfectDeliveries: number;
+  totalDistanceKm: number;
+  totalFuelLiters: number;
+  ferryCrossings: number;
+  totalMissionBonusEur: number;
+  totalPenaltiesEur: number;
+  expensesByCategory: Record<ExpenseCategory, number>;
+}
+
+export interface DriverRankInfo {
+  title: string;
+  level: number;
+  nextTitle: string | null;
+  progressPct: number;
+  nextThresholdRep: number | null;
+}
+
+export function createInitialCareerStats(): CareerStats {
+  return {
+    missionsCompleted: 0,
+    missionsByRating: { S: 0, A: 0, B: 0, C: 0 },
+    perfectDeliveries: 0,
+    totalDistanceKm: 0,
+    totalFuelLiters: 0,
+    ferryCrossings: 0,
+    totalMissionBonusEur: 0,
+    totalPenaltiesEur: 0,
+    expensesByCategory: { fuel: 0, repair: 0, upgrade: 0, truck: 0, ferry: 0, other: 0 },
+  };
+}
+
+const DRIVER_RANKS: Array<{ minRep: number; title: string }> = [
+  { minRep: 0, title: 'Aprendiz de Estrada' },
+  { minRep: 500, title: 'Motorista Regional' },
+  { minRep: 1500, title: 'Transportador Sénior' },
+  { minRep: 3500, title: 'Comandante de Frota' },
+  { minRep: 7000, title: 'Magnata da Logística' },
+  { minRep: 12000, title: 'Lenda do RigWorld' },
+];
+
+export function computeDriverRank(totalRep: number): DriverRankInfo {
+  let idx = 0;
+  for (let i = 0; i < DRIVER_RANKS.length; i++) {
+    if (totalRep >= DRIVER_RANKS[i].minRep) idx = i;
+  }
+  const current = DRIVER_RANKS[idx];
+  const next = DRIVER_RANKS[idx + 1] ?? null;
+  const progressPct = next
+    ? Math.max(0, Math.min(100, Math.round(((totalRep - current.minRep) / (next.minRep - current.minRep)) * 100)))
+    : 100;
+  return {
+    title: current.title,
+    level: idx + 1,
+    nextTitle: next ? next.title : null,
+    progressPct,
+    nextThresholdRep: next ? next.minRep : null,
+  };
+}
 
 export interface TruckWearState {
   engine: number; // 0..100 (100 = fresh)
@@ -327,6 +390,8 @@ export class ReputationSystem {
   private careerMoneyEur: number = STARTING_CAREER_MONEY_EUR;
   private careerTotalEarnedEur: number = 0;
   private careerTotalSpentEur: number = 0;
+  private careerStats: CareerStats = createInitialCareerStats();
+  private unsavedDistanceKmAccum: number = 0;
   private careerCertificates: Record<CertificateId, CertificateState> = createInitialCertificates();
   private careerFleet: FleetTruckState[] = createInitialFleet(false);
   private careerActiveTruckId: string = 'truck_iveco_daily_4x2';
@@ -417,16 +482,75 @@ export class ReputationSystem {
     return this.careerMoneyEur;
   }
 
+  public getCareerStats(): CareerStats {
+    return {
+      ...this.careerStats,
+      missionsByRating: { ...this.careerStats.missionsByRating },
+      expensesByCategory: { ...this.careerStats.expensesByCategory },
+    };
+  }
+
   /** Deducts money from Career balance (free/no-op in Sandbox). Returns false if insufficient funds. */
-  public spendMoney(costEur: number): boolean {
+  public spendMoney(costEur: number, category: ExpenseCategory = 'other'): boolean {
     const cost = Math.max(0, Math.round(costEur));
     if (cost <= 0 || this.gameMode === 'sandbox') return true;
     if (this.careerMoneyEur < cost) return false;
     this.careerMoneyEur -= cost;
     this.careerTotalSpentEur += cost;
+    this.careerStats.expensesByCategory[category] =
+      (this.careerStats.expensesByCategory[category] ?? 0) + cost;
     this.saveToStorage();
     this.notify();
     return true;
+  }
+
+  public recordMissionCompleted(input: {
+    rating: MissionRating;
+    bonusEur?: number;
+    penaltiesEur?: number;
+    minCargoHealth?: number;
+    collisions?: number;
+  }): void {
+    if (this.gameMode === 'sandbox') return;
+    this.careerStats.missionsCompleted += 1;
+    this.careerStats.missionsByRating[input.rating] =
+      (this.careerStats.missionsByRating[input.rating] ?? 0) + 1;
+    if (
+      input.rating === 'S' &&
+      (input.collisions ?? 0) === 0 &&
+      (input.minCargoHealth ?? 100) >= 98
+    ) {
+      this.careerStats.perfectDeliveries += 1;
+    }
+    this.careerStats.totalMissionBonusEur += Math.max(0, Math.round(input.bonusEur ?? 0));
+    this.careerStats.totalPenaltiesEur += Math.max(0, Math.round(input.penaltiesEur ?? 0));
+    this.saveToStorage();
+    this.notify();
+  }
+
+  public addDrivenDistanceKm(deltaKm: number): void {
+    if (this.gameMode === 'sandbox' || !Number.isFinite(deltaKm) || deltaKm <= 0) return;
+    this.careerStats.totalDistanceKm += deltaKm;
+    this.unsavedDistanceKmAccum += deltaKm;
+    if (this.unsavedDistanceKmAccum >= 1.5) {
+      this.unsavedDistanceKmAccum = 0;
+      safeSetStorage(STORAGE_KEYS.playerStats, JSON.stringify(this.careerStats));
+      this.notify();
+    }
+  }
+
+  public recordFuelPurchased(liters: number): void {
+    if (this.gameMode === 'sandbox' || !Number.isFinite(liters) || liters <= 0) return;
+    this.careerStats.totalFuelLiters += Math.round(liters * 10) / 10;
+    safeSetStorage(STORAGE_KEYS.playerStats, JSON.stringify(this.careerStats));
+    this.notify();
+  }
+
+  public recordFerryCrossing(): void {
+    if (this.gameMode === 'sandbox') return;
+    this.careerStats.ferryCrossings += 1;
+    safeSetStorage(STORAGE_KEYS.playerStats, JSON.stringify(this.careerStats));
+    this.notify();
   }
 
   /** Test/debug helper to set Career balance directly. */
@@ -831,6 +955,8 @@ export class ReputationSystem {
       }
       this.careerMoneyEur -= price;
       this.careerTotalSpentEur += price;
+      this.careerStats.expensesByCategory.truck =
+        (this.careerStats.expensesByCategory.truck ?? 0) + price;
       spentEur = price;
     }
 
@@ -944,6 +1070,8 @@ export class ReputationSystem {
       }
       this.careerMoneyEur -= price;
       this.careerTotalSpentEur += price;
+      this.careerStats.expensesByCategory.upgrade =
+        (this.careerStats.expensesByCategory.upgrade ?? 0) + price;
     }
 
     if (slot === 'engine') {
@@ -1014,6 +1142,8 @@ export class ReputationSystem {
       }
       this.careerMoneyEur -= price;
       this.careerTotalSpentEur += price;
+      this.careerStats.expensesByCategory.upgrade =
+        (this.careerStats.expensesByCategory.upgrade ?? 0) + price;
     }
     owned.snowChainsOwned = true;
     truck.ownedUpgrades = owned;
@@ -1075,6 +1205,8 @@ export class ReputationSystem {
       }
       this.careerMoneyEur -= price;
       this.careerTotalSpentEur += price;
+      this.careerStats.expensesByCategory.upgrade =
+        (this.careerStats.expensesByCategory.upgrade ?? 0) + price;
     }
     if (nextEnable) owned.desertCoolingOwned = true;
     truck.ownedUpgrades = owned;
@@ -1120,6 +1252,8 @@ export class ReputationSystem {
     this.careerMoneyEur = STARTING_CAREER_MONEY_EUR;
     this.careerTotalEarnedEur = 0;
     this.careerTotalSpentEur = 0;
+    this.careerStats = createInitialCareerStats();
+    this.unsavedDistanceKmAccum = 0;
     this.careerCertificates = createInitialCertificates();
     this.careerFleet = createInitialFleet(false);
     this.careerActiveTruckId = 'truck_iveco_daily_4x2';
@@ -1127,6 +1261,7 @@ export class ReputationSystem {
     this.hasPersistedFleet = false;
     safeRemoveStorage(STORAGE_KEYS.hubReputation);
     safeRemoveStorage(STORAGE_KEYS.economy);
+    safeRemoveStorage(STORAGE_KEYS.playerStats);
     safeRemoveStorage(STORAGE_KEYS.certificates);
     safeRemoveStorage(STORAGE_KEYS.certificateProgress);
     safeRemoveStorage(STORAGE_KEYS.truckFleet);
@@ -1158,6 +1293,7 @@ export class ReputationSystem {
         totalSpentEur: this.careerTotalSpentEur,
       }),
     );
+    safeSetStorage(STORAGE_KEYS.playerStats, JSON.stringify(this.careerStats));
     safeSetStorage(
       STORAGE_KEYS.certificates,
       JSON.stringify(CERTIFICATE_IDS.filter((id) => this.careerCertificates[id].unlocked)),
@@ -1216,6 +1352,53 @@ export class ReputationSystem {
         }
         if (typeof parsed.totalSpentEur === 'number' && Number.isFinite(parsed.totalSpentEur) && parsed.totalSpentEur >= 0) {
           this.careerTotalSpentEur = Math.round(parsed.totalSpentEur);
+        }
+      } catch {
+        // ignore corrupt storage
+      }
+    }
+
+    // 1c. Career Player Stats
+    const rawStats = safeGetStorage(STORAGE_KEYS.playerStats);
+    if (rawStats) {
+      try {
+        const parsed = JSON.parse(rawStats) as Partial<CareerStats>;
+        const base = createInitialCareerStats();
+        if (parsed && typeof parsed === 'object') {
+          if (typeof parsed.missionsCompleted === 'number' && Number.isFinite(parsed.missionsCompleted)) {
+            base.missionsCompleted = Math.max(0, Math.round(parsed.missionsCompleted));
+          }
+          if (parsed.missionsByRating && typeof parsed.missionsByRating === 'object') {
+            for (const r of ['S', 'A', 'B', 'C'] as const) {
+              const v = Number(parsed.missionsByRating[r]);
+              if (Number.isFinite(v) && v >= 0) base.missionsByRating[r] = Math.round(v);
+            }
+          }
+          if (typeof parsed.perfectDeliveries === 'number' && Number.isFinite(parsed.perfectDeliveries)) {
+            base.perfectDeliveries = Math.max(0, Math.round(parsed.perfectDeliveries));
+          }
+          if (typeof parsed.totalDistanceKm === 'number' && Number.isFinite(parsed.totalDistanceKm)) {
+            base.totalDistanceKm = Math.max(0, parsed.totalDistanceKm);
+          }
+          if (typeof parsed.totalFuelLiters === 'number' && Number.isFinite(parsed.totalFuelLiters)) {
+            base.totalFuelLiters = Math.max(0, parsed.totalFuelLiters);
+          }
+          if (typeof parsed.ferryCrossings === 'number' && Number.isFinite(parsed.ferryCrossings)) {
+            base.ferryCrossings = Math.max(0, Math.round(parsed.ferryCrossings));
+          }
+          if (typeof parsed.totalMissionBonusEur === 'number' && Number.isFinite(parsed.totalMissionBonusEur)) {
+            base.totalMissionBonusEur = Math.max(0, Math.round(parsed.totalMissionBonusEur));
+          }
+          if (typeof parsed.totalPenaltiesEur === 'number' && Number.isFinite(parsed.totalPenaltiesEur)) {
+            base.totalPenaltiesEur = Math.max(0, Math.round(parsed.totalPenaltiesEur));
+          }
+          if (parsed.expensesByCategory && typeof parsed.expensesByCategory === 'object') {
+            for (const cat of ['fuel', 'repair', 'upgrade', 'truck', 'ferry', 'other'] as const) {
+              const v = Number(parsed.expensesByCategory[cat]);
+              if (Number.isFinite(v) && v >= 0) base.expensesByCategory[cat] = Math.round(v);
+            }
+          }
+          this.careerStats = base;
         }
       } catch {
         // ignore corrupt storage

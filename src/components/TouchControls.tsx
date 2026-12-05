@@ -19,7 +19,6 @@ interface TouchControlsProps {
   cargoHealth?: number;
   nearbyRepairBay?: { x: number; y: number } | null;
   headlightMode?: HeadlightMode;
-  autoHeadlights?: boolean;
   isOnIce?: boolean;
   snowChainsOwned?: boolean;
   snowChainsMounted?: boolean;
@@ -28,7 +27,6 @@ interface TouchControlsProps {
   engineState?: EngineIgnitionState;
   isOutOfFuel?: boolean;
   engineOffThrottlePulse?: boolean;
-  onToggleAutoLights?: () => void;
   onToggleLowBeam?: () => void;
   onToggleHighBeam?: () => void;
   onDecouple?: () => void;
@@ -49,7 +47,6 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   cargoHealth = 100,
   nearbyRepairBay = null,
   headlightMode = 'off',
-  autoHeadlights = true,
   isOnIce = false,
   snowChainsOwned = false,
   snowChainsMounted = false,
@@ -58,7 +55,6 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   engineState = 'on',
   isOutOfFuel = false,
   engineOffThrottlePulse = false,
-  onToggleAutoLights,
   onToggleLowBeam,
   onToggleHighBeam,
   onDecouple,
@@ -92,12 +88,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     }
   }, []);
 
-  const setGear = useCallback((gear: 'D' | 'R') => {
-    setCurrentGear(gear);
-    const scene = getMainScene();
-    if (scene && scene.truck) {
-      scene.truck.setTouchGear(gear);
-    }
+  const toggleGear = useCallback(() => {
+    setCurrentGear((prev) => {
+      const next: 'D' | 'R' = prev === 'D' ? 'R' : 'D';
+      const scene = getMainScene();
+      if (scene && scene.truck) {
+        scene.truck.setTouchGear(next);
+      }
+      return next;
+    });
   }, []);
 
   const toggleHandbrake = useCallback(() => {
@@ -158,12 +157,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           cargoHealth={cargoHealth}
           nearbyRepairBay={nearbyRepairBay}
           headlightMode={headlightMode}
-          autoHeadlights={autoHeadlights}
           currentGear={currentGear}
           handbrakeActive={handbrakeActive}
-          onSetGear={setGear}
+          onToggleGear={toggleGear}
           onToggleHandbrake={toggleHandbrake}
-          onToggleAutoLights={onToggleAutoLights}
           onToggleLowBeam={onToggleLowBeam}
           onToggleHighBeam={onToggleHighBeam}
           onDecouple={onDecouple}

@@ -923,22 +923,28 @@ export class Truck {
   }
 
   public toggleLowBeam() {
-    this.autoHeadlights = false;
-    this.setHeadlightMode(this.headlightMode === 'low' ? 'off' : 'low');
+    if (this.headlightMode === 'low') {
+      this.autoHeadlights = false;
+      this.setHeadlightMode('off');
+    } else {
+      this.autoHeadlights = true;
+      this.setHeadlightMode('low');
+    }
   }
 
   public toggleHighBeam() {
     if (this.headlightMode === 'high') {
       this.setHeadlightMode(this.autoHeadlights ? 'low' : 'off');
     } else {
+      this.autoHeadlights = true;
       this.setHeadlightMode('high');
     }
   }
 
   public cycleHeadlights() {
-    this.autoHeadlights = false;
     const next: HeadlightMode =
       this.headlightMode === 'off' ? 'low' : this.headlightMode === 'low' ? 'high' : 'off';
+    this.autoHeadlights = next !== 'off';
     this.setHeadlightMode(next);
   }
 

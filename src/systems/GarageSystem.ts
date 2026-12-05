@@ -34,6 +34,11 @@ export type WeatherModifier = 'clear' | 'rain' | 'fog' | 'storm' | 'night';
 const OFFICIAL_HUB_SET = new Set<string>(OFFICIAL_HUB_IDS);
 const ISLAND_HUB_SET = new Set<string>(ISLAND_HUB_IDS);
 
+export const HUB_DOMINANCE_REP_TARGET = 1000;
+export const HUB_DOMINANCE_FREIGHT_BONUS = 0.15;
+export const HUB_DOMINANCE_REPAIR_DISCOUNT = 0.25;
+export const HUB_DOMINANCE_FUEL_DISCOUNT = 0.20;
+
 export function isIslandHub(hubId: HubId): hubId is IslandHubId {
   return ISLAND_HUB_SET.has(hubId);
 }
@@ -81,6 +86,7 @@ export interface HubData {
   docks: HubDockSpec[];
   progress: number; // 0 to 100
   isDominant: boolean; // true when progress == 100
+  missionsCompleted?: number;
   unlockedBiomeTiles: string[];
   unlockedModifier: WeatherModifier;
   description: string;
@@ -99,8 +105,9 @@ export class GarageSystem {
   private static instance: GarageSystem;
   private hubs: Record<HubId, HubData>;
   private defaultDocksByHub: Record<string, HubDockSpec[]> = {};
+  private initialHubState: Record<string, { progress: number; isDominant: boolean; missionsCompleted: number; contracts: Array<{ id: string; completed: boolean }> }> = {};
   private knownDockLabels = new Map<string, string>();
-  private savedHubState: Record<string, { progress: number; isDominant: boolean; contracts?: Array<{ id: string; completed: boolean }> }> = {};
+  private savedHubState: Record<string, { progress: number; isDominant: boolean; missionsCompleted?: number; contracts?: Array<{ id: string; completed: boolean }> }> = {};
   private activeModifier: WeatherModifier = 'clear';
   private listeners: Array<() => void> = [];
 
@@ -127,6 +134,7 @@ export class GarageSystem {
         ],
         progress: 100, // Starting dominant hub
         isDominant: true,
+        missionsCompleted: 2,
         unlockedBiomeTiles: ['port_crane', 'shipping_container_blue', 'shipping_container_red', 'dock_water_edge'],
         unlockedModifier: 'rain',
         description: 'Terminais de contentores oceânicos, distribuição urbana, frigoríficos e cisternas alimentares.',
@@ -575,9 +583,18 @@ export class GarageSystem {
       },
     };
 
-    // Preserve official dock metadata (labels & fallback docks) before any dynamic world sync
+    // Preserve official dock metadata & initial hub progression before any saved progress overrides it
     for (const hub of Object.values(this.hubs)) {
+      if (typeof hub.missionsCompleted !== 'number') {
+        hub.missionsCompleted = 0;
+      }
       this.defaultDocksByHub[hub.id] = hub.docks.map((d) => ({ ...d }));
+      this.initialHubState[hub.id] = {
+        progress: hub.progress,
+        isDominant: hub.isDominant,
+        missionsCompleted: hub.missionsCompleted,
+        contracts: hub.contracts.map((c) => ({ id: c.id, completed: c.completed })),
+      };
       for (const d of hub.docks) {
         this.knownDockLabels.set(d.id, d.label);
       }
@@ -676,6 +693,7 @@ export class GarageSystem {
             docks: [],
             progress: saved?.progress ?? 0,
             isDominant: saved?.isDominant ?? false,
+            missionsCompleted: saved?.missionsCompleted ?? 0,
             unlockedBiomeTiles: [],
             unlockedModifier: 'clear',
             description,
@@ -832,6 +850,76 @@ export class GarageSystem {
     return ReputationSystem.getInstance().getHubReputation(id);
   }
 
+  /** Returns true when a hub has reached 100% dominance (or 1000+ Career reputation). */
+  public isHubDominated(hubId: HubId): boolean {
+    const hub = this.hubs[hubId];
+    if (!hub) return false;
+    if (hub.isDominant || hub.progress >= 100) return true;
+    const repSys = ReputationSystem.getInstance();
+    return !repSys.isSandbox() && repSys.getHubReputation(hubId) >= HUB_DOMINANCE_REP_TARGET;
+  }
+
+  /** Freight payout multiplier for missions originating at `originHub` (+15% when dominated). */
+  public getMissionPayoutMultiplier(originHub: HubId): number {
+    return this.isHubDominated(originHub) ? 1 + HUB_DOMINANCE_FREIGHT_BONUS : 1.0;
+  }
+
+  /** Workshop repair discount rate for garages inside `hubId` (-25% when dominated in Career). */
+  public getRepairDiscountRate(hubId: HubId): number {
+    if (ReputationSystem.getInstance().isSandbox()) return 0;
+    return this.isHubDominated(hubId) ? HUB_DOMINANCE_REPAIR_DISCOUNT : 0;
+  }
+
+  /** Fuel station discount rate for pumps inside `hubId` (-20% when dominated in Career). */
+  public getFuelDiscountRate(hubId: HubId): number {
+    if (ReputationSystem.getInstance().isSandbox()) return 0;
+    return this.isHubDominated(hubId) ? HUB_DOMINANCE_FUEL_DISCOUNT : 0;
+  }
+
+  /**
+   * Advances real regional dominance when completing an actual driving mission in Career mode.
+   * Returns any HUB IDs that transitioned to dominated (100%) on this delivery.
+   */
+  public recordMissionProgress(
+    originHub: HubId,
+    targetHub: HubId,
+    reputationAwarded: number,
+  ): HubId[] {
+    const repSys = ReputationSystem.getInstance();
+    if (repSys.isSandbox()) return [];
+
+    const newlyDominated: HubId[] = [];
+    const originGain = Math.max(12, Math.round((Math.max(0, reputationAwarded) / HUB_DOMINANCE_REP_TARGET) * 100));
+
+    const applyToHub = (hubId: HubId, gainPct: number) => {
+      const hub = this.hubs[hubId];
+      if (!hub) return;
+      const wasDominant = this.isHubDominated(hubId);
+      hub.missionsCompleted = (hub.missionsCompleted ?? 0) + 1;
+      const repReached = repSys.getHubReputation(hubId) >= HUB_DOMINANCE_REP_TARGET;
+      hub.progress = repReached ? 100 : Math.min(100, hub.progress + gainPct);
+      if (hub.progress >= 100 || repReached) {
+        hub.progress = 100;
+        hub.isDominant = true;
+        hub.contracts.forEach((c) => {
+          c.completed = true;
+        });
+      }
+      if (!wasDominant && hub.isDominant) {
+        newlyDominated.push(hubId);
+      }
+    };
+
+    applyToHub(originHub, originGain);
+    if (targetHub && targetHub !== originHub) {
+      applyToHub(targetHub, Math.max(6, Math.round(originGain * 0.5)));
+    }
+
+    this.saveProgress();
+    this.notify();
+    return newlyDominated;
+  }
+
   public completeContract(contractId: string) {
     for (const hub of Object.values(this.hubs)) {
       const contract = hub.contracts.find((c) => c.id === contractId);
@@ -907,6 +995,28 @@ export class GarageSystem {
     this.notify();
   }
 
+  public resetAllHubs() {
+    for (const hub of Object.values(this.hubs)) {
+      const initial = this.initialHubState[hub.id];
+      if (initial) {
+        hub.progress = initial.progress;
+        hub.isDominant = initial.isDominant;
+        hub.missionsCompleted = initial.missionsCompleted;
+        for (const c of hub.contracts) {
+          const orig = initial.contracts.find((ic) => ic.id === c.id);
+          c.completed = orig ? orig.completed : false;
+        }
+      } else {
+        hub.progress = 0;
+        hub.isDominant = false;
+        hub.missionsCompleted = 0;
+        hub.contracts.forEach((c) => (c.completed = false));
+      }
+    }
+    this.saveProgress();
+    this.notify();
+  }
+
   public subscribe(listener: () => void): () => void {
     this.listeners.push(listener);
     return () => {
@@ -924,6 +1034,7 @@ export class GarageSystem {
       merged[k] = {
         progress: v.progress,
         isDominant: v.isDominant,
+        missionsCompleted: v.missionsCompleted ?? 0,
         contracts: v.contracts.map((c) => ({ id: c.id, completed: c.completed })),
       };
     }
@@ -937,13 +1048,15 @@ export class GarageSystem {
       if (!state || typeof state !== 'object' || !state.hubs || typeof state.hubs !== 'object' || Array.isArray(state.hubs)) {
         return;
       }
-      const sanitizedSaved: Record<string, { progress: number; isDominant: boolean; contracts: Array<{ id: string; completed: boolean }> }> = {};
+      const sanitizedSaved: Record<string, { progress: number; isDominant: boolean; missionsCompleted: number; contracts: Array<{ id: string; completed: boolean }> }> = {};
       for (const [k, rawVal] of Object.entries(state.hubs as Record<string, unknown>)) {
         if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
         const v = rawVal as Record<string, unknown>;
         const rawProgress = Number(v.progress);
         const progress = Number.isFinite(rawProgress) ? Math.max(0, Math.min(100, rawProgress)) : 0;
         const isDominant = typeof v.isDominant === 'boolean' ? v.isDominant : progress >= 100;
+        const rawMissions = Number(v.missionsCompleted);
+        const missionsCompleted = Number.isFinite(rawMissions) ? Math.max(0, Math.round(rawMissions)) : 0;
         const contracts: Array<{ id: string; completed: boolean }> = Array.isArray(v.contracts)
           ? v.contracts
               .filter((c): c is { id: string; completed: boolean } =>
@@ -951,12 +1064,13 @@ export class GarageSystem {
               )
               .map((c) => ({ id: c.id, completed: Boolean(c.completed) }))
           : [];
-        sanitizedSaved[k] = { progress, isDominant, contracts };
+        sanitizedSaved[k] = { progress, isDominant, missionsCompleted, contracts };
 
         const hub = this.hubs[k as HubId];
         if (hub) {
           hub.progress = progress;
           hub.isDominant = isDominant;
+          hub.missionsCompleted = Math.max(hub.missionsCompleted ?? 0, missionsCompleted);
           for (const savedC of contracts) {
             const targetC = hub.contracts.find((c) => c.id === savedC.id);
             if (targetC) targetC.completed = savedC.completed;

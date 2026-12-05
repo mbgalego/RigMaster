@@ -36,6 +36,7 @@ import { CERTIFICATE_CATALOG } from '../systems/ReputationSystem';
 import { TRUCK_CATALOG, type DealershipId } from '../systems/TruckCatalog';
 import type { FerryTerminalId } from '../systems/FerrySystem';
 import { MissionSystem } from '../systems/MissionSystem';
+import { GarageSystem } from '../systems/GarageSystem';
 import { formatGpsDistance, type GpsManeuverType } from '../systems/GpsSystem';
 import { formatEur } from '../systems/EconomyMath';
 import type { GameTelemetry } from '../hooks/useGameTelemetry';
@@ -931,6 +932,13 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                   </span>
                 </div>
                 {telemetry.gameMode !== 'sandbox' &&
+                  (telemetry.lastMissionCompletion.hubBonusEur ?? 0) > 0 && (
+                    <div className="flex justify-between text-[11px] text-emerald-300/95">
+                      <span>Bónus HUB Dominado (+15%)</span>
+                      <span>+{formatEur(telemetry.lastMissionCompletion.hubBonusEur)}</span>
+                    </div>
+                  )}
+                {telemetry.gameMode !== 'sandbox' &&
                   (telemetry.lastMissionCompletion.cargoPenaltyEur > 0 ||
                     telemetry.lastMissionCompletion.collisionPenaltyEur > 0) && (
                     <div className="flex justify-between text-[11px] text-amber-300/90">
@@ -963,6 +971,20 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                   </span>
                 </div>
               </div>
+
+              {(telemetry.lastMissionCompletion.newlyDominatedHubs?.length ?? 0) > 0 && (
+                <div
+                  data-testid="mission-newly-dominated-hubs"
+                  className="text-xs text-emerald-200 bg-emerald-950/35 border border-emerald-500/40 rounded-lg px-3 py-2 space-y-0.5"
+                >
+                  <div className="font-semibold text-emerald-300">Novo HUB Dominado (Benefícios Ativos):</div>
+                  {telemetry.lastMissionCompletion.newlyDominatedHubs.map((hid) => (
+                    <div key={hid}>
+                      {GarageSystem.getInstance().getHub(hid).name} — +15% frete, −25% oficina, −20% combustível e Sinais Néon
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {telemetry.lastMissionCompletion.newlyUnlockedCertificates.length > 0 && (
                 <div className="text-xs text-amber-300 space-y-0.5">

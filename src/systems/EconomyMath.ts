@@ -54,12 +54,15 @@ export interface RepairBreakdown {
   parts: RepairPartQuote[];
   damagedCount: number;
   totalCostEur: number;
+  discountRate: number;
+  discountEur: number;
   truckTierMultiplier: number;
 }
 
 export interface MissionPayoutBreakdown {
   grossBaseEur: number;
   afterRatingEur: number;
+  hubBonusEur: number;
   cargoPenaltyEur: number;
   collisionPenaltyEur: number;
   netPayoutEur: number;
@@ -202,6 +205,7 @@ export function computeRepairBreakdown(params: {
   hasCoupledTrailer?: boolean;
   trailerHealth?: number;
   pupTrailerHealth?: number | null;
+  discountRate?: number;
 }): RepairBreakdown {
   const tierMult = getTruckRepairTierMultiplier(params.truckType);
   const d = params.damage;
@@ -276,10 +280,19 @@ export function computeRepairBreakdown(params: {
     });
   }
 
+  const rawDiscount = Number(params.discountRate ?? 0);
+  const discountRate = Number.isFinite(rawDiscount) ? Math.max(0, Math.min(0.8, rawDiscount)) : 0;
+
+  let rawTotalEur = 0;
   const parts: RepairPartQuote[] = defs.map((item) => {
     const healthPct = Math.round(Math.max(0, Math.min(100, item.health)) * 10) / 10;
     const damagePct = Math.round((100 - healthPct) * 10) / 10;
-    const costEur = computeSinglePartCost(item.id, healthPct, tierMult);
+    const baseCostEur = computeSinglePartCost(item.id, healthPct, tierMult);
+    rawTotalEur += baseCostEur;
+    const costEur =
+      baseCostEur > 0 && discountRate > 0
+        ? Math.max(25, Math.round((baseCostEur * (1 - discountRate)) / 5) * 5)
+        : baseCostEur;
     return {
       id: item.id,
       label: item.label,
@@ -293,18 +306,21 @@ export function computeRepairBreakdown(params: {
 
   const damagedCount = parts.filter((p) => p.needsRepair).length;
   const totalCostEur = parts.reduce((sum, p) => sum + p.costEur, 0);
+  const discountEur = Math.max(0, rawTotalEur - totalCostEur);
 
   return {
     parts,
     damagedCount,
     totalCostEur,
+    discountRate,
+    discountEur,
     truckTierMultiplier: tierMult,
   };
 }
 
 /**
  * Computes mission monetary payout (€) based on job complexity, distance, risk,
- * rating (S/A/B/C), cargo integrity penalty, and collision insurance deductible.
+ * rating (S/A/B/C), optional dominated-HUB bonus, cargo integrity penalty, and collision insurance deductible.
  */
 export function computeMissionPayoutEur(params: {
   baseReputation: number;
@@ -313,6 +329,7 @@ export function computeMissionPayoutEur(params: {
   rating: MissionRating;
   minCargoHealth?: number;
   collisions?: number;
+  hubBonusMult?: number;
 }): MissionPayoutBreakdown {
   const distKm = Math.max(0.5, params.distancePx / 1000);
   const grossBaseEur = Math.round(
@@ -320,6 +337,8 @@ export function computeMissionPayoutEur(params: {
   );
   const ratingMult = RATING_PAYOUT_MULTIPLIERS[params.rating] ?? 1.0;
   const afterRatingEur = Math.round(grossBaseEur * ratingMult);
+  const bonusMult = Math.max(1.0, params.hubBonusMult ?? 1.0);
+  const hubBonusEur = bonusMult > 1.0 ? Math.round(afterRatingEur * (bonusMult - 1.0)) : 0;
 
   const cargoHealth = Math.max(0, Math.min(100, params.minCargoHealth ?? 100));
   const cargoDamageRatio = (100 - cargoHealth) / 100;
@@ -334,12 +353,13 @@ export function computeMissionPayoutEur(params: {
 
   const netPayoutEur = Math.max(
     350,
-    Math.round((afterRatingEur - cargoPenaltyEur - collisionPenaltyEur) / 10) * 10,
+    Math.round((afterRatingEur + hubBonusEur - cargoPenaltyEur - collisionPenaltyEur) / 10) * 10,
   );
 
   return {
     grossBaseEur,
     afterRatingEur,
+    hubBonusEur,
     cargoPenaltyEur,
     collisionPenaltyEur,
     netPayoutEur,
@@ -351,6 +371,7 @@ export function estimateMissionPayoutsByRating(params: {
   baseReputation: number;
   distancePx: number;
   riskMultiplier: number;
+  hubBonusMult?: number;
 }): Record<MissionRating, number> {
   return {
     S: computeMissionPayoutEur({ ...params, rating: 'S', minCargoHealth: 100, collisions: 0 }).netPayoutEur,

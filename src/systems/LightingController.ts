@@ -159,6 +159,7 @@ export class LightingController {
   private scene: Phaser.Scene;
   private webglLightingActive: boolean = false;
   private autoLightsActive: boolean = false;
+  private lastSyncedTruck: Truck | null = null;
 
   private headlightLeft: Phaser.GameObjects.Light | null = null;
   private headlightRight: Phaser.GameObjects.Light | null = null;
@@ -241,7 +242,10 @@ export class LightingController {
       lightningFlashAlpha,
     );
 
-    // Automatic ambient-light & adverse-weather headlight sensor
+    // Automatic ambient-light & adverse-weather headlight sensor (runs on truck spawn/swap & sensor edge changes)
+    const isNewTruck = this.lastSyncedTruck !== truck;
+    this.lastSyncedTruck = truck;
+    const prevWantAutoOn = this.autoLightsActive;
     const wantAutoOn = evaluateAutoHeadlights(
       this.autoLightsActive,
       { r, g, b },
@@ -250,7 +254,7 @@ export class LightingController {
       forcedWeather,
     );
     this.autoLightsActive = wantAutoOn;
-    if (truck.autoHeadlights) {
+    if (truck.autoHeadlights && (isNewTruck || wantAutoOn !== prevWantAutoOn)) {
       truck.applyAutoHeadlights(wantAutoOn);
     }
 
@@ -575,6 +579,7 @@ export class LightingController {
     this.brakeLight = null;
     this.reverseLight = null;
     this.webglLightingActive = false;
+    this.lastSyncedTruck = null;
     this.cachedRayEmitters.length = 0;
     this.cachedDynamicOccluders.length = 0;
     this.cachedCircleOccluders.length = 0;

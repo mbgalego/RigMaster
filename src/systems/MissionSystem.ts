@@ -112,6 +112,7 @@ export interface MissionOffer extends MissionTemplate {
   riskMultiplier: number;
   estimatedRepByRating: Record<MissionRating, number>;
   estimatedPayoutByRating: Record<MissionRating, number>;
+  hubDominatedBonusActive?: boolean;
   targetDock: HubDockSpec;
   pickupDock?: HubDockSpec;
   resolvedStops?: ResolvedDeliveryStop[];
@@ -248,11 +249,13 @@ export interface MissionCompletionResult {
   hubReputationAfter: number;
   payoutEur: number;
   grossPayoutEur: number;
+  hubBonusEur: number;
   cargoPenaltyEur: number;
   collisionPenaltyEur: number;
   balanceAfterEur: number;
   newlyUnlockedCertificates: CertificateId[];
   newlyUnlockedTrucks: TruckType[];
+  newlyDominatedHubs: HubId[];
   metrics: MissionMetricsSnapshot;
   completedAt: number;
 }
@@ -1663,10 +1666,12 @@ export class MissionSystem {
       B: Math.round(template.baseReputation * RATING_MULTIPLIERS.B * riskMultiplier),
       C: Math.round(template.baseReputation * RATING_MULTIPLIERS.C * riskMultiplier),
     };
+    const hubBonusMult = garage.getMissionPayoutMultiplier(template.originHub);
     const estimatedPayoutByRating = estimateMissionPayoutsByRating({
       baseReputation: template.baseReputation,
       distancePx,
       riskMultiplier,
+      hubBonusMult,
     });
 
     return {
@@ -1675,6 +1680,7 @@ export class MissionSystem {
       riskMultiplier,
       estimatedRepByRating,
       estimatedPayoutByRating,
+      hubDominatedBonusActive: hubBonusMult > 1.0,
       targetDock,
       pickupDock,
       resolvedStops,
@@ -2157,7 +2163,9 @@ export class MissionSystem {
     );
 
     const repSys = ReputationSystem.getInstance();
+    const garageSys = GarageSystem.getInstance();
     const trucksFromRep = repSys.addHubReputation(active.mission.originHub, reputationAwarded);
+    const hubBonusMult = garageSys.getMissionPayoutMultiplier(active.mission.originHub);
 
     const payout = computeMissionPayoutEur({
       baseReputation: active.mission.baseReputation,
@@ -2166,8 +2174,23 @@ export class MissionSystem {
       rating,
       minCargoHealth: metrics.minCargoHealth,
       collisions: metrics.collisions,
+      hubBonusMult,
     });
     const balanceAfterEur = repSys.addMoney(payout.netPayoutEur);
+
+    const newlyDominatedHubs = garageSys.recordMissionProgress(
+      active.mission.originHub,
+      active.mission.targetHub,
+      reputationAwarded,
+    );
+
+    repSys.recordMissionCompleted({
+      rating,
+      bonusEur: payout.hubBonusEur,
+      penaltiesEur: payout.cargoPenaltyEur + payout.collisionPenaltyEur,
+      minCargoHealth: metrics.minCargoHealth,
+      collisions: metrics.collisions,
+    });
 
     const certInput: MissionCertificateInput = {
       trailerType: active.mission.trailerType,
@@ -2197,11 +2220,13 @@ export class MissionSystem {
       hubReputationAfter: repSys.getHubReputation(active.mission.originHub),
       payoutEur: payout.netPayoutEur,
       grossPayoutEur: payout.afterRatingEur,
+      hubBonusEur: payout.hubBonusEur,
       cargoPenaltyEur: payout.cargoPenaltyEur,
       collisionPenaltyEur: payout.collisionPenaltyEur,
       balanceAfterEur,
       newlyUnlockedCertificates: certRes.newlyUnlockedCertificates,
       newlyUnlockedTrucks,
+      newlyDominatedHubs,
       metrics,
       completedAt: Date.now(),
     };

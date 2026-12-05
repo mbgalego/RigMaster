@@ -214,6 +214,14 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
                 {formatEur(selectedCostEur)}
               </strong>
             </span>
+            {!isSandbox && breakdown.discountRate > 0 && breakdown.discountEur > 0 && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-emerald-400 font-semibold">
+                  Desconto HUB (−{Math.round(breakdown.discountRate * 100)}%): −{formatEur(breakdown.discountEur)}
+                </span>
+              </>
+            )}
             {!isSandbox && selectedDamagedParts.length > 0 && (
               <>
                 <span className="text-slate-600" aria-hidden="true">·</span>

@@ -660,23 +660,30 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         </div>
 
                         {/* Estimated EUR Payout & Reputation Breakdown */}
-                        <div className="text-[11px] font-mono tabular-nums text-slate-300 pt-0.5">
-                          Pagamento:{' '}
-                          <span className="text-emerald-400 font-bold">
-                            S +{formatEur(offer.estimatedPayoutByRating.S)}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300 pt-0.5">
+                          <span>
+                            Pagamento:{' '}
+                            <span className="text-emerald-400 font-bold">
+                              S +{formatEur(offer.estimatedPayoutByRating.S)}
+                            </span>
+                            {' / '}
+                            <span className="text-emerald-300/90">
+                              A +{formatEur(offer.estimatedPayoutByRating.A)}
+                            </span>
+                            {' / '}
+                            <span className="text-slate-300">
+                              B +{formatEur(offer.estimatedPayoutByRating.B)}
+                            </span>
+                            {' / '}
+                            <span className="text-slate-500">
+                              C +{formatEur(offer.estimatedPayoutByRating.C)}
+                            </span>
                           </span>
-                          {' / '}
-                          <span className="text-emerald-300/90">
-                            A +{formatEur(offer.estimatedPayoutByRating.A)}
-                          </span>
-                          {' / '}
-                          <span className="text-slate-300">
-                            B +{formatEur(offer.estimatedPayoutByRating.B)}
-                          </span>
-                          {' / '}
-                          <span className="text-slate-500">
-                            C +{formatEur(offer.estimatedPayoutByRating.C)}
-                          </span>
+                          {!isSandbox && offer.hubDominatedBonusActive && (
+                            <span className="text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+                              +15% HUB Dominado
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] font-mono tabular-nums text-slate-500">
                           Reputação: S +{offer.estimatedRepByRating.S} / A +{offer.estimatedRepByRating.A} / B +{offer.estimatedRepByRating.B} / C +{offer.estimatedRepByRating.C}

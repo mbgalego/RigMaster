@@ -91,6 +91,8 @@ export function createInitialTelemetry(): GameTelemetry {
     altitudeM: 0,
     gradePercent: 0,
     nearbySwapTruck: null,
+    repairDiscountRate: 0,
+    fuelDiscountRate: 0,
     currentHubId: 'harbor',
     hubReputation: { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0, arctic: 0, desert: 0 },
     activeMission: null,
@@ -217,6 +219,8 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     prev.desertCoolingActive !== next.desertCoolingActive ||
     Math.round(prev.altitudeM / 5) !== Math.round(next.altitudeM / 5) ||
     Math.round(prev.gradePercent) !== Math.round(next.gradePercent) ||
+    prev.repairDiscountRate !== next.repairDiscountRate ||
+    prev.fuelDiscountRate !== next.fuelDiscountRate ||
     prev.currentHubId !== next.currentHubId
   ) {
     return true;

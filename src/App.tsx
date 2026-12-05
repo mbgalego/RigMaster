@@ -58,6 +58,7 @@ const WorldMapModal = lazy(() => import('./components/WorldMapModal').then((m) =
 const MissionEditorModal = lazy(() => import('./components/MissionEditorModal').then((m) => ({ default: m.MissionEditorModal })));
 const LicensesModal = lazy(() => import('./components/LicensesModal').then((m) => ({ default: m.LicensesModal })));
 const GaragesModal = lazy(() => import('./components/GaragesModal').then((m) => ({ default: m.GaragesModal })));
+const PlayerProfileModal = lazy(() => import('./components/PlayerProfileModal').then((m) => ({ default: m.PlayerProfileModal })));
 const JsonMapModal = lazy(() => import('./components/JsonMapModal').then((m) => ({ default: m.JsonMapModal })));
 import {
   createInitialTelemetry,
@@ -119,6 +120,7 @@ import {
   Sparkles,
   Dices,
   Settings,
+  User,
 } from 'lucide-react';
 
 interface CollapsibleMenuSectionProps {
@@ -186,6 +188,7 @@ export default function App() {
   // Modals & Panels
   const [showLicenseModal, setShowLicenseModal] = useState<boolean>(false);
   const [showGarageModal, setShowGarageModal] = useState<boolean>(false);
+  const [showProfileModal, setShowProfileModal] = useState<boolean>(false);
   const [showMissionsModal, setShowMissionsModal] = useState<boolean>(false);
   const [missionsDispatchHubId, setMissionsDispatchHubId] = useState<HubId | null>(null);
   const [showMissionEditorModal, setShowMissionEditorModal] = useState<boolean>(false);
@@ -403,6 +406,7 @@ export default function App() {
     !bootState.ready ||
       showLicenseModal ||
       showGarageModal ||
+      showProfileModal ||
       showMissionsModal ||
       showMissionEditorModal ||
       showFleetModal ||
@@ -439,6 +443,7 @@ export default function App() {
     setShowWorldMapModal(false);
     setShowLicenseModal(false);
     setShowGarageModal(false);
+    setShowProfileModal(false);
     setShowJsonModal(false);
     setIsMenuOpen(false);
     MissionSystem.getInstance().clearLastCompletion();
@@ -1301,6 +1306,18 @@ export default function App() {
                     Progressão, Frota & Oficina
                   </div>
                   <div className="flex flex-col gap-0.5 mt-1">
+                    <button
+                      type="button"
+                      data-testid="btn-open-profile"
+                      onClick={() => {
+                        setShowProfileModal(true);
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <User className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <span>Perfil do Jogador</span>
+                    </button>
                     {telemetry.gameMode === 'sandbox' && (
                       <button
                         type="button"
@@ -3060,17 +3077,66 @@ export default function App() {
             open={showGarageModal}
             onClose={() => setShowGarageModal(false)}
             hubs={hubs}
-            activeWeather={activeWeather}
-            weatherDynamic={weatherDynamic}
-            onSetDynamicWeather={handleSetDynamicWeather}
-            onSetWeather={handleSetWeather}
-            onContractCompleted={handleReset}
-            onDominateAll={() => {
-              GarageSystem.getInstance().dominateAllHubs();
-              addToast('Todos os hubs dominados — sinais néon, biomas e meteorologia desbloqueados', 'success', 2800);
-            }}
+            hubReputation={telemetry.hubReputation}
             gameMode={telemetry.gameMode}
-            telemetry={telemetry}
+            onTravelToHub={(hubId) => {
+              const res = getMainScene()?.relocateToHub(hubId);
+              if (res?.ok) {
+                setShowGarageModal(false);
+                addToast(
+                  `Base transferida para ${GarageSystem.getInstance().getHub(hubId).name}`,
+                  'success',
+                  3000,
+                );
+              } else if (res?.reason) {
+                addToast(res.reason, 'blocked', 3600);
+              }
+            }}
+            onSetGpsToHub={(hub) => {
+              const colorHex =
+                Number.parseInt(hub.color.replace('#', ''), 16) || 0x38bdf8;
+              getMainScene()?.setManualGpsDestination({
+                x: Math.round(hub.locationWorld.x),
+                y: Math.round(hub.locationWorld.y),
+                label: hub.name,
+                subtitle: 'HUB Regional',
+                kind: 'poi',
+                poiId: `hub:${hub.id}`,
+                colorHex,
+              });
+              setShowGarageModal(false);
+              addToast(`GPS definido para ${hub.name}`, 'success', 2800);
+            }}
+          />
+        )}
+
+        {showProfileModal && (
+          <PlayerProfileModal
+            open={showProfileModal}
+            onClose={() => setShowProfileModal(false)}
+            gameMode={telemetry.gameMode}
+            money={telemetry.money}
+            hubs={hubs}
+            hubReputation={telemetry.hubReputation}
+            licenses={licenses}
+            activeTruckType={telemetry.activeTruckType}
+            currentHubId={telemetry.currentHubId}
+            onResetCareer={() => {
+              setShowProfileModal(false);
+              ReputationSystem.getInstance().resetCareerProgress();
+              GarageSystem.getInstance().resetAllHubs();
+              getMainScene()?.resetVehicleToSpawn(true);
+              addToast('Progresso da Carreira reiniciado', 'info', 3000);
+            }}
+            onImportBackupDone={() => {
+              addToast('Cópia de segurança restaurada — a recarregar...', 'success', 1500);
+              window.setTimeout(() => {
+                window.location.reload();
+              }, 600);
+            }}
+            onNotify={(message, kind = 'info') => {
+              addToast(message, kind, 3200);
+            }}
           />
         )}
 
@@ -3218,6 +3284,7 @@ export default function App() {
             pupTrailerHealth={telemetry.pupTrailerHealth}
             inRepairBay={Boolean(telemetry.nearbyRepairBay)}
             speedKmh={telemetry.speedKmh}
+            repairDiscountRate={telemetry.repairDiscountRate}
             onInstallUpgrade={handleInstallUpgrade}
             onToggleSnowChainsKit={() => getMainScene()?.buyOrToggleSnowChainsKit()}
             onToggleDesertCoolingKit={() => getMainScene()?.buyOrToggleDesertCoolingKit()}
@@ -3275,11 +3342,6 @@ export default function App() {
         cargoHealth={telemetry.cargoHealth}
         nearbyRepairBay={telemetry.nearbyRepairBay}
         headlightMode={telemetry.headlightMode}
-        autoHeadlights={telemetry.autoHeadlights}
-        onToggleAutoLights={() => {
-          const scene = getMainScene();
-          if (scene?.truck) scene.truck.toggleAutoHeadlights();
-        }}
         onToggleLowBeam={() => {
           const scene = getMainScene();
           if (scene?.truck) scene.truck.toggleLowBeam();

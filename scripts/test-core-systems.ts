@@ -62,7 +62,15 @@ import {
   requiresFerryCrossing,
   validateIslandMissionProfiles,
 } from '../src/systems/MissionSystem';
-import { GarageSystem, ISLAND_HUB_IDS, OFFICIAL_HUB_IDS } from '../src/systems/GarageSystem';
+import {
+  GarageSystem,
+  HUB_DOMINANCE_FREIGHT_BONUS,
+  HUB_DOMINANCE_FUEL_DISCOUNT,
+  HUB_DOMINANCE_REPAIR_DISCOUNT,
+  HUB_DOMINANCE_REP_TARGET,
+  ISLAND_HUB_IDS,
+  OFFICIAL_HUB_IDS,
+} from '../src/systems/GarageSystem';
 import {
   isOccludingWorldObject,
   extractWorldObjectOccluder,
@@ -84,7 +92,7 @@ import {
   hasTelemetryChanged,
   hasExamChanged,
 } from '../src/hooks/useGameTelemetry';
-import { ReputationSystem } from '../src/systems/ReputationSystem';
+import { ReputationSystem, computeDriverRank } from '../src/systems/ReputationSystem';
 import {
   computeArticulationGeometry,
   computeSoftMechanicalLock,
@@ -3379,6 +3387,238 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         badDockThrew &&
         worldTerrainLines < 1500,
       `islandMissions=${totalIslandMissions}/total=${MISSION_TEMPLATES.length}, missingThrew=${missingIslandThrew}, badDockThrew=${badDockThrew}, WorldTerrainLines=${worldTerrainLines}`,
+    );
+  }
+
+  // UI & UX Fixes: Hub banners + fallback, Reset HUBs, Garages weather removal, Fleet buttons, Auto headlights & Fuel icon
+  {
+    // 1) All 12 OFFICIAL_HUB_IDS + DEFAULT_HUB_BANNER exist in SpriteRegistry.ts and on disk
+    const srSrc = fs.readFileSync('src/systems/SpriteRegistry.ts', 'utf8');
+    const defaultMatch = srSrc.match(/DEFAULT_HUB_BANNER\s*=\s*['"]([^'"]+)['"]/);
+    const defaultPath = defaultMatch ? `public${defaultMatch[1]}` : '';
+    const defaultExists = Boolean(defaultPath && fs.existsSync(defaultPath));
+    const missingHubBanners = OFFICIAL_HUB_IDS.filter((hid) => {
+      const m = srSrc.match(new RegExp(`${hid}:\\s*['"]([^'"]+)['"]`));
+      if (!m) return true;
+      return !fs.existsSync(`public${m[1]}`);
+    });
+    const fallbackWired = srSrc.includes('HUB_BANNER_SPRITES[hubId] ?? DEFAULT_HUB_BANNER');
+
+    // 2) GarageSystem.dominateAllHubs() + resetAllHubs()
+    const gSys = GarageSystem.getInstance();
+    gSys.dominateAllHubs();
+    const allDominatedAfter = gSys.getHubs().every((h) => h.isDominant && h.progress === 100);
+    gSys.resetAllHubs();
+    const harborAfterReset = gSys.getHub('harbor');
+    const shipyardAfterReset = gSys.getHub('shipyard');
+    const industrialAfterReset = gSys.getHub('industrial');
+    const frostAfterReset = gSys.getHub('island_frost');
+    const resetWorks =
+      allDominatedAfter &&
+      harborAfterReset.isDominant &&
+      harborAfterReset.progress === 100 &&
+      !shipyardAfterReset.isDominant &&
+      shipyardAfterReset.progress === 40 &&
+      !industrialAfterReset.isDominant &&
+      industrialAfterReset.progress === 25 &&
+      !frostAfterReset.isDominant &&
+      frostAfterReset.progress === 0;
+
+    // 3) GaragesModal removes weather/reset/dominate-all/footer, replaces Ver no Mapa with Colocar no GPS, and restricts travel-to-base to Sandbox
+    const garagesSrc = fs.readFileSync('src/components/GaragesModal.tsx', 'utf8');
+    const mainSceneSrc = fs.readFileSync('src/scenes/MainScene.ts', 'utf8');
+    const garagesClean =
+      !garagesSrc.includes('Ambiente & Meteorologia') &&
+      !garagesSrc.includes('Modificador de Clima') &&
+      !garagesSrc.includes('btn-weather-') &&
+      !garagesSrc.includes('+25% Progresso') &&
+      !garagesSrc.includes('onContractCompleted') &&
+      !garagesSrc.includes('btn-reset-hubs') &&
+      !garagesSrc.includes('btn-dominate-all-hubs') &&
+      !garagesSrc.includes('Repor Domínio') &&
+      !garagesSrc.includes('Dominar Todos') &&
+      !garagesSrc.includes('Ver no Mapa') &&
+      garagesSrc.includes('Colocar no GPS') &&
+      garagesSrc.includes('btn-hub-gps-') &&
+      garagesSrc.includes('{isSandbox && (') &&
+      garagesSrc.includes('btn-hub-travel-') &&
+      garagesSrc.includes('HUB_DOMINANCE_FREIGHT_BONUS') &&
+      mainSceneSrc.includes('Viagem rápida disponível apenas no modo Sandbox.');
+
+    // 4) FleetGarageModal removes Mapa & Encontrar Stands, keeps Ver Stands no Mapa & remaining message
+    const fleetSrc = fs.readFileSync('src/components/FleetGarageModal.tsx', 'utf8');
+    const fleetClean =
+      fleetSrc.includes('btn-fleet-find-stands') &&
+      fleetSrc.includes('Ver Stands no Mapa') &&
+      fleetSrc.includes('Faltam {totalModels - ownedCount} camiões nos 5 Stands da região') &&
+      !fleetSrc.includes('Encontrar Stands') &&
+      !fleetSrc.includes('Compass') &&
+      !/>\s*Mapa\s*<\/button>/.test(fleetSrc);
+
+    // 5) GearLightCluster removes btn-auto-lights, includes Fuel icon inside hud-fuel-bar, uses single btn-gear-toggle; Truck re-enables auto on beam ON
+    const clusterSrc = fs.readFileSync('src/components/touch/GearLightCluster.tsx', 'utf8');
+    const touchControlsSrc = fs.readFileSync('src/components/TouchControls.tsx', 'utf8');
+    const truckSrc = fs.readFileSync('src/entities/Truck.ts', 'utf8');
+    const lightingSrc = fs.readFileSync('src/systems/LightingController.ts', 'utf8');
+    const hudLightsAndFuelClean =
+      !clusterSrc.includes('btn-auto-lights') &&
+      clusterSrc.includes('hud-fuel-bar') &&
+      clusterSrc.includes('<Fuel ') &&
+      clusterSrc.includes('btn-gear-toggle') &&
+      clusterSrc.includes('handleToggleGear') &&
+      touchControlsSrc.includes('onToggleGear={toggleGear}') &&
+      truckSrc.includes('this.autoHeadlights = true;') &&
+      truckSrc.includes("this.autoHeadlights = next !== 'off';") &&
+      lightingSrc.includes('isNewTruck || wantAutoOn !== prevWantAutoOn');
+
+    check(
+      'UX Fixes: 12 hub banners + fallback on disk, resetAllHubs, Garages weather/fake contract removed, Fleet buttons cleaned, HUD fuel icon, auto lights & D/R toggle',
+      defaultExists &&
+        missingHubBanners.length === 0 &&
+        fallbackWired &&
+        resetWorks &&
+        garagesClean &&
+        fleetClean &&
+        hudLightsAndFuelClean,
+      `default=${defaultExists}, missingBanners=[${missingHubBanners.join(',')}], reset=${resetWorks}, garages=${garagesClean}, fleet=${fleetClean}, hud=${hudLightsAndFuelClean}`,
+    );
+  }
+
+  // Option 1 (Real HUB Dominance & Perks) + Player Profile (CareerStats, Rank, Expenses, Backup)
+  {
+    const rep = ReputationSystem.getInstance();
+    const gSys = GarageSystem.getInstance();
+    rep.resetCareerProgress();
+    rep.setGameMode('career');
+    gSys.resetAllHubs();
+
+    // 1) EconomyMath repair discount & HUB freight bonus
+    const cleanDmg = createCleanTruckDamage();
+    cleanDmg.engine = 50;
+    cleanDmg.chassis = 60;
+    const cleanWear = createCleanTruckWear();
+    const baseRepair = computeRepairBreakdown({
+      truckType: 'scania_r_4x2',
+      damage: cleanDmg,
+      wear: cleanWear,
+      hasCoupledTrailer: false,
+      discountRate: 0,
+    });
+    const discountedRepair = computeRepairBreakdown({
+      truckType: 'scania_r_4x2',
+      damage: cleanDmg,
+      wear: cleanWear,
+      hasCoupledTrailer: false,
+      discountRate: HUB_DOMINANCE_REPAIR_DISCOUNT,
+    });
+    const basePayout = computeMissionPayoutEur({
+      baseReputation: 220,
+      distancePx: 3000,
+      riskMultiplier: 1.2,
+      rating: 'S',
+      minCargoHealth: 100,
+      collisions: 0,
+      hubBonusMult: 1,
+    });
+    const hubBonusPayout = computeMissionPayoutEur({
+      baseReputation: 220,
+      distancePx: 3000,
+      riskMultiplier: 1.2,
+      rating: 'S',
+      minCargoHealth: 100,
+      collisions: 0,
+      hubBonusMult: 1 + HUB_DOMINANCE_FREIGHT_BONUS,
+    });
+
+    // 2) Non-dominated vs dominated HUB multipliers + recordMissionProgress unlocking dominance
+    const shipBefore = gSys.isHubDominated('shipyard');
+    const multBefore = gSys.getMissionPayoutMultiplier('shipyard');
+    const repairDiscBefore = gSys.getRepairDiscountRate('shipyard');
+    const fuelDiscBefore = gSys.getFuelDiscountRate('shipyard');
+
+    const newlyDominated = gSys.recordMissionProgress('shipyard', 'harbor', 600);
+    const shipAfter = gSys.isHubDominated('shipyard');
+    const multAfter = gSys.getMissionPayoutMultiplier('shipyard');
+    const repairDiscAfter = gSys.getRepairDiscountRate('shipyard');
+    const fuelDiscAfter = gSys.getFuelDiscountRate('shipyard');
+
+    // 3) CareerStats tracking + categorized expenses + computeDriverRank + SaveManager roundtrip
+    const spendFuelOk = rep.spendMoney(150, 'fuel');
+    const spendRepairOk = rep.spendMoney(320, 'repair');
+    rep.recordMissionCompleted({
+      rating: 'S',
+      bonusEur: 450,
+      penaltiesEur: 25,
+      minCargoHealth: 100,
+      collisions: 0,
+    });
+    rep.addDrivenDistanceKm(18.5);
+    rep.recordFuelPurchased(85.5);
+    rep.recordFerryCrossing();
+    const stats = rep.getCareerStats();
+    const rankLow = computeDriverRank(0);
+    const rankMid = computeDriverRank(2000);
+    const rankTop = computeDriverRank(15000);
+
+    const exportedJson = SaveManager.exportProgressJSON();
+    const parsedBundle = JSON.parse(exportedJson) as { entries?: Record<string, string> };
+    const importedBundle = SaveManager.importProgressJSON(exportedJson);
+    const backupHasPlayerStats =
+      importedBundle.ok &&
+      importedBundle.restoredKeys > 0 &&
+      Boolean(parsedBundle.entries && SAVE_KEYS.playerStats in parsedBundle.entries);
+
+    // 4) UI integration wiring checks
+    const profileSrc = fs.readFileSync('src/components/PlayerProfileModal.tsx', 'utf8');
+    const missionsSrc = fs.readFileSync('src/components/MissionsModal.tsx', 'utf8');
+    const hudSrc = fs.readFileSync('src/components/GameHUD.tsx', 'utf8');
+    const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+    const uiWired =
+      profileSrc.includes('player-profile-modal') &&
+      profileSrc.includes('Exportar Backup') &&
+      profileSrc.includes('Importar Backup') &&
+      missionsSrc.includes('+15% HUB Dominado') &&
+      hudSrc.includes('mission-newly-dominated-hubs') &&
+      hudSrc.includes('Bónus HUB Dominado (+15%)') &&
+      appSrc.includes('btn-open-profile') &&
+      appSrc.includes('relocateToHub') &&
+      appSrc.includes('repairDiscountRate={telemetry.repairDiscountRate}');
+
+    // Restore clean state for any subsequent tests
+    rep.resetCareerProgress();
+    gSys.resetAllHubs();
+
+    check(
+      'Option 1 HUB Dominance Perks & Player Profile CareerStats/Rank/Backup',
+      !shipBefore &&
+        multBefore === 1 &&
+        repairDiscBefore === 0 &&
+        fuelDiscBefore === 0 &&
+        newlyDominated.includes('shipyard') &&
+        shipAfter &&
+        Math.abs(multAfter - (1 + HUB_DOMINANCE_FREIGHT_BONUS)) < 1e-6 &&
+        Math.abs(repairDiscAfter - HUB_DOMINANCE_REPAIR_DISCOUNT) < 1e-6 &&
+        Math.abs(fuelDiscAfter - HUB_DOMINANCE_FUEL_DISCOUNT) < 1e-6 &&
+        discountedRepair.totalCostEur < baseRepair.totalCostEur &&
+        discountedRepair.discountEur > 0 &&
+        hubBonusPayout.hubBonusEur > 0 &&
+        hubBonusPayout.netPayoutEur > basePayout.netPayoutEur &&
+        spendFuelOk &&
+        spendRepairOk &&
+        stats.expensesByCategory.fuel === 150 &&
+        stats.expensesByCategory.repair === 320 &&
+        stats.missionsCompleted === 1 &&
+        stats.missionsByRating.S === 1 &&
+        stats.perfectDeliveries === 1 &&
+        stats.totalDistanceKm >= 18.4 &&
+        stats.totalFuelLiters >= 85.4 &&
+        stats.ferryCrossings === 1 &&
+        rankLow.level === 1 &&
+        rankMid.level === 3 &&
+        rankTop.level === 6 &&
+        backupHasPlayerStats &&
+        uiWired,
+      `ship=${shipBefore}->${shipAfter}, mult=${multAfter}, repair=${discountedRepair.totalCostEur}/${baseRepair.totalCostEur}, bonus=${hubBonusPayout.hubBonusEur}, stats=${JSON.stringify(stats)}, backup=${backupHasPlayerStats}, ui=${uiWired}`,
     );
   }
 }

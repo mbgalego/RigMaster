@@ -651,8 +651,10 @@ export const REPAIR_PART_SPRITES: Record<RepairPartId, string> = {
   trailer: '/assets/sprites/ui/repairs/repair_trailer.webp',
 };
 
+export const DEFAULT_HUB_BANNER = '/assets/sprites/ui/hubs/hub_generic.jpg';
+
 /**
- * Panoramic 16:9 postcard banners for the 5 official regional hubs (Phase D5.2.3).
+ * Panoramic 16:9 postcard banners for the official regional hubs (Phase D5.2.3 + Expansions).
  */
 export const HUB_BANNER_SPRITES: Record<string, string> = {
   harbor: '/assets/sprites/ui/hubs/hub_harbor.jpg',
@@ -662,6 +664,11 @@ export const HUB_BANNER_SPRITES: Record<string, string> = {
   serra: '/assets/sprites/ui/hubs/hub_serra.jpg',
   arctic: '/assets/sprites/buildings/arctic_outpost.webp',
   desert: '/assets/sprites/buildings/desert_outpost.webp',
+  island_atlantic: '/assets/sprites/ui/hubs/hub_island_atlantic.jpg',
+  island_frost: '/assets/sprites/ui/hubs/hub_island_frost.jpg',
+  island_dunes: '/assets/sprites/ui/hubs/hub_island_dunes.jpg',
+  island_emerald: '/assets/sprites/ui/hubs/hub_island_emerald.jpg',
+  island_south: '/assets/sprites/ui/hubs/hub_island_south.jpg',
 };
 
 /**
@@ -1024,8 +1031,8 @@ export class SpriteRegistry {
     return REPAIR_PART_SPRITES[partId];
   }
 
-  public static getHubBanner(hubId: string): string | null {
-    return HUB_BANNER_SPRITES[hubId] ?? null;
+  public static getHubBanner(hubId: string): string {
+    return HUB_BANNER_SPRITES[hubId] ?? DEFAULT_HUB_BANNER;
   }
 
   public static getLicenseBadgeSprite(id: LicenseId): string {

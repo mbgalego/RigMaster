@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useRef } from 'react';
+import { Fuel } from 'lucide-react';
 import { getMainScene } from '../../main';
 import type { MainScene } from '../../scenes/MainScene';
 import type { HeadlightMode } from '../../entities/Truck';
@@ -12,12 +13,11 @@ export interface GearLightClusterProps {
   cargoHealth: number;
   nearbyRepairBay: { x: number; y: number } | null;
   headlightMode: HeadlightMode;
-  autoHeadlights: boolean;
   currentGear: 'D' | 'R';
   handbrakeActive: boolean;
-  onSetGear: (gear: 'D' | 'R') => void;
+  onSetGear?: (gear: 'D' | 'R') => void;
+  onToggleGear?: () => void;
   onToggleHandbrake: () => void;
-  onToggleAutoLights?: () => void;
   onToggleLowBeam?: () => void;
   onToggleHighBeam?: () => void;
   onDecouple?: () => void;
@@ -33,45 +33,32 @@ export const GearLightCluster: React.FC<GearLightClusterProps> = ({
   cargoHealth,
   nearbyRepairBay,
   headlightMode,
-  autoHeadlights,
   currentGear,
   handbrakeActive,
   onSetGear,
+  onToggleGear,
   onToggleHandbrake,
-  onToggleAutoLights,
   onToggleLowBeam,
   onToggleHighBeam,
   onDecouple,
   onRepair,
 }) => {
+  const lastGearPointerDownAtRef = useRef<number>(0);
+
+  const handleToggleGear = () => {
+    if (onToggleGear) {
+      onToggleGear();
+    } else {
+      onSetGear?.(currentGear === 'D' ? 'R' : 'D');
+    }
+  };
+
   return (
     <div className="flex items-end gap-2">
       {/* Esquerda do mostrador de combustível & D/R: Luzes (Médios/Máximos) por cima de Desengate + (P) */}
       <div className="flex flex-col items-end gap-1.5">
-        {/* Botões de Luzes (Auto, Médios e Máximos) */}
+        {/* Botões de Luzes (Médios e Máximos — Auto sempre ativo ao ligar médios/máximos) */}
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="btn-auto-lights"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (onToggleAutoLights) onToggleAutoLights();
-              else getMainScene()?.truck?.toggleAutoHeadlights();
-            }}
-            style={{ touchAction: 'none' }}
-            className={`w-8 h-7 rounded-lg border transition flex items-center justify-center shadow-md select-none touch-none text-[10px] font-black tracking-tight ${
-              autoHeadlights
-                ? 'bg-amber-400/90 text-slate-950 border-amber-200 shadow-amber-400/40'
-                : 'bg-slate-950/70 text-slate-300 border-white/20 hover:text-white'
-            }`}
-            title="Luzes Automáticas — sensor crepuscular & chuva/nevoeiro (Shift+L)"
-            aria-label="Luzes Automáticas"
-            aria-pressed={autoHeadlights}
-          >
-            <span className="leading-none">AUTO</span>
-          </button>
-
           <button
             type="button"
             data-testid="btn-low-beam"
@@ -222,8 +209,9 @@ export const GearLightCluster: React.FC<GearLightClusterProps> = ({
         )}
         {fuelPercent !== undefined && (
           <div
-            className="relative w-16 h-3.5 bg-slate-700 rounded overflow-hidden border border-white/20 shadow-inner"
-            title={fuelLevel !== undefined ? `${Math.round(fuelLevel)} L no tanque` : undefined}
+            data-testid="hud-fuel-bar"
+            className="relative w-[72px] h-4 bg-slate-700 rounded overflow-hidden border border-white/20 shadow-inner"
+            title={fuelLevel !== undefined ? `Combustível: ${Math.round(fuelLevel)} L` : 'Combustível'}
           >
             <div
               className={`absolute left-0 top-0 h-full transition-all duration-100 ${
@@ -231,62 +219,54 @@ export const GearLightCluster: React.FC<GearLightClusterProps> = ({
               }`}
               style={{ width: `${Math.max(0, Math.min(100, fuelPercent))}%` }}
             />
-            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-black font-mono leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
-              {Math.round(fuelPercent)}%
+            <span className="absolute inset-0 flex items-center justify-center gap-1 text-[9px] font-black font-mono leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
+              <Fuel className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+              <span>{Math.round(fuelPercent)}%</span>
             </span>
           </div>
         )}
 
-        {/* Compact Gear Switch Pill (D / R) */}
-        <div
-          className="flex items-center bg-slate-950/75 p-1 rounded-full border border-white/20 shadow-lg select-none touch-none"
+        {/* Compact Gear Switch Pill (D / R) — click/touch anywhere toggles between D and R */}
+        <button
+          type="button"
+          data-testid="btn-gear-toggle"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            lastGearPointerDownAtRef.current = performance.now();
+            handleToggleGear();
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (performance.now() - lastGearPointerDownAtRef.current < 400) return;
+            handleToggleGear();
+          }}
           style={{ touchAction: 'none' }}
+          className="flex items-center bg-slate-950/75 p-1 rounded-full border border-white/20 shadow-lg select-none touch-none cursor-pointer hover:border-white/35 active:scale-95 transition-transform"
+          title={currentGear === 'D' ? 'Alternar Marcha (Atual: D → R)' : 'Alternar Marcha (Atual: R → D)'}
+          aria-label="Alternar marcha entre Frente (D) e Marcha-Atrás (R)"
+          aria-pressed={currentGear === 'R'}
         >
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSetGear('D');
-            }}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSetGear('D');
-            }}
-            style={{ touchAction: 'none' }}
-            className={`px-3 py-1 rounded-full text-xs font-black transition-all select-none touch-none ${
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-black transition-all select-none ${
               currentGear === 'D'
                 ? 'bg-cyan-500 text-black shadow-md shadow-cyan-500/40'
-                : 'text-slate-400 hover:text-white'
+                : 'text-slate-400'
             }`}
-            title="Marcha para a Frente"
           >
             D
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSetGear('R');
-            }}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSetGear('R');
-            }}
-            style={{ touchAction: 'none' }}
-            className={`px-3 py-1 rounded-full text-xs font-black transition-all select-none touch-none ${
+          </span>
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-black transition-all select-none ${
               currentGear === 'R'
                 ? 'bg-amber-500 text-black shadow-md shadow-amber-500/40'
-                : 'text-slate-400 hover:text-white'
+                : 'text-slate-400'
             }`}
-            title="Marcha-Atrás (R)"
           >
             R
-          </button>
-        </div>
+          </span>
+        </button>
       </div>
     </div>
   );

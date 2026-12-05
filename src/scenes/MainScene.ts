@@ -491,6 +491,8 @@ export class MainScene extends Phaser.Scene {
     altitudeM: number;
     gradePercent: number;
     nearbySwapTruck: { id: string; type: TruckType; name: string; dist: number } | null;
+    repairDiscountRate: number;
+    fuelDiscountRate: number;
     currentHubId: HubId;
     hubReputation: Record<HubId, number>;
     activeMission: ActiveMissionState | null;
@@ -589,6 +591,8 @@ export class MainScene extends Phaser.Scene {
     altitudeM: 0,
     gradePercent: 0,
     nearbySwapTruck: null,
+    repairDiscountRate: 0,
+    fuelDiscountRate: 0,
     currentHubId: 'harbor',
     hubReputation: { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0, arctic: 0, desert: 0 },
     activeMission: null,
@@ -599,6 +603,7 @@ export class MainScene extends Phaser.Scene {
     coupling: { decoupleReady: false, coupledName: null, blocked: null, notice: null, noticeKind: 'info', noticeSeq: 0, noticeDurationMs: 3500 },
   };
 
+  private lastDistanceSamplePos: { x: number; y: number } | null = null;
   private bootFramesRendered: number = 0;
   private deferredSpritesStarted: boolean = false;
 
@@ -1149,15 +1154,11 @@ export class MainScene extends Phaser.Scene {
         this.toggleSnowChains();
       });
 
-      // Cycle headlights manually (Off -> Low -> High -> Off) with L; Shift+L toggles Auto-Headlights sensor
+      // Cycle headlights manually (Off -> Low -> High -> Off) with L; auto re-activates when beams are turned ON
       this.input.keyboard.on('keydown-L', (event: KeyboardEvent) => {
         if (this.isTypingInInput(event) || this.isEditorMode) return;
         if (this.truck) {
-          if (event.shiftKey) {
-            this.truck.toggleAutoHeadlights();
-          } else {
-            this.truck.cycleHeadlights();
-          }
+          this.truck.cycleHeadlights();
         }
       });
 
@@ -2164,7 +2165,12 @@ export class MainScene extends Phaser.Scene {
     this.truck.vLong = 0;
     this.truck.currentSpeed = 0;
 
-    const unitPrice = getFuelUnitPrice(this.truck.truckType);
+    const baseUnitPrice = getFuelUnitPrice(this.truck.truckType);
+    const pumpHubId = this.garageSystem.findHubForPosition(nearest.x, nearest.y);
+    const fuelDiscount = !this.reputationSystem.isSandbox()
+      ? this.garageSystem.getFuelDiscountRate(pumpHubId)
+      : 0;
+    const unitPrice = baseUnitPrice * (1 - fuelDiscount);
     const unitLabel = getFuelUnitLabel(this.truck.truckType);
     const needed = Math.max(0, this.truck.fuelCapacity - this.truck.fuelLevel);
     if (needed < 0.5) {
@@ -2197,11 +2203,13 @@ export class MainScene extends Phaser.Scene {
         const toAdd = Math.min(needed, maxAffordable);
         added = this.truck.refuel(toAdd);
         const cost = Math.min(balance, Math.max(1, Math.round(added * unitPrice)));
-        this.reputationSystem.spendMoney(cost);
+        this.reputationSystem.spendMoney(cost, 'fuel');
+        this.reputationSystem.recordFuelPurchased(added);
         const partial = added < needed - 1;
+        const discountTag = fuelDiscount > 0 ? ` (−${Math.round(fuelDiscount * 100)}% HUB)` : '';
         noticeText = partial
-          ? `Abastecido (parcial): +${Math.round(added)} ${unitLabel} · −${formatEur(cost)}`
-          : `Abastecido: +${Math.round(added)} ${unitLabel} · −${formatEur(cost)}`;
+          ? `Abastecido (parcial): +${Math.round(added)} ${unitLabel} · −${formatEur(cost)}${discountTag}`
+          : `Abastecido: +${Math.round(added)} ${unitLabel} · −${formatEur(cost)}${discountTag}`;
       }
     }
 
@@ -2341,6 +2349,11 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
+    const repairDiscountRate =
+      !isSandbox && bay
+        ? this.garageSystem.getRepairDiscountRate(this.garageSystem.findHubForPosition(bay.x, bay.y))
+        : 0;
+
     const breakdown = computeRepairBreakdown({
       truckType: this.truck.truckType,
       damage: this.truck.damage,
@@ -2348,6 +2361,7 @@ export class MainScene extends Phaser.Scene {
       hasCoupledTrailer: Boolean(this.trailer),
       trailerHealth: this.trailer ? this.trailer.trailerHealth : 100,
       pupTrailerHealth: this.pupTrailer ? this.pupTrailer.trailerHealth : null,
+      discountRate: repairDiscountRate,
     });
 
     const requested = new Set(parts);
@@ -2360,7 +2374,7 @@ export class MainScene extends Phaser.Scene {
 
     const totalCost = isSandbox ? 0 : toRepair.reduce((sum, p) => sum + p.costEur, 0);
     if (!isSandbox && totalCost > 0) {
-      if (!this.reputationSystem.spendMoney(totalCost)) {
+      if (!this.reputationSystem.spendMoney(totalCost, 'repair')) {
         const balance = this.reputationSystem.getMoney();
         const reason = `Saldo insuficiente (${formatEur(balance)} / ${formatEur(totalCost)} necessários)`;
         this.setCouplingNotice(reason, 'blocked');
@@ -2387,7 +2401,9 @@ export class MainScene extends Phaser.Scene {
     this.isRepairing = true;
     this.repairingBay = bay ? { x: bay.x, y: bay.y } : null;
     const countLabel = toRepair.length === 1 ? '1 peça' : `${toRepair.length} peças`;
-    const priceText = isSandbox ? 'Gratuito (Sandbox)' : `−${formatEur(totalCost)}`;
+    const discountTag =
+      !isSandbox && repairDiscountRate > 0 ? ` (−${Math.round(repairDiscountRate * 100)}% HUB)` : '';
+    const priceText = isSandbox ? 'Gratuito (Sandbox)' : `−${formatEur(totalCost)}${discountTag}`;
     this.setCouplingNotice(`Reparação concluída (${countLabel}) · ${priceText}`, 'success');
     this.audio.playRepair();
 
@@ -2398,6 +2414,118 @@ export class MainScene extends Phaser.Scene {
     });
 
     return { ok: true, spentEur: totalCost };
+  }
+
+  /**
+   * Relocates the player's rig directly to a dominated HUB operational base
+   * (or any HUB in Sandbox) when stopped and outside active exams/Career missions.
+   */
+  public relocateToHub(hubId: HubId): { ok: boolean; reason?: string } {
+    if (!this.truck || this.isEditorMode) {
+      return { ok: false, reason: 'Indisponível no editor.' };
+    }
+    if (this.licenseSystem?.getActiveExam().active) {
+      const reason = 'Viagem rápida bloqueada durante exame ativo.';
+      this.setCouplingNotice(reason, 'blocked');
+      return { ok: false, reason };
+    }
+    const isSandbox = this.reputationSystem.isSandbox();
+    if (!isSandbox) {
+      const reason = 'Viagem rápida disponível apenas no modo Sandbox.';
+      this.setCouplingNotice(reason, 'blocked');
+      return { ok: false, reason };
+    }
+    if (!this.garageSystem.hasHub(hubId)) {
+      return { ok: false, reason: 'HUB não encontrado.' };
+    }
+    if (Math.abs(this.truck.speedKmh) > 5) {
+      const reason = 'Pare totalmente o camião antes de viajar para a base.';
+      this.setCouplingNotice(reason, 'info');
+      return { ok: false, reason };
+    }
+
+    const hub = this.garageSystem.getHub(hubId);
+    let targetX = hub.locationWorld.x;
+    let targetY = hub.locationWorld.y;
+    let targetAngleRad = 0;
+
+    // Pick closest clear ground-level road centerline sample to the HUB sign
+    let bestRoad: { x: number; y: number; angle: number; dist: number } | null = null;
+    for (const road of this.roadNetwork.roads) {
+      if ((road.layer ?? 0) !== 0) continue;
+      const samples = RoadNetwork.sampleRoad(road, 72);
+      const margin = this.trailer ? 2 : 0;
+      const startIdx = Math.min(margin, Math.max(0, samples.length - 1));
+      const endIdx = Math.max(startIdx, samples.length - 1 - margin);
+      for (let i = startIdx; i <= endIdx; i++) {
+        const s = samples[i];
+        const dist = Phaser.Math.Distance.Between(hub.locationWorld.x, hub.locationWorld.y, s.x, s.y);
+        if (dist > hub.regionRadius) continue;
+        if (bestRoad && dist >= bestRoad.dist) continue;
+        const baseAngle = Math.atan2(s.tx, -s.ty);
+        if (this.isRecoveryRigClear(s.x, s.y, baseAngle)) {
+          bestRoad = { x: s.x, y: s.y, angle: baseAngle, dist };
+        } else if (this.isRecoveryRigClear(s.x, s.y, baseAngle + Math.PI)) {
+          bestRoad = { x: s.x, y: s.y, angle: baseAngle + Math.PI, dist };
+        }
+      }
+    }
+
+    if (bestRoad) {
+      targetX = bestRoad.x;
+      targetY = bestRoad.y;
+      targetAngleRad = bestRoad.angle;
+    } else if (hub.garageIds.length > 0) {
+      const bay = this.world.repairBays.find((b) => hub.garageIds.includes(b.garageId));
+      if (bay) {
+        targetX = bay.x;
+        targetY = bay.y;
+        targetAngleRad = (bay.angle ?? 0) + Math.PI / 2;
+      }
+    }
+
+    const backwardX = -Math.sin(targetAngleRad);
+    const backwardY = Math.cos(targetAngleRad);
+    this.truck.setPosition(targetX, targetY, targetAngleRad);
+    this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
+    this.matter.body.setAngularVelocity(this.truck.body, 0);
+    this.truck.vLong = 0;
+    this.truck.currentSpeed = 0;
+    this.lastDistanceSamplePos = { x: targetX, y: targetY };
+
+    const truckElev = this.roadNetwork.initialLayerAt(targetX, targetY);
+    let leadElev: { layer: 0 | 1; z: number } | null = null;
+    let pupElev: { layer: 0 | 1; z: number } | null = null;
+
+    if (this.trailer) {
+      const offset = this.getSingleRigOffset(this.currentVehicleConfig);
+      const tx = targetX + backwardX * offset;
+      const ty = targetY + backwardY * offset;
+      this.trailer.setPosition(tx, ty, targetAngleRad);
+      leadElev = this.roadNetwork.initialLayerAt(tx, ty);
+      if (this.pupTrailer) {
+        const px = tx + backwardX * BITREM_PUP_OFFSET_PX;
+        const py = ty + backwardY * BITREM_PUP_OFFSET_PX;
+        this.pupTrailer.setPosition(px, py, targetAngleRad);
+        pupElev = this.roadNetwork.initialLayerAt(px, py);
+      }
+    }
+
+    const rigElevatedVisual =
+      truckElev.layer === 1 || truckElev.z >= 0.06 ||
+      (leadElev !== null && (leadElev.layer === 1 || leadElev.z >= 0.06)) ||
+      (pupElev !== null && (pupElev.layer === 1 || pupElev.z >= 0.06));
+    this.truck.setElevation(truckElev.layer, truckElev.z, rigElevatedVisual);
+    if (this.trailer && leadElev) this.trailer.setElevation(leadElev.layer, leadElev.z, rigElevatedVisual);
+    if (this.pupTrailer && pupElev) this.pupTrailer.setElevation(pupElev.layer, pupElev.z, rigElevatedVisual);
+
+    this.resetCameraLookAhead();
+    this.bridgeUnderpassAlpha = 1;
+    this.syncActiveTruckStateToFleet(true);
+    this.parkedTruckManager?.syncWithFleet();
+    this.playAirBrakeHiss();
+    this.setCouplingNotice(`Base operacional: ${hub.name}`, 'success', 3200);
+    return { ok: true };
   }
 
   /**
@@ -4101,6 +4229,16 @@ export class MainScene extends Phaser.Scene {
       const prevVLong = this.truck.vLong;
       this.truck.update(delta);
 
+      const curPosX = this.truck.body.position.x;
+      const curPosY = this.truck.body.position.y;
+      if (this.lastDistanceSamplePos) {
+        const stepPx = Math.hypot(curPosX - this.lastDistanceSamplePos.x, curPosY - this.lastDistanceSamplePos.y);
+        if (stepPx > 0.05 && stepPx < 120) {
+          this.reputationSystem.addDrivenDistanceKm(stepPx / 1000);
+        }
+      }
+      this.lastDistanceSamplePos = { x: curPosX, y: curPosY };
+
       // If the coupled trailer's tail is blocked by an obstacle, the tractor
       // cannot keep backing into it — clamp its push so the rig stops like a
       // real one (the follower's imposed velocity would otherwise keep
@@ -4573,8 +4711,12 @@ export class MainScene extends Phaser.Scene {
             completed.newlyUnlockedTrucks.length > 0
               ? ` · Novo camião: ${completed.newlyUnlockedTrucks.map((k) => TRUCK_CATALOG[k].name).join(', ')}`
               : '';
+          const domMsg =
+            completed.newlyDominatedHubs.length > 0
+              ? ` · 🏆 HUB Dominado: ${completed.newlyDominatedHubs.map((id) => this.garageSystem.getHub(id).name).join(', ')}`
+              : '';
           this.setCouplingNotice(
-            `Entrega Rating ${completed.rating}! +${formatEur(completed.payoutEur)} · +${completed.reputationAwarded} rep${decoupleMsg}${unlockMsg}`,
+            `Entrega Rating ${completed.rating}! +${formatEur(completed.payoutEur)} · +${completed.reputationAwarded} rep${decoupleMsg}${unlockMsg}${domMsg}`,
             'success',
             7000,
           );
@@ -4858,6 +5000,16 @@ export class MainScene extends Phaser.Scene {
         altitudeM: Math.round(this.truck.altitudeM),
         gradePercent: Math.round(this.truck.terrainGrade * 1000) / 10,
         nearbySwapTruck: this.nearbySwapTruck,
+        repairDiscountRate: this.nearbyRepairBay
+          ? this.garageSystem.getRepairDiscountRate(
+              this.garageSystem.findHubForPosition(this.nearbyRepairBay.x, this.nearbyRepairBay.y),
+            )
+          : 0,
+        fuelDiscountRate: this.nearbyPump
+          ? this.garageSystem.getFuelDiscountRate(
+              this.garageSystem.findHubForPosition(this.nearbyPump.x, this.nearbyPump.y),
+            )
+          : 0,
         currentHubId,
         hubReputation: this.reputationSystem.getAllHubReputation(),
         activeMission: activeMissionLive,
@@ -5665,11 +5817,12 @@ export class MainScene extends Phaser.Scene {
       };
     }
     if (!chosen.isSandbox && chosen.fareEur > 0) {
-      const paid = this.reputationSystem.spendMoney(chosen.fareEur);
+      const paid = this.reputationSystem.spendMoney(chosen.fareEur, 'ferry');
       if (!paid) {
         return { ok: false, reason: `Saldo insuficiente para o bilhete (${chosen.fareEur} €).` };
       }
     }
+    this.reputationSystem.recordFerryCrossing();
 
     const originSpec = FERRY_TERMINAL_CATALOG[this.nearbyFerry.terminalId];
     this.activeFerryCrossing = {

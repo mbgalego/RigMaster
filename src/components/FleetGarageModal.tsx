@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle, Compass, Lock, MapPin, Store, Truck, Wrench, X } from 'lucide-react';
+import { CheckCircle, Lock, MapPin, Store, Truck, Wrench, X } from 'lucide-react';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
 import {
   CERTIFICATE_CATALOG,
@@ -124,17 +124,6 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
             )}
             <button
               type="button"
-              onClick={() => {
-                onClose();
-                onOpenWorldMap();
-              }}
-              className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
-            >
-              <Compass className="w-3.5 h-3.5" />
-              Mapa
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               aria-label="Fechar"
               className="hidden sm:inline-flex p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 transition-colors"
@@ -175,7 +164,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
         {/* Fleet Grid */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-4 sm:py-5 space-y-4">
           {!isSandbox && ownedCount < totalModels && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
                   <Store className="w-4 h-4 text-amber-400 shrink-0" />
@@ -185,16 +174,6 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                   Conduz até um Stand (Ibérico, Nórdico, Atlântico, Obras &amp; Serra ou Clássicos) para conheceres e adquirires novos camiões para a tua frota.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenWorldMap(undefined, 'dealership');
-                }}
-                className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap"
-              >
-                Encontrar Stands
-              </button>
             </div>
           )}
 

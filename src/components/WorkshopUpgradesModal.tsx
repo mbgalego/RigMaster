@@ -36,6 +36,7 @@ interface WorkshopUpgradesModalProps {
   pupTrailerHealth: number | null;
   inRepairBay: boolean;
   speedKmh: number;
+  repairDiscountRate?: number;
   onInstallUpgrade: (slot: UpgradeSlot, value: string) => void;
   onRepairParts: (parts: RepairPartId[]) => void;
   onToggleSnowChainsKit?: () => void;
@@ -60,6 +61,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
   pupTrailerHealth,
   inRepairBay,
   speedKmh,
+  repairDiscountRate = 0,
   onInstallUpgrade,
   onRepairParts,
   onToggleSnowChainsKit,
@@ -82,6 +84,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
         hasCoupledTrailer,
         trailerHealth,
         pupTrailerHealth,
+        discountRate: isSandbox ? 0 : repairDiscountRate,
       }),
     [
       activeTruckType,
@@ -90,6 +93,8 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
       hasCoupledTrailer,
       trailerHealth,
       pupTrailerHealth,
+      isSandbox,
+      repairDiscountRate,
     ],
   );
 
@@ -243,6 +248,17 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
             <span>
               Tarifa classe: <strong className="text-slate-200">×{breakdown.truckTierMultiplier.toFixed(2)}</strong>
             </span>
+            {!isSandbox && breakdown.discountRate > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  data-testid="workshop-hub-discount-badge"
+                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold"
+                >
+                  −{Math.round(breakdown.discountRate * 100)}% HUB Dominado
+                </span>
+              </>
+            )}
           </div>
 
           {!canModify && (
