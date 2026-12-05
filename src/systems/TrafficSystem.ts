@@ -339,12 +339,11 @@ export class TrafficSystem {
   }
 
   public update(ctx: TrafficUpdateContext): void {
-    this.rebuildGraphIfNeeded();
-
     if (ctx.isEditorMode) {
       this.setEditorMode(true);
       return;
     }
+    this.rebuildGraphIfNeeded();
     if (this.editorHidden) {
       this.setEditorMode(false);
     }

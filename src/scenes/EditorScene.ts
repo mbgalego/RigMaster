@@ -6,6 +6,7 @@ import {
   RoadData,
   RoadPoint,
   RoadSurface,
+  RoadLanesPerDir,
   RoadGuardrailMode,
   RoadPointGuardrail,
   RoadSnapResult,
@@ -76,6 +77,7 @@ export interface RoadUIState {
   twistDeg: number;
   oneWay: boolean;
   layer: number;
+  lanesPerDir: RoadLanesPerDir;
   guardrail: RoadGuardrailMode;
   pointGuardrail: RoadPointGuardrail;
   tooShort: boolean;
@@ -147,6 +149,7 @@ function roadUIEqual(a: RoadUIState, b: RoadUIState): boolean {
     a.twistDeg === b.twistDeg &&
     a.oneWay === b.oneWay &&
     a.layer === b.layer &&
+    a.lanesPerDir === b.lanesPerDir &&
     a.guardrail === b.guardrail &&
     a.pointGuardrail === b.pointGuardrail &&
     a.tooShort === b.tooShort &&
@@ -287,7 +290,14 @@ export class EditorScene extends Phaser.Scene {
     grabY: number;
     pendingUndo?: { json: string; version: number; bytes: number } | null;
   } | null = null;
-  private pendingRoad: { surface: RoadSurface; points: RoadPoint[]; oneWay: boolean; layer: number; guardrail: RoadGuardrailMode } | null = null;
+  private pendingRoad: {
+    surface: RoadSurface;
+    points: RoadPoint[];
+    oneWay: boolean;
+    layer: number;
+    lanesPerDir: RoadLanesPerDir;
+    guardrail: RoadGuardrailMode;
+  } | null = null;
   private pointerWorld: { x: number; y: number } = { x: 0, y: 0 };
   private lastPointerIsTouch: boolean = false;
   private rightClickPending: { screenX: number; screenY: number } | null = null;
@@ -298,6 +308,7 @@ export class EditorScene extends Phaser.Scene {
   public newRoadWidth: number = 128;
   public newRoadOneWay: boolean = false;
   public newRoadLayer: number = 0;
+  public newRoadLanesPerDir: RoadLanesPerDir = 1;
   public newRoadGuardrail: RoadGuardrailMode = 'none';
   private roadDirtySinceRelease: boolean = false;
   private intersectionsDirtySinceRelease: boolean = false;
@@ -356,7 +367,7 @@ export class EditorScene extends Phaser.Scene {
 
   /** Captura um snapshot do mundo atual sem empilhar na stack de undo. */
   private captureUndoSnapshot(): { json: string; version: number; bytes: number } {
-    const json = this.mainScene.world.exportJSON();
+    const json = this.mainScene.world.exportJSON(false);
     return {
       json,
       version: this.mainScene.world.version,
@@ -695,6 +706,9 @@ export class EditorScene extends Phaser.Scene {
       }
       if (this.roadDirtySinceRelease) {
         this.roadDirtySinceRelease = false;
+        if (this.editorTool === 'road' && this.selectedRoad) {
+          this.invalidateTerrainForRoad(this.selectedRoad);
+        }
         this.garageSystem.syncFromWorld(this.mainScene.world.objects);
         this.mainScene.world.version++; // refresh minimap once per drag
       }
@@ -1145,6 +1159,7 @@ export class EditorScene extends Phaser.Scene {
           this.commitUndoSnapshot(snap);
           this.selectedRoad = inserted.road;
           this.selectedPointIndex = inserted.index;
+          this.invalidateTerrainForRoad(inserted.road);
           this.mainScene.world.version++;
         }
       } else if (this.roadNetwork.hitTestRoad(x, y, bodySlack, this.selectedRoad.id, true)) {
@@ -1188,6 +1203,7 @@ export class EditorScene extends Phaser.Scene {
           this.commitUndoSnapshot(snap);
           this.selectedRoad = inserted.road;
           this.selectedPointIndex = inserted.index;
+          this.invalidateTerrainForRoad(inserted.road);
           this.mainScene.world.version++;
         }
         this.roadDrag = null;
@@ -1224,6 +1240,7 @@ export class EditorScene extends Phaser.Scene {
       points: [{ x: startSnap.x, y: startSnap.y, w: this.newRoadWidth }],
       oneWay: this.newRoadOneWay,
       layer: this.newRoadLayer,
+      lanesPerDir: this.newRoadLanesPerDir,
       guardrail: this.newRoadGuardrail,
     };
   }
@@ -1387,7 +1404,7 @@ export class EditorScene extends Phaser.Scene {
       if (p) {
         const nrm = RoadNetwork.pointNormal(d.road, d.index);
         const proj = Math.abs((wp.x - p.x) * nrm.nx + (wp.y - p.y) * nrm.ny) * 2;
-        const clampedW = Phaser.Math.Clamp(Math.round(proj), 44, 420);
+        const clampedW = Phaser.Math.Clamp(Math.round(proj), 44, 480);
         if (clampedW !== Math.round(p.w)) {
           flushUndo();
           this.roadNetwork.setPointWidth(d.road.id, d.index, clampedW, true);
@@ -1451,6 +1468,20 @@ export class EditorScene extends Phaser.Scene {
     }
   }
 
+  private invalidateTerrainForRoad(road: Pick<RoadData, 'points'> | null | undefined, extraPad: number = 140) {
+    if (!road || road.points.length === 0) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, maxW = 0;
+    for (const p of road.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+      if (p.w > maxW) maxW = p.w;
+    }
+    const pad = maxW * 0.5 + extraPad;
+    this.mainScene.world.terrain.invalidateRegion(minX - pad, minY - pad, maxX + pad, maxY + pad, true);
+  }
+
   public finishPendingRoad() {
     if (!this.pendingRoad) return;
     if (this.pendingRoad.points.length >= 2) {
@@ -1462,7 +1493,9 @@ export class EditorScene extends Phaser.Scene {
         this.pendingRoad.oneWay,
         this.pendingRoad.layer,
         this.pendingRoad.guardrail,
+        this.pendingRoad.lanesPerDir,
       );
+      this.invalidateTerrainForRoad(road);
       this.selectedRoad = road;
       this.overlappingRoads = [road];
     }
@@ -1484,8 +1517,10 @@ export class EditorScene extends Phaser.Scene {
 
   public deleteSelectedRoad() {
     if (!this.selectedRoad) return;
+    const deleted = this.selectedRoad;
     this.pushUndo();
-    this.roadNetwork.removeRoad(this.selectedRoad.id);
+    this.roadNetwork.removeRoad(deleted.id);
+    this.invalidateTerrainForRoad(deleted);
     this.selectedRoad = null;
     this.selectedPointIndex = null;
     this.roadDrag = null;
@@ -1503,20 +1538,60 @@ export class EditorScene extends Phaser.Scene {
     }
   }
 
+  public setRoadLanesPerDir(lanesPerDir: RoadLanesPerDir) {
+    const norm: RoadLanesPerDir = lanesPerDir >= 3 ? 3 : lanesPerDir === 2 ? 2 : 1;
+    this.newRoadLanesPerDir = norm;
+    const targetOneWay = this.selectedRoad ? Boolean(this.selectedRoad.oneWay) : this.pendingRoad ? this.pendingRoad.oneWay : this.newRoadOneWay;
+    const recommendedW = targetOneWay
+      ? (norm === 3 ? 208 : norm === 2 ? 144 : 96)
+      : (norm === 3 ? 336 : norm === 2 ? 240 : 128);
+
+    if (this.pendingRoad) {
+      this.pendingRoad.lanesPerDir = norm;
+      if (norm >= 2) {
+        for (const p of this.pendingRoad.points) {
+          if (p.w < recommendedW) p.w = recommendedW;
+        }
+        if (this.newRoadWidth < recommendedW) this.newRoadWidth = recommendedW;
+      }
+    }
+    if (this.selectedRoad) {
+      this.pushUndo();
+      this.roadNetwork.setRoadLanesPerDir(this.selectedRoad.id, norm);
+      if (norm >= 2) {
+        const minW = Math.min(...this.selectedRoad.points.map((p) => p.w));
+        if (minW < recommendedW) {
+          for (let i = 0; i < this.selectedRoad.points.length; i++) {
+            if (this.selectedRoad.points[i].w < recommendedW) {
+              this.roadNetwork.setPointWidth(this.selectedRoad.id, i, recommendedW, true);
+            }
+          }
+          this.roadNetwork.rebuildIntersections();
+        }
+      }
+      this.invalidateTerrainForRoad(this.selectedRoad);
+      this.mainScene.world.version++;
+    } else if (!this.pendingRoad) {
+      this.newRoadWidth = recommendedW;
+    }
+  }
+
   public nudgeRoadWidth(delta: number) {
     if (this.selectedRoad && this.selectedPointIndex !== null) {
       const p = this.selectedRoad.points[this.selectedPointIndex];
       if (p) {
         this.pushUndo();
         this.roadNetwork.setPointWidth(this.selectedRoad.id, this.selectedPointIndex, p.w + delta);
+        this.invalidateTerrainForRoad(this.selectedRoad);
         this.mainScene.world.version++;
       }
     } else if (this.selectedRoad) {
       this.pushUndo();
       this.roadNetwork.nudgeRoadWidth(this.selectedRoad.id, delta);
+      this.invalidateTerrainForRoad(this.selectedRoad);
       this.mainScene.world.version++;
     } else {
-      this.newRoadWidth = Phaser.Math.Clamp(this.newRoadWidth + delta, 48, 320);
+      this.newRoadWidth = Phaser.Math.Clamp(this.newRoadWidth + delta, 48, 480);
     }
   }
 
@@ -1529,9 +1604,12 @@ export class EditorScene extends Phaser.Scene {
     return { x: p.x + t.tx * dist, y: p.y + t.ty * dist };
   }
 
-  /** Toggle single/double direction — acts on the selection or as default for new roads */
+  /** Toggle single/double direction — acts on the selection, pending road, or as default for new roads */
   public setRoadOneWay(oneWay: boolean) {
     this.newRoadOneWay = oneWay;
+    if (this.pendingRoad) {
+      this.pendingRoad.oneWay = oneWay;
+    }
     if (this.selectedRoad) {
       this.pushUndo();
       this.roadNetwork.setRoadOneWay(this.selectedRoad.id, oneWay);
@@ -1580,6 +1658,7 @@ export class EditorScene extends Phaser.Scene {
     if (!p) return;
     this.pushUndo();
     this.roadNetwork.setPointTwist(this.selectedRoad.id, this.selectedPointIndex, (p.twist ?? 0) + Phaser.Math.DegToRad(deltaDeg));
+    this.invalidateTerrainForRoad(this.selectedRoad);
     this.mainScene.world.version++;
   }
 
@@ -1587,6 +1666,7 @@ export class EditorScene extends Phaser.Scene {
     if (!this.selectedRoad || this.selectedPointIndex === null) return;
     this.pushUndo();
     this.roadNetwork.setPointTwist(this.selectedRoad.id, this.selectedPointIndex, 0);
+    this.invalidateTerrainForRoad(this.selectedRoad);
     this.mainScene.world.version++;
   }
 
@@ -1618,7 +1698,10 @@ export class EditorScene extends Phaser.Scene {
     if (!status.hasWeldTarget) return { snappedCount: 0, widthMatched: false };
     this.pushUndo();
     const res = this.roadNetwork.weldRoadEndpoints(this.selectedRoad.id, 90);
-    if (res.snappedCount > 0) this.mainScene.world.version++;
+    if (res.snappedCount > 0) {
+      this.invalidateTerrainForRoad(this.selectedRoad);
+      this.mainScene.world.version++;
+    }
     return res;
   }
 
@@ -1629,6 +1712,7 @@ export class EditorScene extends Phaser.Scene {
     this.pushUndo();
     const merged = this.roadNetwork.mergeAdjacentRoads(this.selectedRoad.id, 75);
     if (!merged) return false;
+    this.invalidateTerrainForRoad(merged);
     this.selectedRoad = merged;
     this.selectedPointIndex = null;
     this.overlappingRoads = [merged];
@@ -1688,8 +1772,13 @@ export class EditorScene extends Phaser.Scene {
       width: selPoint ? selPoint.w : this.selectedRoad ? this.selectedRoad.points[0]?.w ?? this.newRoadWidth : this.newRoadWidth,
       drawing: !!this.pendingRoad,
       twistDeg: selPoint ? Math.round(Phaser.Math.RadToDeg(selPoint.twist ?? 0)) : 0,
-      oneWay: this.selectedRoad ? !!this.selectedRoad.oneWay : this.newRoadOneWay,
+      oneWay: this.selectedRoad ? !!this.selectedRoad.oneWay : this.pendingRoad ? this.pendingRoad.oneWay : this.newRoadOneWay,
       layer,
+      lanesPerDir: this.selectedRoad
+        ? (this.selectedRoad.lanesPerDir ?? 1)
+        : this.pendingRoad
+          ? this.pendingRoad.lanesPerDir
+          : this.newRoadLanesPerDir,
       guardrail,
       pointGuardrail,
       tooShort,
@@ -2917,10 +3006,10 @@ export class EditorScene extends Phaser.Scene {
     const neighborAlpha = this.isolateSelectedRoad ? 0.16 : 0.42;
     for (const r of this.roadNetwork.roads) {
       if (r === this.selectedRoad || r.points.length < 2) continue;
-      const inBounds = r.points.some(
-        (p) => p.x >= view.x - m && p.x <= view.x + view.width + m && p.y >= view.y - m && p.y <= view.y + view.height + m,
-      );
-      if (!inBounds) continue;
+      const b = this.roadNetwork.getRoadBounds(r);
+      if (b.maxX < view.x - m || b.minX > view.x + view.width + m || b.maxY < view.y - m || b.minY > view.y + view.height + m) {
+        continue;
+      }
       const pts = r.points;
       g.lineStyle(1.2 / z, 0x94a3b8, neighborAlpha * 0.6);
       g.beginPath();
@@ -2941,8 +3030,10 @@ export class EditorScene extends Phaser.Scene {
       return;
     }
     const isBridge = (road.layer ?? 0) > 0;
-    const bridgeSamples = isBridge ? RoadNetwork.sampleBridgeRoad(road, 26).samples : null;
-    const samples = bridgeSamples ?? RoadNetwork.sampleRoad(road, 26);
+    const bridgeSamples = isBridge
+      ? (this.roadNetwork.getBridgeCaches().find((c) => c.road === road)?.samples ?? null)
+      : null;
+    const samples = bridgeSamples ?? this.roadNetwork.getRoadSamples(road, 26);
     if (samples.length === 0) return;
 
     // Outline along both ribbon edges (bridges highlight ramps in amber, deck in cyan; isolated gets outer gold halo)

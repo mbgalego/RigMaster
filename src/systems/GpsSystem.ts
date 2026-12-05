@@ -1642,7 +1642,10 @@ export class GpsSystem {
         { t: 1, nodeId: endId },
       ].sort((p, q) => p.t - q.t);
 
-      const surfaceMult = SURFACE_COST[seg.road.surface] ?? 1.0;
+      const baseSurfaceMult = SURFACE_COST[seg.road.surface] ?? 1.0;
+      const lanesPerDir = seg.road.lanesPerDir ?? 1;
+      const lanesMult = lanesPerDir >= 3 ? 0.78 : lanesPerDir === 2 ? 0.85 : 1.0;
+      const surfaceMult = baseSurfaceMult * lanesMult;
       const oneWay = Boolean(seg.road.oneWay);
 
       for (let k = 0; k < ordered.length - 1; k++) {

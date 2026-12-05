@@ -236,6 +236,7 @@ export default function App() {
     drawing: false,
     twistDeg: 0,
     oneWay: false,
+    lanesPerDir: 1,
     layer: 0,
     guardrail: 'none',
     pointGuardrail: 'auto',
@@ -2185,6 +2186,32 @@ export default function App() {
                 >
                   {roadUI.oneWay ? '→ 1 Sentido' : '⇄ 2 Sentidos'}
                 </button>
+                <div className="shrink-0 flex flex-col gap-1 bg-slate-900/90 border border-slate-700/80 rounded px-1.5 py-1">
+                  <div className="ed-fs-xs font-mono uppercase tracking-wider text-slate-300 font-bold">
+                    Tipo / Autoestrada
+                  </div>
+                  <div className="grid grid-cols-3 gap-0.5">
+                    {([
+                      [1, '1 Via', 'Estrada normal (1 via por sentido)'],
+                      [2, roadUI.oneWay ? '2 Vias' : 'AE 2×2', 'Autoestrada com 2 vias por sentido'],
+                      [3, roadUI.oneWay ? '3 Vias' : 'AE 3×3', 'Autoestrada larga com 3 vias por sentido'],
+                    ] as Array<[1 | 2 | 3, string, string]>).map(([lanes, lbl, tip]) => (
+                      <button
+                        key={lanes}
+                        data-testid={`btn-road-lanes-${lanes}`}
+                        onClick={() => { const ed = getEditorScene(); if (ed) ed.setRoadLanesPerDir(lanes); }}
+                        title={tip}
+                        className={`ed-fs-xs font-bold py-1 px-0.5 rounded border text-center transition ${
+                          roadUI.lanesPerDir === lanes
+                            ? 'bg-amber-400 text-black border-amber-200'
+                            : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <button
                   data-testid="btn-road-layer-toggle"
                   onClick={() => { const ed = getEditorScene(); if (ed) ed.setRoadLayer(roadUI.layer > 0 ? 0 : 1); }}

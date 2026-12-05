@@ -26,6 +26,9 @@ export type RoadGuardrailMode = 'none' | 'curves' | 'both' | 'left' | 'right';
 /** Per-control-point guardrail override ('auto' inherits the road's guardrail mode) */
 export type RoadPointGuardrail = 'auto' | 'none' | 'both' | 'left' | 'right';
 
+/** Number of traffic lanes in each driving direction (1 = standard 1+1 road, 2/3 = divided highway) */
+export type RoadLanesPerDir = 1 | 2 | 3;
+
 export interface RoadPoint {
   x: number;
   y: number;
@@ -43,6 +46,8 @@ export interface RoadData {
   closed: boolean;
   /** No carriageway split — single direction, no centre dashes */
   oneWay?: boolean;
+  /** Lanes per direction (1 = standard road, 2 = 2×2 highway, 3 = 3×3 highway). Defaults to 1. */
+  lanesPerDir?: RoadLanesPerDir;
   /** Vertical layer for level crossings: 0 = ground, >0 viaduct, <0 tunnel.
    * Roads on different layers never form an intersection node (future-proof
    * for viadutos/túneis). Defaults to 0. */
@@ -153,9 +158,13 @@ const MIN_POINT_DIST = 56;
 const CELL = 1024;
 
 const MIN_ROAD_WIDTH = 44;
-const MAX_ROAD_WIDTH = 420;
+const MAX_ROAD_WIDTH = 480;
 /** Max tangent rotation per control point (±60°) */
 const MAX_TWIST = Math.PI / 3;
+
+export function normalizeRoadLanesPerDir(v: unknown): RoadLanesPerDir {
+  return v === 3 ? 3 : v === 2 ? 2 : 1;
+}
 
 export class RoadNetwork {
   private static instance: RoadNetwork | null = null;
@@ -168,6 +177,8 @@ export class RoadNetwork {
   public roads: RoadData[] = [];
   /** Bumped on every data change (drives renderer & minimap refresh) */
   public version: number = 0;
+  /** Bounds of the most recent single-road edit (for incremental chunk re-baking in StaticWorldChunks). */
+  public lastEditBounds: { version: number; minX: number; minY: number; maxX: number; maxY: number } | null = null;
 
   private segments: RoadSegment[] = [];
   private grid: Map<string, RoadSegment[]> = new Map();
@@ -193,19 +204,22 @@ export class RoadNetwork {
     oneWay = false,
     layer = 0,
     guardrail: RoadGuardrailMode = 'none',
+    lanesPerDir: RoadLanesPerDir = 1,
   ): RoadData {
     const normLayer = layer > 0 ? 1 : 0;
+    const normLanes = normalizeRoadLanesPerDir(lanesPerDir);
     const road: RoadData = {
       id: `rd_${this.nextId++}`,
       surface,
       closed,
       ...(oneWay ? { oneWay: true } : {}),
+      ...(normLanes > 1 ? { lanesPerDir: normLanes } : {}),
       ...(normLayer > 0 ? { layer: normLayer } : {}),
       ...(normLayer === 0 && guardrail !== 'none' ? { guardrail } : {}),
       points,
     };
     this.roads.push(road);
-    this.rebuildIndex();
+    this.rebuildIndex(false, road.id);
     return road;
   }
 
@@ -213,7 +227,7 @@ export class RoadNetwork {
     const before = this.roads.length;
     this.roads = this.roads.filter((r) => r.id !== id);
     if (this.roads.length !== before) {
-      this.rebuildIndex();
+      this.rebuildIndex(false, id);
       return true;
     }
     return false;
@@ -230,7 +244,7 @@ export class RoadNetwork {
       p.x += dx;
       p.y += dy;
     }
-    this.rebuildIndex(deferIntersections);
+    this.rebuildIndex(deferIntersections, id);
   }
 
   public movePoint(id: string, index: number, x: number, y: number, deferIntersections = false) {
@@ -259,7 +273,7 @@ export class RoadNetwork {
       keepAway(road.points[index - 1]);
       keepAway(road.points[index + 1]);
     }
-    this.rebuildIndex(deferIntersections);
+    this.rebuildIndex(deferIntersections, id);
   }
 
   public setRoadOneWay(id: string, oneWay: boolean) {
@@ -267,7 +281,20 @@ export class RoadNetwork {
     if (!road) return;
     if (oneWay) road.oneWay = true;
     else delete road.oneWay;
-    this.rebuildIndex();
+    this.rebuildIndex(false, id);
+  }
+
+  public setRoadLanesPerDir(id: string, lanesPerDir: RoadLanesPerDir) {
+    const road = this.getRoad(id);
+    if (!road) return;
+    const norm = normalizeRoadLanesPerDir(lanesPerDir);
+    if ((road.lanesPerDir ?? 1) === norm) return;
+    if (norm > 1) road.lanesPerDir = norm;
+    else delete road.lanesPerDir;
+    // Lane count only changes markings, traffic lanes & GPS speed bonus (geometry unchanged)
+    this.version++;
+    const b = this.getRoadBounds(road);
+    this.lastEditBounds = { version: this.version, minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY };
   }
 
   public setRoadLayer(id: string, layer: number) {
@@ -275,7 +302,7 @@ export class RoadNetwork {
     if (!road) return;
     if (layer > 0) road.layer = Math.round(layer);
     else delete road.layer;
-    this.rebuildIndex();
+    this.rebuildIndex(false, id);
   }
 
   public setRoadGuardrail(id: string, mode: RoadGuardrailMode) {
@@ -283,7 +310,7 @@ export class RoadNetwork {
     if (!road) return;
     if (mode === 'none') delete road.guardrail;
     else road.guardrail = mode;
-    this.rebuildIndex();
+    this.rebuildIndex(false, id);
   }
 
   public setPointGuardrail(id: string, index: number, mode: RoadPointGuardrail) {
@@ -291,14 +318,21 @@ export class RoadNetwork {
     if (!p) return;
     if (mode === 'auto') delete p.guardrail;
     else p.guardrail = mode;
-    this.rebuildIndex();
+    this.rebuildIndex(false, id);
   }
 
   public setRoadSurface(id: string, surface: RoadSurface) {
     const road = this.getRoad(id);
-    if (!road) return;
+    if (!road || road.surface === surface) return;
+    const wasDirt = road.surface === 'dirt';
+    const isDirt = surface === 'dirt';
     road.surface = surface;
-    this.rebuildIndex();
+    if (wasDirt !== isDirt) {
+      this.rebuildIntersections();
+    }
+    this.version++;
+    const b = this.getRoadBounds(road);
+    this.lastEditBounds = { version: this.version, minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY };
   }
 
   public setRoadWidth(id: string, width: number) {
@@ -306,7 +340,7 @@ export class RoadNetwork {
     if (!road) return;
     const w = clamp(width, MIN_ROAD_WIDTH, MAX_ROAD_WIDTH);
     for (const p of road.points) p.w = w;
-    this.rebuildIndex();
+    this.rebuildIndex(false, id);
   }
 
   /** Width of a single control point (one "section" of the road) */
@@ -314,7 +348,7 @@ export class RoadNetwork {
     const p = this.getRoad(id)?.points[index];
     if (!p) return;
     p.w = clamp(Math.round(width), MIN_ROAD_WIDTH, MAX_ROAD_WIDTH);
-    this.rebuildIndex(deferIntersections);
+    this.rebuildIndex(deferIntersections, id);
   }
 
   /** Tangent rotation at a single control point (asymmetric curve control) */
@@ -323,7 +357,7 @@ export class RoadNetwork {
     if (!p) return;
     p.twist = clamp(twistRad, -MAX_TWIST, MAX_TWIST);
     if (Math.abs(p.twist) < 0.001) p.twist = undefined;
-    this.rebuildIndex(deferIntersections);
+    this.rebuildIndex(deferIntersections, id);
   }
 
   public getPointTwist(id: string, index: number): number {
@@ -336,7 +370,7 @@ export class RoadNetwork {
     if (!road || road.closed) return;
     if (which === 'end') road.points.push(point);
     else road.points.unshift(point);
-    this.rebuildIndex();
+    this.rebuildIndex(false, id);
   }
 
   /**
@@ -398,7 +432,7 @@ export class RoadNetwork {
       ...(tw ? { twist: tw } : {}),
     };
     best.road.points.splice(best.segIndex + 1, 0, point);
-    this.rebuildIndex();
+    this.rebuildIndex(false, best.road.id);
     return { road: best.road, index: best.segIndex + 1 };
   }
 
@@ -433,6 +467,8 @@ export class RoadNetwork {
       const roadLayer = road.layer ?? 0;
       const n = road.points.length;
       if (n === 0) continue;
+      const b = this.getRoadBounds(road);
+      if (x < b.minX - snapDist || x > b.maxX + snapDist || y < b.minY - snapDist || y > b.maxY + snapDist) continue;
 
       for (let i = 0; i < n; i++) {
         const isEnd = !road.closed && (i === 0 || i === n - 1);
@@ -483,8 +519,10 @@ export class RoadNetwork {
       const roadLayer = road.layer ?? 0;
       // Bridges can connect their ground ramp portals onto ground roads; otherwise keep same layer
       if (roadLayer !== srcLayer && !(srcLayer > 0 && roadLayer === 0)) continue;
+      const b = this.getRoadBounds(road);
+      if (x < b.minX - centerDist || x > b.maxX + centerDist || y < b.minY - centerDist || y > b.maxY + centerDist) continue;
 
-      const samples = RoadNetwork.sampleRoad(road, 24);
+      const samples = this.getRoadSamples(road, 26);
       for (let i = 0; i < samples.length - 1; i++) {
         const a = samples[i], b = samples[i + 1];
         const abx = b.x - a.x, aby = b.y - a.y;
@@ -660,7 +698,7 @@ export class RoadNetwork {
       }
     }
 
-    if (snappedCount > 0) this.rebuildIndex();
+    if (snappedCount > 0) this.rebuildIndex(false, road.id);
     return { snappedCount, widthMatched };
   }
 
@@ -670,6 +708,7 @@ export class RoadNetwork {
   ): { other: RoadData; myEnd: 'start' | 'end'; otherEnd: 'start' | 'end'; dist: number } | null {
     if (road.closed || road.points.length < 2) return null;
     const myLayer = road.layer ?? 0;
+    const myLanes = road.lanesPerDir ?? 1;
     let best: { other: RoadData; myEnd: 'start' | 'end'; otherEnd: 'start' | 'end'; dist: number } | null = null;
 
     const myEnds: Array<{ end: 'start' | 'end'; pt: RoadPoint }> = [
@@ -681,6 +720,7 @@ export class RoadNetwork {
       if (other.id === road.id || other.closed || other.points.length < 2) continue;
       if (other.surface !== road.surface) continue;
       if (!!other.oneWay !== !!road.oneWay) continue;
+      if ((other.lanesPerDir ?? 1) !== myLanes) continue;
       if ((other.layer ?? 0) !== myLayer) continue;
 
       const oEnds: Array<{ end: 'start' | 'end'; pt: RoadPoint }> = [
@@ -784,7 +824,7 @@ export class RoadNetwork {
   // SPATIAL INDEX & QUERIES
   // ======================================================================
 
-  public rebuildIndex(deferIntersections = false) {
+  public rebuildIndex(deferIntersections = false, changedRoadId?: string) {
     this.segments = [];
     for (const road of this.roads) {
       const pts = road.points;
@@ -816,11 +856,49 @@ export class RoadNetwork {
         }
       }
     }
-    this.sampleCache.clear();
-    this.roadBoundsCache.clear();
-    // Build elevated bridge caches (used for rendering, vehicle elevation & intersections)
-    this.rebuildBridgeCaches();
+    let prevBounds: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
+    if (changedRoadId) {
+      prevBounds = this.roadBoundsCache.get(changedRoadId);
+      const prefix = `${changedRoadId}:`;
+      for (const k of this.sampleCache.keys()) {
+        if (k.startsWith(prefix)) this.sampleCache.delete(k);
+      }
+      this.roadBoundsCache.delete(changedRoadId);
+    } else {
+      this.sampleCache.clear();
+      this.roadBoundsCache.clear();
+    }
+    const changedRoad = changedRoadId ? this.getRoad(changedRoadId) : null;
+    if (
+      !changedRoadId ||
+      !deferIntersections ||
+      (changedRoad?.layer ?? 0) > 0 ||
+      this.bridgeCaches.some((c) => c.road.id === changedRoadId)
+    ) {
+      // Build elevated bridge caches (used for rendering, vehicle elevation & intersections)
+      this.rebuildBridgeCaches();
+    }
     this.version++;
+
+    if (changedRoadId) {
+      const nextBounds = changedRoad ? this.getRoadBounds(changedRoad) : undefined;
+      if (prevBounds && nextBounds) {
+        this.lastEditBounds = {
+          version: this.version,
+          minX: Math.min(prevBounds.minX, nextBounds.minX),
+          minY: Math.min(prevBounds.minY, nextBounds.minY),
+          maxX: Math.max(prevBounds.maxX, nextBounds.maxX),
+          maxY: Math.max(prevBounds.maxY, nextBounds.maxY),
+        };
+      } else if (nextBounds ?? prevBounds) {
+        const b = (nextBounds ?? prevBounds)!;
+        this.lastEditBounds = { version: this.version, minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY };
+      } else {
+        this.lastEditBounds = null;
+      }
+    } else {
+      this.lastEditBounds = null;
+    }
 
     if (!deferIntersections) {
       // Recompute intersection nodes whenever the network topology changes
@@ -855,7 +933,7 @@ export class RoadNetwork {
         if (p.y > maxY) maxY = p.y;
         if (p.w > maxHalf) maxHalf = p.w;
       }
-      const pad = maxHalf * 0.5 + 80;
+      const pad = maxHalf * 0.5 + 96;
       cached = {
         minX: minX - pad,
         minY: minY - pad,
@@ -865,6 +943,33 @@ export class RoadNetwork {
       this.roadBoundsCache.set(road.id, cached);
     }
     return cached;
+  }
+
+  /** True when (x, y) lies on or within `clearancePad` px of ANY rendered road spline ribbon (curves, bridges & highways included). */
+  public isPointClearOfRoads(x: number, y: number, clearancePad: number): boolean {
+    for (const road of this.roads) {
+      if (road.points.length < 2) continue;
+      const b = this.getRoadBounds(road);
+      if (x < b.minX - clearancePad || x > b.maxX + clearancePad || y < b.minY - clearancePad || y > b.maxY + clearancePad) {
+        continue;
+      }
+      const samples = this.getRoadSamples(road, 26);
+      for (let i = 0; i < samples.length - 1; i++) {
+        const s0 = samples[i];
+        const s1 = samples[i + 1];
+        const abx = s1.x - s0.x;
+        const aby = s1.y - s0.y;
+        const len2 = abx * abx + aby * aby;
+        const t = len2 > 0 ? clamp(((x - s0.x) * abx + (y - s0.y) * aby) / len2, 0, 1) : 0;
+        const px = s0.x + abx * t;
+        const py = s0.y + aby * t;
+        const halfW = (s0.w + (s1.w - s0.w) * t) * 0.5;
+        if (Math.hypot(x - px, y - py) < halfW + clearancePad) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /** Manually trigger intersection-node recomputation (useful after batch edits). */
@@ -1495,7 +1600,7 @@ export class RoadNetwork {
   /** All roads whose carriageway covers (x, y), sorted by layer desc then closeness. */
   public hitTestRoadAll(x: number, y: number, slackPx = 8): RoadData[] {
     const hits = new Map<RoadData, { dist: number; inside: boolean; layer: number }>();
-    for (const key of this.cellsAround(x, y, 256)) {
+    for (const key of this.cellsAround(x, y, 320)) {
       const list = this.grid.get(key);
       if (!list) continue;
       for (const seg of list) {
@@ -1548,6 +1653,9 @@ export class RoadNetwork {
     let best: { road: RoadData; index: number; d: number } | null = null;
     for (const road of this.roads) {
       if (filterRoadId && road.id !== filterRoadId) continue;
+      if (road.points.length === 0) continue;
+      const b = this.getRoadBounds(road);
+      if (x < b.minX - slackPx || x > b.maxX + slackPx || y < b.minY - slackPx || y > b.maxY + slackPx) continue;
       for (let i = 0; i < road.points.length; i++) {
         const p = road.points[i];
         const d = distBetween(x, y, p.x, p.y);
@@ -1645,6 +1753,7 @@ export class RoadNetwork {
       surface: r.surface,
       closed: r.closed,
       ...(r.oneWay ? { oneWay: true } : {}),
+      ...(r.lanesPerDir && r.lanesPerDir > 1 ? { lanesPerDir: r.lanesPerDir } : {}),
       ...(r.layer !== undefined && r.layer !== 0 ? { layer: r.layer } : {}),
       ...(r.guardrail && r.guardrail !== 'none' ? { guardrail: r.guardrail } : {}),
       points: r.points.map((p) => ({
@@ -1697,6 +1806,7 @@ export class RoadNetwork {
         }
         if (points.length < 2) continue;
         const layer = Number(raw.layer) > 0 ? 1 : 0;
+        const lanesPerDir = normalizeRoadLanesPerDir(raw.lanesPerDir);
         const guardrail: RoadGuardrailMode | undefined =
           typeof raw.guardrail === 'string' && validRoadRail.has(raw.guardrail) && raw.guardrail !== 'none'
             ? (raw.guardrail as RoadGuardrailMode)
@@ -1706,6 +1816,7 @@ export class RoadNetwork {
           surface,
           closed: Boolean(raw.closed),
           ...(raw.oneWay ? { oneWay: true } : {}),
+          ...(lanesPerDir > 1 ? { lanesPerDir } : {}),
           ...(layer > 0 ? { layer } : {}),
           ...(layer === 0 && guardrail ? { guardrail } : {}),
           points,

@@ -406,11 +406,14 @@ function sampleRoadCenterline(road: RoadData): Array<{ x: number; y: number; w: 
 }
 
 function defaultRoadSpeedLimit(road: RoadData, avgWidth: number): number {
+  const lanesPerDir = road.lanesPerDir ?? 1;
   if (road.surface === 'ice') return 42;
-  if (road.surface === 'snow') return 62;
+  if (road.surface === 'snow') return lanesPerDir >= 2 ? 78 : 62;
   if (road.surface === 'desert_sand') return 68;
   if (road.surface === 'dirt') return 72;
-  if (road.surface === 'cobble') return 84;
+  if (road.surface === 'cobble') return lanesPerDir >= 2 ? 105 : 84;
+  if (lanesPerDir >= 3) return 205; // 3x3 expressway
+  if (lanesPerDir === 2) return 185; // 2x2 highway
   if (avgWidth >= 132) return 156; // highway A1 / main arterial
   if (avgWidth >= 96) return 126; // secondary arterial
   return 104; // urban street
@@ -574,85 +577,102 @@ export function buildTrafficLaneGraph(
     const layer: 0 | 1 = road.layer === 1 ? 1 : 0;
     const avgW = center.reduce((acc, p) => acc + p.w, 0) / center.length;
     const speedLimitPxS = defaultRoadSpeedLimit(road, avgW);
+    const lanesPerDir = road.lanesPerDir ?? 1;
     const dirs: Array<1 | -1> = road.oneWay ? [1] : [1, -1];
 
     for (const dir of dirs) {
       const ordered = dir === 1 ? center : [...center].reverse();
-      const lanePts: LanePoint[] = [];
-      let cumS = 0;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
+      for (let laneIdx = 0; laneIdx < lanesPerDir; laneIdx++) {
+        const lanePts: LanePoint[] = [];
+        let cumS = 0;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
 
-      for (let i = 0; i < ordered.length; i++) {
-        const prev = ordered[Math.max(0, i - 1)];
-        const curr = ordered[i];
-        const next = ordered[Math.min(ordered.length - 1, i + 1)];
-        let dx = next.x - prev.x;
-        let dy = next.y - prev.y;
-        const len = Math.hypot(dx, dy) || 1;
-        dx /= len;
-        dy /= len;
+        for (let i = 0; i < ordered.length; i++) {
+          const prev = ordered[Math.max(0, i - 1)];
+          const curr = ordered[i];
+          const next = ordered[Math.min(ordered.length - 1, i + 1)];
+          let dx = next.x - prev.x;
+          let dy = next.y - prev.y;
+          const len = Math.hypot(dx, dy) || 1;
+          dx /= len;
+          dy /= len;
 
-        // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
-        const rx = -dy;
-        const ry = dx;
-        const laneOff = road.oneWay ? 0 : clamp(curr.w * 0.25, 16, 44);
-        const lx = curr.x + rx * laneOff;
-        const ly = curr.y + ry * laneOff;
+          // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
+          const rx = -dy;
+          const ry = dx;
+          let laneOff: number;
+          if (lanesPerDir === 1) {
+            laneOff = road.oneWay ? 0 : clamp(curr.w * 0.25, 16, 44);
+          } else if (road.oneWay) {
+            const edge = Math.max(12, curr.w * 0.5 - 5);
+            const frac = (laneIdx + 0.5) / lanesPerDir;
+            laneOff = (-1 + 2 * frac) * edge;
+          } else {
+            const inner = 6;
+            const outer = Math.max(inner + 14, curr.w * 0.5 - 5);
+            const frac = (laneIdx + 0.5) / lanesPerDir;
+            laneOff = inner + (outer - inner) * frac;
+          }
+          const lx = curr.x + rx * laneOff;
+          const ly = curr.y + ry * laneOff;
 
-        if (i > 0) {
-          cumS += Math.hypot(lx - lanePts[i - 1].x, ly - lanePts[i - 1].y);
+          if (i > 0) {
+            cumS += Math.hypot(lx - lanePts[i - 1].x, ly - lanePts[i - 1].y);
+          }
+          if (lx < minX) minX = lx;
+          if (ly < minY) minY = ly;
+          if (lx > maxX) maxX = lx;
+          if (ly > maxY) maxY = ly;
+
+          lanePts.push({
+            x: lx,
+            y: ly,
+            s: cumS,
+            tx: dx,
+            ty: dy,
+            angle: tangentToVehicleAngle(dx, dy),
+            w: curr.w,
+          });
         }
-        if (lx < minX) minX = lx;
-        if (ly < minY) minY = ly;
-        if (lx > maxX) maxX = lx;
-        if (ly > maxY) maxY = ly;
 
-        lanePts.push({
-          x: lx,
-          y: ly,
-          s: cumS,
-          tx: dx,
-          ty: dy,
-          angle: tangentToVehicleAngle(dx, dy),
-          w: curr.w,
-        });
+        if (cumS < 40) continue;
+
+        // Recompute clean forward tangents from the offset polyline itself
+        for (let i = 0; i < lanePts.length; i++) {
+          const a = lanePts[Math.max(0, i - 1)];
+          const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
+          const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          lanePts[i].tx = (b.x - a.x) / d;
+          lanePts[i].ty = (b.y - a.y) / d;
+          lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
+        }
+
+        // Fast inner lane runs full highway limit; outer lanes step down slightly
+        const laneSpeed = Math.round(speedLimitPxS * (1 - laneIdx * 0.08));
+        const lane: TrafficLane = {
+          id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}${laneIdx === 0 ? '' : `_L${laneIdx}`}`,
+          roadId: road.id,
+          dir,
+          layer,
+          oneWay: !!road.oneWay,
+          surface: road.surface,
+          speedLimitPxS: laneSpeed,
+          points: lanePts,
+          totalLength: cumS,
+          controls: [],
+          connections: [],
+          junctions: [],
+          minX,
+          minY,
+          maxX,
+          maxY,
+        };
+        lanes.push(lane);
+        laneById.set(lane.id, lane);
       }
-
-      if (cumS < 40) continue;
-
-      // Recompute clean forward tangents from the offset polyline itself
-      for (let i = 0; i < lanePts.length; i++) {
-        const a = lanePts[Math.max(0, i - 1)];
-        const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
-        const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-        lanePts[i].tx = (b.x - a.x) / d;
-        lanePts[i].ty = (b.y - a.y) / d;
-        lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
-      }
-
-      const lane: TrafficLane = {
-        id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}`,
-        roadId: road.id,
-        dir,
-        layer,
-        oneWay: !!road.oneWay,
-        surface: road.surface,
-        speedLimitPxS,
-        points: lanePts,
-        totalLength: cumS,
-        controls: [],
-        connections: [],
-        junctions: [],
-        minX,
-        minY,
-        maxX,
-        maxY,
-      };
-      lanes.push(lane);
-      laneById.set(lane.id, lane);
     }
   }
 

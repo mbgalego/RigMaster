@@ -53,9 +53,8 @@ export class World {
     this.objects = new WorldObjects(scene);
     this.roads = RoadNetwork.getInstance();
     this.terrain.setTreeClearanceFn((wx, wy, pad) => {
-      // Keep overhead procedural trees clear of all roads, shoulders, bridges & authored world objects
-      const rq = this.roads.query(wx, wy, Math.max(140, pad + 88));
-      if (rq && rq.dist < rq.width * 0.5 + pad + 18) return false;
+      // Keep overhead procedural trees clear of all road splines, wide highways, bridges & authored world objects
+      if (!this.roads.isPointClearOfRoads(wx, wy, pad + 20)) return false;
       if (this.objects.hasTreeBlockerAt(wx, wy, pad + 12)) return false;
       return true;
     });
@@ -153,7 +152,7 @@ export class World {
 
   /** Grava um snapshot do mundo atual como ponto de partida da sessão de editor. */
   public beginEditorSession(): void {
-    this.sessionSnapshot = this.exportJSON();
+    this.sessionSnapshot = this.exportJSON(false);
     // A versão de referência para o save final passa a ser a de entrada,
     // para sabermos se houve alterações na sessão.
     this.lastSavedVersion = this.version;
@@ -465,7 +464,7 @@ export class World {
   // SERIALIZATION (seed + roads + objects — a few KB, no grid)
   // ======================================================================
 
-  public exportJSON(): string {
+  public exportJSON(pretty: boolean = true): string {
     const customMissions = MissionSystem.getInstance().getCustomMissions();
     const terrainPaints = this.terrain.toPaintJSON();
     const data: Record<string, any> = {
@@ -481,7 +480,7 @@ export class World {
       customMissions,
       ...(terrainPaints.length > 0 ? { terrainPaints } : {}),
     };
-    return JSON.stringify(data, null, 2);
+    return pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data);
   }
 
   /**

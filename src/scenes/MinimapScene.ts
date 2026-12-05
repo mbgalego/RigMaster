@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { World } from '../world/World';
-import { TERRAIN_PAINT_MAP } from '../world/WorldTerrain';
+import { TERRAIN_PAINT_MAP, isWaterPaintMaterial } from '../world/WorldTerrain';
 import { TrailerManager } from '../systems/TrailerManager';
 import { TRUCK_CATALOG } from '../systems/TruckCatalog';
 import { WeatherSystem } from '../systems/WeatherSystem';
@@ -38,6 +38,13 @@ export class MinimapScene extends Phaser.Scene {
   private lastViewCenterY: number = Number.NaN;
   private lastOverlayDrawAt: number = -1000;
   private currentDispSize: number = MinimapScene.DISPLAY_SIZE;
+  private staticBaseCache: {
+    mmW: number;
+    mmH: number;
+    baseCanvas: HTMLCanvasElement;
+    landMaskCanvas: HTMLCanvasElement;
+    paintScratchCanvas: HTMLCanvasElement;
+  } | null = null;
 
   constructor() {
     super({ key: 'MinimapScene' });
@@ -178,6 +185,84 @@ export class MinimapScene extends Phaser.Scene {
     }
   }
 
+  private ensureStaticBaseCache(
+    mainScene: MainScene,
+    mmW: number,
+    mmH: number,
+  ): NonNullable<MinimapScene['staticBaseCache']> | null {
+    if (this.staticBaseCache && this.staticBaseCache.mmW === mmW && this.staticBaseCache.mmH === mmH) {
+      return this.staticBaseCache;
+    }
+    if (typeof document === 'undefined') return null;
+
+    const baseCanvas = document.createElement('canvas');
+    baseCanvas.width = mmW;
+    baseCanvas.height = mmH;
+    const baseCtx = baseCanvas.getContext('2d');
+
+    const landMaskCanvas = document.createElement('canvas');
+    landMaskCanvas.width = mmW;
+    landMaskCanvas.height = mmH;
+    const maskCtx = landMaskCanvas.getContext('2d');
+
+    const paintScratchCanvas = document.createElement('canvas');
+    paintScratchCanvas.width = mmW;
+    paintScratchCanvas.height = mmH;
+
+    if (!baseCtx || !maskCtx) return null;
+
+    const px = 2;
+    const minX = World.WORLD_MIN_X;
+    const minY = World.WORLD_MIN_Y;
+    const scaleX = mmW / World.WORLD_SPAN_W;
+    const scaleY = mmH / World.WORLD_SPAN_H;
+
+    baseCtx.fillStyle = '#091f33';
+    baseCtx.fillRect(0, 0, mmW, mmH);
+    const terrain = mainScene.world.terrain;
+    for (let my = 0; my < mmH; my += px) {
+      for (let mx = 0; mx < mmW; mx += px) {
+        const wx = minX + mx / scaleX;
+        const wy = minY + my / scaleY;
+        const m = terrain.coastMetric(wx, wy);
+        if (m >= 40) {
+          maskCtx.fillStyle = '#ffffff';
+          maskCtx.fillRect(mx, my, px, px);
+        }
+        if (m < -60) continue;
+        if (m < 40) {
+          baseCtx.fillStyle = '#11344e';
+        } else if (m < 130) {
+          const shore = terrain.shoreKindAt(wx, wy);
+          if (shore === 'snow') baseCtx.fillStyle = '#a8c2d4';
+          else if (shore === 'desert') baseCtx.fillStyle = '#c89b58';
+          else if (shore === 'rock') baseCtx.fillStyle = '#555e67';
+          else baseCtx.fillStyle = '#8a744d';
+        } else {
+          const region = terrain.regionAt(wx, wy);
+          const alt = terrain.elevationAt(wx, wy);
+          if (region === 18) baseCtx.fillStyle = '#8c8272';
+          else if (region === 17) baseCtx.fillStyle = '#344620';
+          else if (region === 16) baseCtx.fillStyle = '#3a7a38';
+          else if (region === 15) baseCtx.fillStyle = '#a5583a';
+          else if (region === 14) baseCtx.fillStyle = '#cc9c56';
+          else if (region === 13) baseCtx.fillStyle = '#8b7947';
+          else if (region === 12) baseCtx.fillStyle = '#7ec9ea';
+          else if (region === 11) baseCtx.fillStyle = '#d3e5f2';
+          else if (region === 10) baseCtx.fillStyle = '#627d76';
+          else if (alt >= 460) baseCtx.fillStyle = '#8b99a8';
+          else if (alt >= 260) baseCtx.fillStyle = '#556370';
+          else if (alt >= 55) baseCtx.fillStyle = '#1c3b25';
+          else baseCtx.fillStyle = '#22381f';
+        }
+        baseCtx.fillRect(mx, my, px, px);
+      }
+    }
+
+    this.staticBaseCache = { mmW, mmH, baseCanvas, landMaskCanvas, paintScratchCanvas };
+    return this.staticBaseCache;
+  }
+
   private redrawBase(mainScene: MainScene) {
     const texture = this.textures.get('minimap_base') as Phaser.Textures.CanvasTexture | null;
     if (!texture) return;
@@ -191,87 +276,57 @@ export class MinimapScene extends Phaser.Scene {
     const scaleY = mmH / World.WORLD_SPAN_H;
     const scale = Math.min(scaleX, scaleY);
 
-    ctx.fillStyle = '#091f33';
-    ctx.fillRect(0, 0, mmW, mmH);
     const terrain = mainScene.world.terrain;
-    for (let my = 0; my < mmH; my += px) {
-      for (let mx = 0; mx < mmW; mx += px) {
-        const wx = minX + mx / scaleX;
-        const wy = minY + my / scaleY;
-        const m = terrain.coastMetric(wx, wy);
-        if (m < -60) continue;
-        if (m < 40) {
-          ctx.fillStyle = '#11344e';
-        } else if (m < 130) {
-          const shore = terrain.shoreKindAt(wx, wy);
-          if (shore === 'snow') ctx.fillStyle = '#a8c2d4';
-          else if (shore === 'desert') ctx.fillStyle = '#c89b58';
-          else if (shore === 'rock') ctx.fillStyle = '#555e67';
-          else ctx.fillStyle = '#8a744d';
-        } else {
-          const region = terrain.regionAt(wx, wy);
-          const alt = terrain.elevationAt(wx, wy);
-          if (region === 18) ctx.fillStyle = '#8c8272';
-          else if (region === 17) ctx.fillStyle = '#344620';
-          else if (region === 16) ctx.fillStyle = '#3a7a38';
-          else if (region === 15) ctx.fillStyle = '#a5583a';
-          else if (region === 14) ctx.fillStyle = '#cc9c56';
-          else if (region === 13) ctx.fillStyle = '#8b7947';
-          else if (region === 12) ctx.fillStyle = '#7ec9ea';
-          else if (region === 11) ctx.fillStyle = '#d3e5f2';
-          else if (region === 10) ctx.fillStyle = '#627d76';
-          else if (alt >= 460) ctx.fillStyle = '#8b99a8';
-          else if (alt >= 260) ctx.fillStyle = '#556370';
-          else if (alt >= 55) ctx.fillStyle = '#1c3b25';
-          else ctx.fillStyle = '#22381f';
-        }
-        ctx.fillRect(mx, my, px, px);
-      }
+    const staticCache = this.ensureStaticBaseCache(mainScene, mmW, mmH);
+    if (staticCache) {
+      ctx.drawImage(staticCache.baseCanvas, 0, 0);
+    } else {
+      ctx.fillStyle = '#091f33';
+      ctx.fillRect(0, 0, mmW, mmH);
     }
 
     const paintStrokes = terrain.getPaintStrokes();
     if (paintStrokes.length > 0) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (const s of paintStrokes) {
-        if (s.points.length === 0) continue;
+      const sctx = staticCache?.paintScratchCanvas.getContext('2d') ?? null;
+      const drawStroke = (target: CanvasRenderingContext2D, s: (typeof paintStrokes)[number]) => {
+        if (s.points.length === 0) return;
         const color = TERRAIN_PAINT_MAP[s.material]?.minimapColor ?? '#64748b';
         const r = Math.max(1.2, s.radius * scale);
-        ctx.fillStyle = color;
-        ctx.strokeStyle = color;
+        target.save();
+        target.lineCap = 'round';
+        target.lineJoin = 'round';
+        target.fillStyle = color;
+        target.strokeStyle = color;
         if (s.points.length === 1) {
-          ctx.beginPath();
-          ctx.arc((s.points[0].x - minX) * scaleX, (s.points[0].y - minY) * scaleY, r, 0, Math.PI * 2);
-          ctx.fill();
+          target.beginPath();
+          target.arc((s.points[0].x - minX) * scaleX, (s.points[0].y - minY) * scaleY, r, 0, Math.PI * 2);
+          target.fill();
         } else {
-          ctx.lineWidth = r * 2;
-          ctx.beginPath();
+          target.lineWidth = r * 2;
+          target.beginPath();
           s.points.forEach((p, i) => {
             const mx = (p.x - minX) * scaleX;
             const my = (p.y - minY) * scaleY;
-            if (i === 0) ctx.moveTo(mx, my);
-            else ctx.lineTo(mx, my);
+            if (i === 0) target.moveTo(mx, my);
+            else target.lineTo(mx, my);
           });
-          ctx.stroke();
+          target.stroke();
         }
-      }
-      ctx.restore();
+        target.restore();
+      };
 
-      if (paintStrokes.some((s) => s.clipWater && s.material !== 'water')) {
-        for (let my = 0; my < mmH; my += px) {
-          for (let mx = 0; mx < mmW; mx += px) {
-            const wx = minX + mx / scaleX;
-            const wy = minY + my / scaleY;
-            const m = terrain.coastMetric(wx, wy);
-            if (m < -60) {
-              ctx.fillStyle = '#091f33';
-              ctx.fillRect(mx, my, px, px);
-            } else if (m < 40) {
-              ctx.fillStyle = '#11344e';
-              ctx.fillRect(mx, my, px, px);
-            }
-          }
+      for (const s of paintStrokes) {
+        const clipShore = s.clipWater && !isWaterPaintMaterial(s.material);
+        if (clipShore && sctx && staticCache) {
+          sctx.clearRect(0, 0, mmW, mmH);
+          sctx.globalCompositeOperation = 'source-over';
+          drawStroke(sctx, s);
+          sctx.globalCompositeOperation = 'destination-in';
+          sctx.drawImage(staticCache.landMaskCanvas, 0, 0);
+          sctx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(staticCache.paintScratchCanvas, 0, 0);
+        } else {
+          drawStroke(ctx, s);
         }
       }
     }
@@ -288,6 +343,7 @@ export class MinimapScene extends Phaser.Scene {
     for (const road of sortedRoads) {
       const roadW = Math.max(1.8, road.points.reduce((m, p) => Math.max(m, p.w), 0) * scale);
       const isBridge = (road.layer ?? 0) > 0;
+      const isHighway = (road.lanesPerDir ?? 1) >= 2;
       const tracePath = () => {
         ctx.beginPath();
         road.points.forEach((p, i) => {
@@ -304,11 +360,26 @@ export class MinimapScene extends Phaser.Scene {
         ctx.lineWidth = roadW + 2.4;
         tracePath();
         ctx.stroke();
+      } else if (isHighway) {
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = roadW + 1.8;
+        tracePath();
+        ctx.stroke();
       }
-      ctx.strokeStyle = isBridge ? '#f59e0b' : (roadColors[road.surface] || roadColors.asphalt);
+      ctx.strokeStyle = isBridge
+        ? '#f59e0b'
+        : isHighway && road.surface === 'asphalt'
+          ? '#94a3b8'
+          : (roadColors[road.surface] || roadColors.asphalt);
       ctx.lineWidth = roadW;
       tracePath();
       ctx.stroke();
+      if (isHighway && !road.oneWay && roadW >= 3) {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 0.85;
+        tracePath();
+        ctx.stroke();
+      }
     }
 
     for (const o of mainScene.world.objects.objects) {

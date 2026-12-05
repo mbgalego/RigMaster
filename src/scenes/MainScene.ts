@@ -4021,8 +4021,8 @@ export class MainScene extends Phaser.Scene {
       const midX = liveView.x + liveView.width * 0.5;
       const midY = liveView.y + liveView.height * 0.5;
 
-      // 1. Traffic lights: redraw ONLY on phase flip, >200px move, zoom change, or world edit
-      const objVer = this.world.version + this.world.objects.version;
+      // 1. Traffic lights: redraw ONLY on phase flip, >200px move, zoom change, or object edit
+      const objVer = this.world.objects.version;
       const phaseKey = this.world.objects.getTrafficLightPhaseKey();
       const lastT = this.lastTrafficRender;
       if (
@@ -6052,7 +6052,11 @@ export class MainScene extends Phaser.Scene {
     const res = this.staticWorldChunks?.update(
       view,
       this.roadNetwork.version,
-      this.world.version + this.world.objects.version,
+      this.world.objects.version,
+      {
+        roadDirtyBounds: this.roadNetwork.lastEditBounds,
+        maxVisibleRebakes: this.isEditorMode ? 6 : undefined,
+      },
     );
 
     if (res && !res.fallbackActive) {
@@ -6179,9 +6183,11 @@ export class MainScene extends Phaser.Scene {
         }
       }
 
-      // 3. Centreline: consistent dashes by exact arc length, or direction
-      // chevrons on one-way sections (no carriageway split)
-      if (road.oneWay) {
+      // 3. Centreline / multi-lane highway divider + dashed white lane markings / one-way chevrons
+      const lanesPerDir = road.lanesPerDir ?? 1;
+      if (lanesPerDir >= 2 && road.surface !== 'dirt' && road.surface !== 'desert_sand') {
+        this.drawMultiLaneMarkings(g, samples, lanesPerDir, Boolean(road.oneWay), vx0, vy0, vx1, vy1);
+      } else if (road.oneWay) {
         this.drawDirectionChevrons(g, samples, vx0, vy0, vx1, vy1);
       } else if (style.dash !== null) {
         const ON = MainScene.ROAD_DASH_LEN, OFF = MainScene.ROAD_DASH_GAP, PERIOD = ON + OFF;
@@ -6616,8 +6622,19 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // 4. Centreline dashes or one-way chevrons
-    if (road.oneWay) {
+    // 4. Centreline / highway lanes or one-way chevrons
+    const lanesPerDir = road.lanesPerDir ?? 1;
+    if (lanesPerDir >= 2 && road.surface !== 'dirt' && road.surface !== 'desert_sand') {
+      this.drawMultiLaneMarkings(
+        bg,
+        samples,
+        lanesPerDir,
+        Boolean(road.oneWay),
+        vx0, vy0, vx1, vy1,
+        rg !== bg ? rg : undefined,
+        RAMP_PORTAL_Z,
+      );
+    } else if (road.oneWay) {
       this.drawDirectionChevrons(bg, samples, vx0, vy0, vx1, vy1, rg !== bg ? rg : undefined, RAMP_PORTAL_Z);
     } else if (style.dash !== null) {
       const ON = MainScene.ROAD_DASH_LEN, OFF = MainScene.ROAD_DASH_GAP, PERIOD = ON + OFF;
@@ -7010,6 +7027,162 @@ export class MainScene extends Phaser.Scene {
     if (!cleared && this.pumpGraphicsDirty) {
       g.clear();
       this.pumpGraphicsDirty = false;
+    }
+  }
+
+  /** Draws double-amber highway median dividers and dashed white multi-lane separators. */
+  private drawMultiLaneMarkings(
+    g: Phaser.GameObjects.Graphics,
+    samples: RoadSample[],
+    lanesPerDir: number,
+    oneWay: boolean,
+    vx0: number, vy0: number, vx1: number, vy1: number,
+    lowG?: Phaser.GameObjects.Graphics,
+    lowZThreshold = 0,
+  ) {
+    if (!oneWay) {
+      // Median barrier strip + twin solid amber center lines
+      this.drawOffsetPathLine(g, samples, () => 0, vx0, vy0, vx1, vy1, 5.5, 0x0f172a, 0.84, lowG, lowZThreshold);
+      this.drawOffsetPathLine(g, samples, () => -4.2, vx0, vy0, vx1, vy1, 2.4, 0xfbbf24, 0.94, lowG, lowZThreshold);
+      this.drawOffsetPathLine(g, samples, () => 4.2, vx0, vy0, vx1, vy1, 2.4, 0xfbbf24, 0.94, lowG, lowZThreshold);
+
+      for (const side of [-1, 1]) {
+        for (let k = 1; k < lanesPerDir; k++) {
+          const frac = k / lanesPerDir;
+          this.drawDashedOffsetLine(
+            g,
+            samples,
+            (w) => {
+              const inner = 6;
+              const outer = Math.max(inner + 14, w * 0.5 - 5);
+              return side * (inner + (outer - inner) * frac);
+            },
+            vx0, vy0, vx1, vy1,
+            2.6,
+            0xf8fafc,
+            0.82,
+            24,
+            24,
+            lowG,
+            lowZThreshold,
+          );
+        }
+      }
+    } else {
+      for (let k = 1; k < lanesPerDir; k++) {
+        const frac = k / lanesPerDir;
+        this.drawDashedOffsetLine(
+          g,
+          samples,
+          (w) => {
+            const edge = Math.max(12, w * 0.5 - 5);
+            return (-1 + 2 * frac) * edge;
+          },
+          vx0, vy0, vx1, vy1,
+          2.6,
+          0xf8fafc,
+          0.82,
+          24,
+          24,
+          lowG,
+          lowZThreshold,
+        );
+      }
+      this.drawDirectionChevrons(g, samples, vx0, vy0, vx1, vy1, lowG, lowZThreshold);
+    }
+  }
+
+  private drawOffsetPathLine(
+    g: Phaser.GameObjects.Graphics,
+    samples: RoadSample[],
+    offsetFn: (w: number) => number,
+    vx0: number, vy0: number, vx1: number, vy1: number,
+    lineW: number,
+    color: number,
+    alpha: number,
+    lowG?: Phaser.GameObjects.Graphics,
+    lowZThreshold = 0,
+  ) {
+    const targets = lowG && lowG !== g ? [lowG, g] : [g];
+    const inView = (s: RoadSample) => s.x >= vx0 - 200 && s.x <= vx1 + 200 && s.y >= vy0 - 200 && s.y <= vy1 + 200;
+    for (const target of targets) {
+      const isLow = Boolean(lowG && lowG !== g && target === lowG);
+      target.lineStyle(lineW, color, alpha);
+      let drawing = false;
+      for (let i = 0; i < samples.length - 1; i++) {
+        const a = samples[i], b = samples[i + 1];
+        if (a.tx * b.tx + a.ty * b.ty < 0.2) {
+          if (drawing) { target.strokePath(); drawing = false; }
+          continue;
+        }
+        const zMid = ((a.z ?? 0) + (b.z ?? 0)) * 0.5;
+        const match = !lowG || lowG === g ? true : (isLow ? zMid < lowZThreshold : zMid >= lowZThreshold);
+        if (!match || (!inView(a) && !inView(b))) {
+          if (drawing) { target.strokePath(); drawing = false; }
+          continue;
+        }
+        const offA = offsetFn(a.w);
+        const offB = offsetFn(b.w);
+        const ax = a.x - a.ty * offA, ay = a.y + a.tx * offA;
+        const bx = b.x - b.ty * offB, by = b.y + b.tx * offB;
+        if (!drawing) {
+          target.beginPath();
+          target.moveTo(ax, ay);
+          drawing = true;
+        }
+        target.lineTo(bx, by);
+      }
+      if (drawing) target.strokePath();
+    }
+  }
+
+  private drawDashedOffsetLine(
+    g: Phaser.GameObjects.Graphics,
+    samples: RoadSample[],
+    offsetFn: (w: number) => number,
+    vx0: number, vy0: number, vx1: number, vy1: number,
+    lineW: number,
+    color: number,
+    alpha: number,
+    dashOn: number,
+    dashGap: number,
+    lowG?: Phaser.GameObjects.Graphics,
+    lowZThreshold = 0,
+  ) {
+    const PERIOD = dashOn + dashGap;
+    g.lineStyle(lineW, color, alpha);
+    if (lowG && lowG !== g) lowG.lineStyle(lineW, color, alpha);
+    let s = 0;
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i], bS = samples[i + 1];
+      const len = Math.hypot(bS.x - a.x, bS.y - a.y);
+      if (len < 0.001) continue;
+      if (a.tx * bS.tx + a.ty * bS.ty < 0.2) { s += len; continue; }
+      const offA = offsetFn(a.w);
+      const offB = offsetFn(bS.w);
+      const ax = a.x - a.ty * offA, ay = a.y + a.tx * offA;
+      const bx = bS.x - bS.ty * offB, by = bS.y + bS.tx * offB;
+      let t = 0;
+      while (t < len) {
+        const phase = s % PERIOD;
+        if (phase < dashOn) {
+          const run = Math.min(len - t, dashOn - phase);
+          const t1 = t + run;
+          const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+          if (mx >= vx0 && mx <= vx1 && my >= vy0 && my <= vy1) {
+            const zMid = lowG && lowG !== g ? Phaser.Math.Linear(a.z ?? 0, bS.z ?? 0, (t + t1) / (2 * len)) : 1;
+            const target = lowG && lowG !== g && zMid < lowZThreshold ? lowG : g;
+            target.beginPath();
+            target.moveTo(Phaser.Math.Linear(ax, bx, t / len), Phaser.Math.Linear(ay, by, t / len));
+            target.lineTo(Phaser.Math.Linear(ax, bx, t1 / len), Phaser.Math.Linear(ay, by, t1 / len));
+            target.strokePath();
+          }
+          s += run; t = t1;
+        } else {
+          const run = Math.min(len - t, PERIOD - phase);
+          s += run; t += run;
+        }
+      }
     }
   }
 

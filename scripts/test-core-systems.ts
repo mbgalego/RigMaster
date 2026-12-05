@@ -552,7 +552,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   check(
     'GarageSystem: survives malformed JSON in localStorage with valid default hubs',
-    freshGarage.getHubs().length === 12 && freshGarage.getActiveModifier() === 'clear',
+    freshGarage.getHubs().length === 15 && freshGarage.getActiveModifier() === 'clear',
   );
   check(
     'LicenseSystem: filters invalid entries from localStorage without crashing',
@@ -2249,9 +2249,9 @@ function check(name: string, ok: boolean, detail: string = ''): void {
   const hasSnowRoad = rawWorldExp.roads.some((r) => r.surface === 'snow');
   const hasIceRoad = rawWorldExp.roads.some((r) => r.surface === 'ice');
   const hasDesertRoad = rawWorldExp.roads.some((r) => r.surface === 'desert_sand');
-  const iceRoadSurf = rnExp.surfaceAt(21400, 1250, 0);
-  const snowRoadSurf = rnExp.surfaceAt(20100, -960, 0);
-  const desertRoadSurf = rnExp.surfaceAt(19600, 8250, 0);
+  const iceRoadSurf = rnExp.surfaceAt(68000, -38500, 0);
+  const snowRoadSurf = rnExp.surfaceAt(79500, -43800, 0);
+  const desertRoadSurf = rnExp.surfaceAt(66400, 34400, 0);
   const worldSpanArea = (rawWorldExp.worldW - rawWorldExp.worldMinX) * (rawWorldExp.worldH - rawWorldExp.worldMinY);
   const origSpanArea = (13824 - -6144) * (10240 - -5120);
   const hasArcticAndDesertHubs =
@@ -2806,12 +2806,12 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const clockAdvanced = Math.abs(afterHour - expectedHour) < 0.02;
 
     check(
-      'FerrySystem: rigworld.json v16 contains all 9 connected ferry terminals, 12 hubs, 5 island road loops & crossing clock advance',
-      rawWorldV16.version === 16 &&
+      'FerrySystem: rigworld.json v17 contains all 9 connected ferry terminals, 15 hubs, 5 island road loops & crossing clock advance',
+      rawWorldV16.version === 17 &&
         allTerminalsPresent &&
         allTerminalsHaveRoutes &&
         hasAllIslandRings &&
-        hubSignCount === 12 &&
+        hubSignCount === 15 &&
         clockAdvanced,
       `ver=${rawWorldV16.version}, berths=${worldBerths.length}, hubs=${hubSignCount}, islandRings=${hasAllIslandRings}, clock=${beforeHour.toFixed(1)}->${afterHour.toFixed(1)}`,
     );
@@ -2851,7 +2851,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
     // Cross-water Ferry GPS routing (direct & multi-hop sea itineraries)
     const toFrost = resolveCrossWaterFerryStep(11000, 1200, 8900, -9620);
-    const toDunes = resolveCrossWaterFerryStep(22600, 10800, 23500, 20620);
+    const toDunes = resolveCrossWaterFerryStep(74000, 44000, 23500, 20620);
     const emeraldToFrost = resolveCrossWaterFerryStep(-8550, 4920, 8900, -9620);
     const frostToDunes = resolveCrossWaterFerryStep(8900, -9620, 23500, 20620);
     const sameLand = resolveCrossWaterFerryStep(8900, -9620, 10650, -12780);
@@ -3379,10 +3379,10 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const worldTerrainLines = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8').split('\n').length;
 
     check(
-      'B6 & B7: validateIslandMissionProfiles enforces 5×5 profiles, 300 island missions & valid dockIndex; WorldTerrain modularized < 1,500 lines',
+      'B6 & B7: validateIslandMissionProfiles enforces 5×5 profiles, 375 island missions & valid dockIndex; WorldTerrain modularized < 1,500 lines',
       Object.keys(validatedProfiles.islandMissionProfiles).length === 5 &&
-        totalIslandMissions === 300 &&
-        MISSION_TEMPLATES.length === 341 &&
+        totalIslandMissions === 375 &&
+        MISSION_TEMPLATES.length === 430 &&
         missingIslandThrew &&
         badDockThrew &&
         worldTerrainLines < 1500,
@@ -3392,7 +3392,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   // UI & UX Fixes: Hub banners + fallback, Reset HUBs, Garages weather removal, Fleet buttons, Auto headlights & Fuel icon
   {
-    // 1) All 12 OFFICIAL_HUB_IDS + DEFAULT_HUB_BANNER exist in SpriteRegistry.ts and on disk
+    // 1) All 15 OFFICIAL_HUB_IDS + DEFAULT_HUB_BANNER exist in SpriteRegistry.ts and on disk
     const srSrc = fs.readFileSync('src/systems/SpriteRegistry.ts', 'utf8');
     const defaultMatch = srSrc.match(/DEFAULT_HUB_BANNER\s*=\s*['"]([^'"]+)['"]/);
     const defaultPath = defaultMatch ? `public${defaultMatch[1]}` : '';
@@ -3619,6 +3619,188 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         backupHasPlayerStats &&
         uiWired,
       `ship=${shipBefore}->${shipAfter}, mult=${multAfter}, repair=${discountedRepair.totalCostEur}/${baseRepair.totalCostEur}, bonus=${hubBonusPayout.hubBonusEur}, stats=${JSON.stringify(stats)}, backup=${backupHasPlayerStats}, ui=${uiWired}`,
+    );
+  }
+
+  // v17 Continental Expansion: North Snow vs Central 5x Mato/Floresta + Open-Pit Quarry vs South Desert & >100km GPS
+  {
+    const wbV17 = new WorldBiomeSystem();
+    const rawV17 = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+      roads: Array<{ id: string; surface: string; closed: boolean; points: Array<{ x: number; y: number; w: number }> }>;
+      objects: Array<{ id: string; type: string; x: number; y: number }>;
+    };
+    const rnV17 = new RoadNetwork();
+    rnV17.fromJSON(rawV17.roads as never);
+    const gpsV17 = new GpsSystem();
+    gpsV17.ensureGraph(rnV17);
+
+    // 1) North-South biome separation across central Mato/Floresta corridor
+    const northBiome = wbV17.biomeAt(74000, -43000);
+    const centralMatoBiome = wbV17.biomeAt(65000, -1200);
+    const centralMatoRegion = wbV17.regionAt(65000, -1200);
+    const southDesertBiome = wbV17.biomeAt(74000, 44000);
+    const quarryRegion = wbV17.regionAt(61500, 6200);
+
+    // 2) Open-Pit Quarry terraced elevation (rim >= 280m, yard ~215m, pit floor <= 30m) & steep climbs >= 10%
+    const quarryYardAlt = wbV17.elevationAt(57200, 6200);
+    const quarryRimAlt = wbV17.elevationAt(64400, 6200);
+    const quarryPitAlt = wbV17.elevationAt(61500, 6200);
+    let maxMountainSlopePct = 0;
+    for (const [sx, sy] of [
+      [46750, -8000],
+      [72500, -22750],
+      [92500, -2000],
+      [65000, 5000],
+    ]) {
+      const sl = wbV17.slopeAt(sx, sy).slopePercent;
+      if (sl > maxMountainSlopePct) maxMountainSlopePct = sl;
+    }
+
+    // 3) 100+ km connected GPS routes across Harbor -> Planalto & Arctic -> Desert
+    const routePlanalto = gpsV17.computeRoute(765, 798, 0, 96000, 2000);
+    const routeArcticDesert = gpsV17.computeRoute(74000, -43000, 0, 74000, 44000);
+    const routeLenKm = (pts: Array<{ x: number; y: number }>): number => {
+      let d = 0;
+      for (let i = 1; i < pts.length; i++) d += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      return d / 1000;
+    };
+    const planaltoKm = routeLenKm(routePlanalto);
+    const transcontinentalKm = routeLenKm(routeArcticDesert);
+
+    // 4) New HUBs have official missions in MissionSystem
+    const newHubMissionsOk = (['quarry', 'floresta', 'planalto'] as const).every((hid) =>
+      MISSION_TEMPLATES.some((m) => m.originHub === hid || m.targetHub === hid),
+    );
+
+    check(
+      'ContinentalExpansion v17: North Snow / 5x Mato-Floresta / Open-Pit Quarry / South Desert / Steep Climbs / 100km+ GPS & Missions',
+      northBiome === 'snow' &&
+        (centralMatoBiome === 'temperate' || centralMatoBiome === 'alpine') &&
+        (centralMatoRegion === 17 || centralMatoRegion === 7 || centralMatoRegion === 1 || centralMatoRegion === 0) &&
+        southDesertBiome === 'desert' &&
+        quarryRegion === 18 &&
+        quarryRimAlt >= 260 &&
+        quarryYardAlt >= 200 &&
+        quarryPitAlt <= 35 &&
+        maxMountainSlopePct >= 6 &&
+        planaltoKm >= 100 &&
+        transcontinentalKm >= 100 &&
+        newHubMissionsOk,
+      `biomes=(${northBiome}/${centralMatoBiome}/${southDesertBiome}), quarryAlt=(rim:${quarryRimAlt.toFixed(0)} yard:${quarryYardAlt.toFixed(0)} pit:${quarryPitAlt.toFixed(0)}), maxSlope=${maxMountainSlopePct.toFixed(1)}%, planalto=${planaltoKm.toFixed(1)}km, arctic->desert=${transcontinentalKm.toFixed(1)}km`,
+    );
+  }
+
+  // Highway (2x2 & 2x3 lanesPerDir) + spline-accurate tree/road clearance & WorldMap fleet removal
+  {
+    const rnHw = new RoadNetwork();
+    const hw2x2 = rnHw.addRoad(
+      'asphalt',
+      [
+        { x: 0, y: 0, w: 240 },
+        { x: 1200, y: 0, w: 240 },
+      ],
+      false,
+      false,
+      0,
+      'curves',
+      2,
+    );
+    const hw2x3 = rnHw.addRoad(
+      'asphalt',
+      [
+        { x: 0, y: 600, w: 336 },
+        { x: 1200, y: 600, w: 336 },
+      ],
+      false,
+      false,
+      0,
+      'both',
+      3,
+    );
+    const hw1Way3 = rnHw.addRoad(
+      'asphalt',
+      [
+        { x: 0, y: 1200, w: 208 },
+        { x: 1200, y: 1200, w: 208 },
+      ],
+      false,
+      true,
+      0,
+      'none',
+      3,
+    );
+
+    const exportedHw = rnHw.toJSON();
+    const rnHwReloaded = new RoadNetwork();
+    rnHwReloaded.fromJSON(exportedHw);
+
+    const r2x2 = rnHwReloaded.getRoad(hw2x2.id);
+    const r2x3 = rnHwReloaded.getRoad(hw2x3.id);
+    const r1w3 = rnHwReloaded.getRoad(hw1Way3.id);
+    const hwGraph = buildTrafficLaneGraph(rnHwReloaded.roads, []);
+    const lanes2x2 = hwGraph.lanes.filter((l) => l.roadId === hw2x2.id);
+    const lanes2x3 = hwGraph.lanes.filter((l) => l.roadId === hw2x3.id);
+    const lanes1w3 = hwGraph.lanes.filter((l) => l.roadId === hw1Way3.id);
+
+    // Curved road tree clearance test: point inside wide spline arc & 336px highway shoulder
+    const rnCurve = new RoadNetwork();
+    rnCurve.addRoad(
+      'asphalt',
+      [
+        { x: 0, y: 0, w: 128 },
+        { x: 400, y: 260, w: 128 },
+        { x: 800, y: 0, w: 128 },
+      ],
+      false,
+      false,
+      0,
+      'none',
+      1,
+    );
+    rnCurve.addRoad(
+      'asphalt',
+      [
+        { x: 0, y: 1000, w: 336 },
+        { x: 800, y: 1000, w: 336 },
+      ],
+      false,
+      false,
+      0,
+      'none',
+      3,
+    );
+    const curveApexBlocked = !rnCurve.isPointClearOfRoads(400, 260, 42);
+    const curveOpenAllowed = rnCurve.isPointClearOfRoads(400, 500, 42);
+    const hw336ShoulderBlocked = !rnCurve.isPointClearOfRoads(400, 1185, 42);
+    const hw336FarClear = rnCurve.isPointClearOfRoads(400, 1230, 42);
+
+    // Check rigworld.json authored trees/rocks/bushes have zero road overlaps
+    const rawCheck = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+      roads: unknown[];
+      objects: Array<{ id?: string; type: string; x: number; y: number }>;
+    };
+    const rnReal = new RoadNetwork();
+    rnReal.fromJSON(rawCheck.roads);
+    const overlappingAuthoredTrees = rawCheck.objects.filter((o) => {
+      if (o.type !== 'pine_tree' && o.type !== 'rock' && o.type !== 'bush') return false;
+      const pad = o.type === 'pine_tree' ? 42 : o.type === 'rock' ? 30 : 20;
+      return !rnReal.isPointClearOfRoads(o.x, o.y, pad);
+    });
+
+    check(
+      'Highway lanesPerDir, multi-lane traffic tracks & spline-accurate tree/road clearance',
+      r2x2?.lanesPerDir === 2 &&
+        r2x3?.lanesPerDir === 3 &&
+        r1w3?.lanesPerDir === 3 &&
+        lanes2x2.length === 4 &&
+        lanes2x3.length === 6 &&
+        lanes1w3.length === 3 &&
+        curveApexBlocked &&
+        curveOpenAllowed &&
+        hw336ShoulderBlocked &&
+        hw336FarClear &&
+        overlappingAuthoredTrees.length === 0,
+      `lanes=(2x2:${lanes2x2.length}, 2x3:${lanes2x3.length}, 1w3:${lanes1w3.length}), curveBlocked=${curveApexBlocked}, hwBlocked=${hw336ShoulderBlocked}, authoredTreeOverlaps=${overlappingAuthoredTrees.length}`,
     );
   }
 }

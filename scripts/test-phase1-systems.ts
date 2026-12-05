@@ -81,15 +81,18 @@ check(
 const garage = GarageSystem.getInstance();
 const hubs = garage.getHubs();
 check(
-  'GarageSystem mantém os 7 hubs continentais + 5 ilhas (12 hubs) com coordenadas reais em RigWorld',
-  hubs.length === 12 &&
+  'GarageSystem mantém os 10 hubs continentais + 5 ilhas (15 hubs) com coordenadas reais em RigWorld',
+  hubs.length === 15 &&
     garage.getHub('harbor').name === 'Porto Comercial' &&
     garage.getHub('shipyard').name === 'Estaleiro Logístico' &&
     garage.getHub('industrial').name === 'Zona Industrial Sul' &&
     garage.getHub('historic').name === 'Centro Histórico' &&
     garage.getHub('serra').name === 'Serra dos Ventos' &&
-    garage.getHub('arctic').locationWorld.x > 18000 &&
-    garage.getHub('desert').locationWorld.x > 18000 &&
+    garage.getHub('quarry').name === 'Pedreira Vale da Rocha' &&
+    garage.getHub('floresta').name === 'Alto do Pinhal' &&
+    garage.getHub('planalto').name === 'Miradouro do Planalto' &&
+    garage.getHub('arctic').locationWorld.y < -25000 &&
+    garage.getHub('desert').locationWorld.y > 25000 &&
     garage.getHub('island_atlantic').locationWorld.y > 13000 &&
     garage.getHub('island_frost').locationWorld.y < -8000 &&
     garage.getHub('island_dunes').locationWorld.y > 19000 &&
@@ -548,11 +551,11 @@ check(
   const coveredRigidIds = new Set(rigidTemplates.flatMap((t) => t.allowedRigidTypes ?? []));
   const coveredHubs = new Set(rigidTemplates.map((t) => t.originHub));
   check(
-    'Missões vocacionais rígidas: 10 missões cobrem os 5 camiões rígidos e todos os 5 HUBs',
-    rigidTemplates.length === 10 &&
+    'Missões vocacionais rígidas: 14 missões cobrem os 5 camiões rígidos e 8 HUBs continentais',
+    rigidTemplates.length === 14 &&
       rigidTruckIds.length === 5 &&
       rigidTruckIds.every((id) => coveredRigidIds.has(id)) &&
-      coveredHubs.size === 5,
+      coveredHubs.size === 8,
     `rigidMissions=${rigidTemplates.length}, rigidTrucks=${rigidTruckIds.length}, coveredTrucks=${coveredRigidIds.size}, hubs=${coveredHubs.size}`,
   );
 }

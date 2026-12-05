@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Cloud, Crosshair, MapPin, Maximize2, Navigation, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Cloud, Crosshair, MapPin, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
-import { ReputationSystem, type FleetTruckState, type GameMode } from '../systems/ReputationSystem';
+import type { GameMode } from '../systems/ReputationSystem';
 import { WeatherSystem } from '../systems/WeatherSystem';
-import { TRUCK_CATALOG } from '../systems/TruckCatalog';
 import type { ActiveMissionState, MissionNavTarget } from '../systems/MissionSystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
 import type { ExamNavTarget } from '../systems/ExamController';
@@ -14,6 +13,7 @@ import {
 } from '../systems/GpsSystem';
 import { FERRY_ROUTES, FERRY_TERMINAL_CATALOG } from '../systems/FerrySystem';
 import { World } from '../world/World';
+import { TERRAIN_PAINT_MAP, isWaterPaintMaterial } from '../world/WorldTerrain';
 import type { MainScene } from '../scenes/MainScene';
 
 interface WorldMapModalProps {
@@ -33,7 +33,7 @@ interface WorldMapModalProps {
   initialFocusTruckId?: string | null;
   initialFocusPoint?: { x: number; y: number; zoom?: number } | null;
   initialPoiFilter?: 'all' | GpsPoiCategory;
-  onSwapTruck: (truckId: string, remoteSandbox: boolean) => void;
+  onSwapTruck?: (truckId: string, remoteSandbox: boolean) => void;
   onSetGpsDestination: (dest: {
     x: number;
     y: number;
@@ -85,25 +85,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   open,
   onClose,
   scene,
-  gameMode,
   activeTruckId,
   activeTruckPos,
-  speedKmh,
   hubReputation,
   activeMission,
   missionNavTarget,
   activeExam,
   examNavTarget,
   gps,
-  initialFocusTruckId,
   initialFocusPoint,
   initialPoiFilter,
-  onSwapTruck,
   onSetGpsDestination,
   onCancelGps,
   onResumeAutoGps,
 }) => {
-  const [selectedTruckId, setSelectedTruckId] = useState<string | null>(initialFocusTruckId ?? null);
   const [camera, setCamera] = useState<MapCamera>(DEFAULT_CAMERA);
   const [isDragging, setIsDragging] = useState(false);
   const [showWeatherRadar, setShowWeatherRadar] = useState(true);
@@ -114,6 +109,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const [gpsTick, setGpsTick] = useState(0);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const staticTerrainCacheRef = useRef<{
+    cw: number;
+    ch: number;
+    baseCanvas: HTMLCanvasElement;
+    landMaskCanvas: HTMLCanvasElement;
+  } | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragStateRef = useRef<{
     startX: number;
@@ -133,9 +134,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   useEffect(() => {
     if (open) {
       setHasOpened(true);
-      setSelectedTruckId(initialFocusTruckId ?? null);
       if (initialPoiFilter) {
-        setPoiFilter(initialPoiFilter);
+        setPoiFilter(initialPoiFilter === 'fleet' ? 'all' : initialPoiFilter);
         setSidebarTab('destinations');
       }
       if (initialFocusPoint) {
@@ -148,7 +148,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       pinchStartRef.current = null;
       setIsDragging(false);
     }
-  }, [open, initialFocusTruckId, initialFocusPoint, initialPoiFilter]);
+  }, [open, initialFocusPoint, initialPoiFilter]);
 
   const [hubsVersion, setHubsVersion] = useState(0);
   useEffect(() => GarageSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
@@ -168,14 +168,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   );
   const activeForcedWeather = GarageSystem.getInstance().getActiveModifier();
 
-  const isSandbox = gameMode === 'sandbox';
   const hubs = useMemo(() => GarageSystem.getInstance().getHubs(), [open, hubsVersion]);
-  const fleet = useMemo(() => {
-    if (!open) return [];
-    const rep = ReputationSystem.getInstance();
-    return isSandbox ? rep.getFleet() : rep.getAcquiredFleet();
-  }, [open, gameMode, isSandbox, activeTruckId, hubReputation]);
 
+  const worldVersion = open && scene?.world ? scene.world.version : -1;
+  const roadVersion = open && scene?.world?.roads ? scene.world.roads.version : -1;
   const roadPaths = useMemo(() => {
     if (!open || !scene?.world?.roads) return [];
     const roads = scene.world.roads.roads ?? [];
@@ -188,10 +184,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         d,
         surface: r.surface,
         layer: r.layer ?? 0,
-        width: Math.max(90, pts[0]?.w ?? 128),
+        lanesPerDir: r.lanesPerDir ?? 1,
+        oneWay: Boolean(r.oneWay),
+        width: Math.max(90, pts.reduce((m, p) => Math.max(m, p.w ?? 0), 0)),
       };
     }).filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [open, scene]);
+  }, [open, scene, roadVersion]);
 
   const repairBays = useMemo(
     () => (open && scene?.world?.objects ? scene.world.objects.repairBays : []),
@@ -274,11 +272,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     [open, scene],
   );
 
-  // Live categorized POI list sorted by distance from player truck
+  // Live categorized POI list sorted by distance from player truck (dealerships/stands shown; fleet trucks omitted)
   const worldPois = useMemo(() => {
     if (!open || !scene) return [];
     return scene
       .getWorldPois()
+      .filter((p) => p.category !== 'fleet')
       .map((p) => ({
         ...p,
         distPx: Math.hypot(p.x - activeTruckPos.x, p.y - activeTruckPos.y),
@@ -303,76 +302,163 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       .join(' ');
   }, [gpsSnapshot]);
 
-  // Bake true terrain coastline, ocean depth, foothills, mountain relief & contour isolines lazily on first open
+  // Bake procedural coastline/biomes once and composite live painted terrain strokes whenever reopened/edited
+  const paintStrokeCount = open && scene?.world?.terrain ? scene.world.terrain.getPaintStrokeCount() : 0;
   const terrainBackdropUrl = useMemo(() => {
     if (!hasOpened) return null;
     const terrain = scene?.world?.terrain;
     if (!terrain || typeof document === 'undefined') return null;
     const cw = 640;
     const ch = Math.round((WORLD_SPAN_H / WORLD_SPAN_W) * cw);
-    const canvas = document.createElement('canvas');
-    canvas.width = cw;
-    canvas.height = ch;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    const img = ctx.createImageData(cw, ch);
-    const buf = img.data;
-    const stepX = WORLD_SPAN_W / cw;
-    const stepY = WORLD_SPAN_H / ch;
 
-    for (let py = 0; py < ch; py++) {
-      const wy = WORLD_MIN_Y + (py + 0.5) * stepY;
-      for (let px = 0; px < cw; px++) {
-        const wx = WORLD_MIN_X + (px + 0.5) * stepX;
-        const m = terrain.coastMetric(wx, wy);
-        let r = 11, g = 25, b = 39; // deep ocean
-        if (m >= -90 && m < 40) {
-          r = 16; g = 45; b = 68; // shallow coastal water
-        } else if (m >= 40 && m < 130) {
-          const shore = terrain.shoreKindAt(wx, wy);
-          if (shore === 'snow') { r = 152; g = 180; b = 200; }
-          else if (shore === 'desert') { r = 186; g = 144; b = 84; }
-          else if (shore === 'rock') { r = 74; g = 84; b = 94; }
-          else { r = 116; g = 102; b = 74; }
-        } else if (m >= 130) {
-          const region = terrain.regionAt(wx, wy);
-          const alt = terrain.elevationAt(wx, wy);
-          if (region === 18) { r = 134; g = 125; b = 110; }          // Pedreira Vale da Rocha (Open-Pit Quarry)
-          else if (region === 17) { r = 46; g = 68; b = 30; }       // Mato & Heath Scrubland
-          else if (region === 16) { r = 46; g = 112; b = 52; }      // Desert Oasis
-          else if (region === 15) { r = 148; g = 78; b = 52; }      // Red Canyon Mesa
-          else if (region === 14) { r = 182; g = 138; b = 78; }     // Golden Desert Dunes
-          else if (region === 13) { r = 120; g = 104; b = 62; }     // Savanna transition
-          else if (region === 12) { r = 118; g = 192; b = 228; }    // Frozen Glacial Lake
-          else if (region === 11) { r = 186; g = 212; b = 230; }    // Snowfields
-          else if (region === 10) { r = 82; g = 112; b = 108; }     // Tundra transition
-          else if (region === 3 && wy >= 9950) { r = 38; g = 49; b = 64; } // Downtown Metropolitano
-          else if (alt >= 500) { r = 84; g = 98; b = 112; }
-          else if (alt >= 280) { r = 53; g = 67; b = 79; }
-          else if (alt >= 55) { r = 24; g = 54; b = 42; }
-          else { r = 20; g = 42; b = 52; }
-          // Subtle contour rings every 100m on mountain/mesa slopes
-          if (alt >= 60) {
-            const band = Math.floor(alt / 100);
-            const altR = terrain.elevationAt(wx + stepX, wy);
-            const altD = terrain.elevationAt(wx, wy + stepY);
-            if (Math.floor(altR / 100) !== band || Math.floor(altD / 100) !== band) {
-              r = Math.min(255, r + 24);
-              g = Math.min(255, g + 28);
-              b = Math.min(255, b + 32);
+    if (
+      !staticTerrainCacheRef.current ||
+      staticTerrainCacheRef.current.cw !== cw ||
+      staticTerrainCacheRef.current.ch !== ch
+    ) {
+      const baseCanvas = document.createElement('canvas');
+      baseCanvas.width = cw;
+      baseCanvas.height = ch;
+      const baseCtx = baseCanvas.getContext('2d');
+      const landMaskCanvas = document.createElement('canvas');
+      landMaskCanvas.width = cw;
+      landMaskCanvas.height = ch;
+      const maskCtx = landMaskCanvas.getContext('2d');
+      if (!baseCtx || !maskCtx) return null;
+
+      const img = baseCtx.createImageData(cw, ch);
+      const maskImg = maskCtx.createImageData(cw, ch);
+      const buf = img.data;
+      const maskBuf = maskImg.data;
+      const stepX = WORLD_SPAN_W / cw;
+      const stepY = WORLD_SPAN_H / ch;
+
+      for (let py = 0; py < ch; py++) {
+        const wy = WORLD_MIN_Y + (py + 0.5) * stepY;
+        for (let px = 0; px < cw; px++) {
+          const wx = WORLD_MIN_X + (px + 0.5) * stepX;
+          const m = terrain.coastMetric(wx, wy);
+          let r = 11, g = 25, b = 39; // deep ocean
+          if (m >= -90 && m < 40) {
+            r = 16; g = 45; b = 68; // shallow coastal water
+          } else if (m >= 40 && m < 130) {
+            const shore = terrain.shoreKindAt(wx, wy);
+            if (shore === 'snow') { r = 152; g = 180; b = 200; }
+            else if (shore === 'desert') { r = 186; g = 144; b = 84; }
+            else if (shore === 'rock') { r = 74; g = 84; b = 94; }
+            else { r = 116; g = 102; b = 74; }
+          } else if (m >= 130) {
+            const region = terrain.regionAt(wx, wy);
+            const alt = terrain.elevationAt(wx, wy);
+            if (region === 18) { r = 134; g = 125; b = 110; }          // Pedreira Vale da Rocha (Open-Pit Quarry)
+            else if (region === 17) { r = 46; g = 68; b = 30; }       // Mato & Heath Scrubland
+            else if (region === 16) { r = 46; g = 112; b = 52; }      // Desert Oasis
+            else if (region === 15) { r = 148; g = 78; b = 52; }      // Red Canyon Mesa
+            else if (region === 14) { r = 182; g = 138; b = 78; }     // Golden Desert Dunes
+            else if (region === 13) { r = 120; g = 104; b = 62; }     // Savanna transition
+            else if (region === 12) { r = 118; g = 192; b = 228; }    // Frozen Glacial Lake
+            else if (region === 11) { r = 186; g = 212; b = 230; }    // Snowfields
+            else if (region === 10) { r = 82; g = 112; b = 108; }     // Tundra transition
+            else if (region === 3 && wy >= 9950) { r = 38; g = 49; b = 64; } // Downtown Metropolitano
+            else if (alt >= 500) { r = 84; g = 98; b = 112; }
+            else if (alt >= 280) { r = 53; g = 67; b = 79; }
+            else if (alt >= 55) { r = 24; g = 54; b = 42; }
+            else { r = 20; g = 42; b = 52; }
+            if (alt >= 60) {
+              const band = Math.floor(alt / 100);
+              const altR = terrain.elevationAt(wx + stepX, wy);
+              const altD = terrain.elevationAt(wx, wy + stepY);
+              if (Math.floor(altR / 100) !== band || Math.floor(altD / 100) !== band) {
+                r = Math.min(255, r + 24);
+                g = Math.min(255, g + 28);
+                b = Math.min(255, b + 32);
+              }
             }
           }
+          const idx = (py * cw + px) * 4;
+          buf[idx] = r;
+          buf[idx + 1] = g;
+          buf[idx + 2] = b;
+          buf[idx + 3] = 255;
+
+          const onLand = m >= 40 ? 255 : 0;
+          maskBuf[idx] = 255;
+          maskBuf[idx + 1] = 255;
+          maskBuf[idx + 2] = 255;
+          maskBuf[idx + 3] = onLand;
         }
-        const idx = (py * cw + px) * 4;
-        buf[idx] = r;
-        buf[idx + 1] = g;
-        buf[idx + 2] = b;
-        buf[idx + 3] = 255;
+      }
+      baseCtx.putImageData(img, 0, 0);
+      maskCtx.putImageData(maskImg, 0, 0);
+      staticTerrainCacheRef.current = { cw, ch, baseCanvas, landMaskCanvas };
+    }
+
+    const { baseCanvas, landMaskCanvas } = staticTerrainCacheRef.current;
+    const paintStrokes = terrain.getPaintStrokes();
+    if (paintStrokes.length === 0) {
+      return baseCanvas.toDataURL('image/png');
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = cw;
+    outCanvas.height = ch;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return baseCanvas.toDataURL('image/png');
+    ctx.drawImage(baseCanvas, 0, 0);
+
+    const scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = cw;
+    scratchCanvas.height = ch;
+    const sctx = scratchCanvas.getContext('2d');
+
+    const scaleX = cw / WORLD_SPAN_W;
+    const scaleY = ch / WORLD_SPAN_H;
+    const scale = Math.min(scaleX, scaleY);
+
+    const drawStroke = (target: CanvasRenderingContext2D, s: (typeof paintStrokes)[number]) => {
+      if (s.points.length === 0) return;
+      const color = TERRAIN_PAINT_MAP[s.material]?.minimapColor ?? '#64748b';
+      const r = Math.max(0.8, s.radius * scale);
+      target.save();
+      target.lineCap = 'round';
+      target.lineJoin = 'round';
+      target.fillStyle = color;
+      target.strokeStyle = color;
+      if (s.points.length === 1) {
+        target.beginPath();
+        target.arc((s.points[0].x - WORLD_MIN_X) * scaleX, (s.points[0].y - WORLD_MIN_Y) * scaleY, r, 0, Math.PI * 2);
+        target.fill();
+      } else {
+        target.lineWidth = r * 2;
+        target.beginPath();
+        for (let i = 0; i < s.points.length; i++) {
+          const mx = (s.points[i].x - WORLD_MIN_X) * scaleX;
+          const my = (s.points[i].y - WORLD_MIN_Y) * scaleY;
+          if (i === 0) target.moveTo(mx, my);
+          else target.lineTo(mx, my);
+        }
+        target.stroke();
+      }
+      target.restore();
+    };
+
+    for (const s of paintStrokes) {
+      const clipShore = s.clipWater && !isWaterPaintMaterial(s.material);
+      if (clipShore && sctx) {
+        sctx.clearRect(0, 0, cw, ch);
+        sctx.globalCompositeOperation = 'source-over';
+        drawStroke(sctx, s);
+        sctx.globalCompositeOperation = 'destination-in';
+        sctx.drawImage(landMaskCanvas, 0, 0);
+        sctx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(scratchCanvas, 0, 0);
+      } else {
+        drawStroke(ctx, s);
       }
     }
-    ctx.putImageData(img, 0, 0);
-    return canvas.toDataURL('image/png');
-  }, [scene, hasOpened]);
+
+    return outCanvas.toDataURL('image/png');
+  }, [scene, hasOpened, worldVersion, paintStrokeCount]);
 
   const viewW = WORLD_SPAN_W / camera.zoom;
   const viewH = WORLD_SPAN_H / camera.zoom;
@@ -543,7 +629,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         kind: 'manual_pin',
         colorHex: 0x22d3ee,
       });
-      setSelectedTruckId(null);
       setGpsTick((t) => t + 1);
     },
     [clientToWorld, onSetGpsDestination],
@@ -551,16 +636,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   if (!open) return null;
 
-  // Keep labels, icons, and target rings readable across the 147 km map and deep zooms
-  const s = (WORLD_SPAN_W / 47104) / Math.pow(camera.zoom, 0.8);
-
-  const focusedTruck: FleetTruckState | null =
-    fleet.find((f) => f.id === (selectedTruckId ?? initialFocusTruckId)) ?? null;
-  const focusedSpec = focusedTruck ? TRUCK_CATALOG[focusedTruck.type] : null;
-  const focusedDist = focusedTruck
-    ? Math.hypot(focusedTruck.x - activeTruckPos.x, focusedTruck.y - activeTruckPos.y)
-    : 0;
-  const isStopped = Math.abs(speedKmh) <= 5;
+  // Keep geometry markers proportional and typography razor-sharp (~1 ls = ~1 screen px at 100% zoom)
+  const s = (WORLD_SPAN_W / 47104) / Math.pow(camera.zoom, 0.82);
+  const ls = (WORLD_SPAN_H / 650) / Math.pow(camera.zoom, 0.88);
+  const showDetailLabels = camera.zoom >= 1.45;
 
   return (
     <div
@@ -771,48 +850,52 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               ) : (
                 <rect x={0} y={0} width={World.WORLD_W} height={World.WORLD_H} rx={900} fill="#122634" opacity={0.85} />
               )}
-              {/* Topographic region labels for the mountain range & foothills */}
-              <g pointerEvents="none" style={{ paintOrder: 'stroke' }} stroke="#0b1927" strokeWidth={65 * s} strokeLinejoin="round">
-                <text x={-3350} y={-3920} textAnchor="middle" fill="#e2e8f0" fontSize={230 * s} fontWeight="700" opacity={0.92}>
-                  Parque Eólico · 640m
-                </text>
-                <text x={-2350} y={240} textAnchor="middle" fill="#86efac" fontSize={205 * s} fontWeight="600" opacity={0.88}>
-                  Serraria · 210m
-                </text>
-                <text x={3550} y={-2420} textAnchor="middle" fill="#cbd5e1" fontSize={205 * s} fontWeight="600" opacity={0.85}>
-                  Montes do Norte
-                </text>
-                <text x={-2680} y={4450} textAnchor="end" fill="#cbd5e1" fontSize={200 * s} fontWeight="600" opacity={0.85}>
-                  Costa Atlântica
-                </text>
-                <text x={6750} y={17520} textAnchor="middle" fill="#93c5fd" fontSize={260 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.94}>
+              {/* Topographic & continental biome region labels */}
+              <g pointerEvents="none" style={{ paintOrder: 'stroke' }} stroke="#0b1927" strokeWidth={3.6 * ls} strokeLinejoin="round">
+                {showDetailLabels && (
+                  <>
+                    <text x={-3350} y={-3920} textAnchor="middle" fill="#e2e8f0" fontSize={11 * ls} fontWeight="700" opacity={0.94}>
+                      Parque Eólico · 640m
+                    </text>
+                    <text x={-2350} y={240} textAnchor="middle" fill="#86efac" fontSize={10 * ls} fontWeight="600" opacity={0.9}>
+                      Serraria · 210m
+                    </text>
+                    <text x={3550} y={-2420} textAnchor="middle" fill="#cbd5e1" fontSize={10 * ls} fontWeight="600" opacity={0.88}>
+                      Montes do Norte
+                    </text>
+                    <text x={-2680} y={4450} textAnchor="end" fill="#cbd5e1" fontSize={10 * ls} fontWeight="600" opacity={0.88}>
+                      Costa Atlântica
+                    </text>
+                  </>
+                )}
+                <text x={6750} y={17800} textAnchor="middle" fill="#93c5fd" fontSize={11 * ls} fontWeight="800" letterSpacing={0.8 * ls} opacity={0.95}>
                   DOWNTOWN METROPOLITANO
                 </text>
-                <text x={-2250} y={12450} textAnchor="middle" fill="#34d399" fontSize={240 * s} fontWeight="800" letterSpacing={14 * s} opacity={0.95}>
+                <text x={-2600} y={16850} textAnchor="middle" fill="#34d399" fontSize={10.5 * ls} fontWeight="800" letterSpacing={0.6 * ls} opacity={0.96}>
                   ILHA ATLÂNTICA (FERRY)
                 </text>
-                <text x={8900} y={-14350} textAnchor="middle" fill="#7dd3fc" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                <text x={8900} y={-14800} textAnchor="middle" fill="#7dd3fc" fontSize={11 * ls} fontWeight="800" letterSpacing={0.7 * ls} opacity={0.96}>
                   ILHA GLACIAL (NEVE · FERRY)
                 </text>
-                <text x={23500} y={25550} textAnchor="middle" fill="#fbbf24" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                <text x={23500} y={26000} textAnchor="middle" fill="#fbbf24" fontSize={11 * ls} fontWeight="800" letterSpacing={0.7 * ls} opacity={0.96}>
                   ILHA DO SAARA (DESERTO · FERRY)
                 </text>
-                <text x={-10550} y={1550} textAnchor="middle" fill="#34d399" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                <text x={-10550} y={1550} textAnchor="middle" fill="#34d399" fontSize={11 * ls} fontWeight="800" letterSpacing={0.7 * ls} opacity={0.96}>
                   ILHA ESMERALDA (SERRA · FERRY)
                 </text>
-                <text x={6300} y={28650} textAnchor="middle" fill="#c4b5fd" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
+                <text x={6300} y={28900} textAnchor="middle" fill="#c4b5fd" fontSize={11 * ls} fontWeight="800" letterSpacing={0.7 * ls} opacity={0.96}>
                   ILHA SUL (PORTO · FERRY)
                 </text>
-                <text x={76500} y={-53500} textAnchor="middle" fill="#bae6fd" fontSize={380 * s} fontWeight="800" letterSpacing={24 * s} opacity={0.95}>
+                <text x={76500} y={-53500} textAnchor="middle" fill="#bae6fd" fontSize={14.5 * ls} fontWeight="800" letterSpacing={1.2 * ls} opacity={0.96}>
                   TERRAS GELADAS DO NORTE (NEVE)
                 </text>
-                <text x={74500} y={-11500} textAnchor="middle" fill="#86efac" fontSize={360 * s} fontWeight="800" letterSpacing={22 * s} opacity={0.92}>
+                <text x={74500} y={-11500} textAnchor="middle" fill="#86efac" fontSize={14 * ls} fontWeight="800" letterSpacing={1.1 * ls} opacity={0.94}>
                   MATO &amp; FLORESTA CENTRAL
                 </text>
-                <text x={61500} y={12400} textAnchor="middle" fill="#fcd34d" fontSize={270 * s} fontWeight="800" letterSpacing={14 * s} opacity={0.92}>
+                <text x={61500} y={12400} textAnchor="middle" fill="#fcd34d" fontSize={12 * ls} fontWeight="800" letterSpacing={0.8 * ls} opacity={0.95}>
                   PEDREIRA A CÉU ABERTO
                 </text>
-                <text x={76500} y={54500} textAnchor="middle" fill="#fdba74" fontSize={380 * s} fontWeight="800" letterSpacing={24 * s} opacity={0.95}>
+                <text x={76500} y={54500} textAnchor="middle" fill="#fdba74" fontSize={14.5 * ls} fontWeight="800" letterSpacing={1.2 * ls} opacity={0.96}>
                   DESERTO DO SUL &amp; CÂNIONS
                 </text>
               </g>
@@ -836,32 +919,61 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               )}
 
               {/* Roads */}
-              {roadPaths.map((r) => (
-                <path
-                  key={r.id}
-                  d={r.d}
-                  fill="none"
-                  stroke={
-                    r.layer > 0
-                      ? '#f59e0b'
-                      : r.surface === 'ice'
-                        ? '#38bdf8'
-                        : r.surface === 'snow'
-                          ? '#94a3b8'
-                          : r.surface === 'desert_sand'
-                            ? '#d97706'
-                            : r.surface === 'dirt'
-                              ? '#a16207'
-                              : r.surface === 'cobble'
-                                ? '#64748b'
-                                : '#334155'
-                  }
-                  strokeWidth={r.width * Math.max(0.7, Math.min(1, s * 1.1))}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity={r.layer > 0 ? 0.92 : 0.88}
-                />
-              ))}
+              {roadPaths.map((r) => {
+                const sw = r.width * Math.max(0.7, Math.min(1, s * 1.1));
+                const isHighway = r.lanesPerDir >= 2;
+                const coreStroke =
+                  r.layer > 0
+                    ? '#f59e0b'
+                    : r.surface === 'ice'
+                      ? '#38bdf8'
+                      : r.surface === 'snow'
+                        ? '#94a3b8'
+                        : r.surface === 'desert_sand'
+                          ? '#d97706'
+                          : r.surface === 'dirt'
+                            ? '#a16207'
+                            : r.surface === 'cobble'
+                              ? '#64748b'
+                              : isHighway
+                                ? '#475569'
+                                : '#334155';
+                return (
+                  <g key={r.id}>
+                    {isHighway && (
+                      <path
+                        d={r.d}
+                        fill="none"
+                        stroke="#0f172a"
+                        strokeWidth={sw + 50 * s}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={0.92}
+                      />
+                    )}
+                    <path
+                      d={r.d}
+                      fill="none"
+                      stroke={coreStroke}
+                      strokeWidth={sw}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity={r.layer > 0 ? 0.92 : 0.88}
+                    />
+                    {isHighway && !r.oneWay && (
+                      <path
+                        d={r.d}
+                        fill="none"
+                        stroke="#fbbf24"
+                        strokeWidth={Math.max(16 * s, sw * 0.08)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={0.85}
+                      />
+                    )}
+                  </g>
+                );
+              })}
 
               {/* Wind Turbines (crisp alpine turbine icons) */}
               {windTurbines.map((wt, i) => (
@@ -964,12 +1076,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                               y={0}
                               textAnchor="middle"
                               fill={isStorm ? '#fde047' : cell.kind === 'rain' ? '#bae6fd' : '#f8fafc'}
-                              fontSize={220 * s}
+                              fontSize={11.5 * ls}
                               fontWeight="800"
                               opacity={0.96}
                               style={{ paintOrder: 'stroke' }}
                               stroke="#0b1927"
-                              strokeWidth={55 * s}
+                              strokeWidth={3.2 * ls}
                               strokeLinejoin="round"
                               transform={`rotate(${(-deg).toFixed(1)})`}
                             >
@@ -984,48 +1096,70 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               )}
 
               {/* Hub labels */}
-              {hubs.map((hub) => (
-                <g key={hub.id} pointerEvents="none">
-                  <circle
-                    cx={hub.locationWorld.x}
-                    cy={hub.locationWorld.y}
-                    r={420 * s}
-                    fill={hub.color}
-                    fillOpacity={0.08}
-                    stroke={hub.color}
-                    strokeWidth={28 * s}
-                    strokeOpacity={0.45}
-                  />
-                  <text
-                    x={hub.locationWorld.x}
-                    y={hub.locationWorld.y - 480 * s}
-                    textAnchor="middle"
-                    fill="#f8fafc"
-                    fontSize={310 * s}
-                    fontWeight="700"
-                    style={{ paintOrder: 'stroke' }}
-                    stroke="#0b1927"
-                    strokeWidth={55 * s}
-                    strokeLinejoin="round"
-                  >
-                    {hub.name}
-                  </text>
-                  <text
-                    x={hub.locationWorld.x}
-                    y={hub.locationWorld.y - 160 * s}
-                    textAnchor="middle"
-                    fill="#94a3b8"
-                    fontSize={230 * s}
-                    fontFamily="monospace"
-                    style={{ paintOrder: 'stroke' }}
-                    stroke="#0b1927"
-                    strokeWidth={45 * s}
-                    strokeLinejoin="round"
-                  >
-                    {(hubReputation[hub.id] ?? 0).toLocaleString('pt-PT')} rep
-                  </text>
-                </g>
-              ))}
+              {hubs.map((hub) => {
+                const labelBelow =
+                  !showDetailLabels &&
+                  (hub.id === 'harbor' || hub.id === 'historic' || hub.id === 'industrial');
+                const labelY = labelBelow
+                  ? hub.locationWorld.y + 18 * ls
+                  : hub.locationWorld.y - 11.5 * ls;
+                const repY = labelBelow
+                  ? hub.locationWorld.y + 29 * ls
+                  : hub.locationWorld.y + 16.5 * ls;
+                return (
+                  <g key={hub.id} pointerEvents="none">
+                    <circle
+                      cx={hub.locationWorld.x}
+                      cy={hub.locationWorld.y}
+                      r={7 * ls}
+                      fill={hub.color}
+                      fillOpacity={0.14}
+                      stroke={hub.color}
+                      strokeWidth={1.7 * ls}
+                      strokeOpacity={0.7}
+                    />
+                    <circle
+                      cx={hub.locationWorld.x}
+                      cy={hub.locationWorld.y}
+                      r={2.6 * ls}
+                      fill={hub.color}
+                      stroke="#0b1927"
+                      strokeWidth={1 * ls}
+                    />
+                    <text
+                      x={hub.locationWorld.x}
+                      y={labelY}
+                      textAnchor="middle"
+                      fill="#f8fafc"
+                      fontSize={11.5 * ls}
+                      fontWeight="700"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={3.6 * ls}
+                      strokeLinejoin="round"
+                    >
+                      {hub.name}
+                    </text>
+                    {showDetailLabels && (
+                      <text
+                        x={hub.locationWorld.x}
+                        y={repY}
+                        textAnchor="middle"
+                        fill="#cbd5e1"
+                        fontSize={9.5 * ls}
+                        fontWeight="600"
+                        fontFamily="monospace"
+                        style={{ paintOrder: 'stroke' }}
+                        stroke="#0b1927"
+                        strokeWidth={3 * ls}
+                        strokeLinejoin="round"
+                      >
+                        {(hubReputation[hub.id] ?? 0).toLocaleString('pt-PT')} rep
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
 
               {/* Driving School ("Escola de Camionagem") landmark marker */}
               {drivingSchoolZones.map((school) => (
@@ -1033,48 +1167,50 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <circle
                     cx={school.x}
                     cy={school.y}
-                    r={320 * s}
+                    r={9 * ls}
                     fill="#facc15"
-                    fillOpacity={0.14}
+                    fillOpacity={0.16}
                     stroke="#facc15"
-                    strokeWidth={34 * s}
-                    strokeOpacity={0.9}
+                    strokeWidth={1.6 * ls}
+                    strokeOpacity={0.92}
                   />
                   <rect
-                    x={school.x - 135 * s}
-                    y={school.y - 135 * s}
-                    width={270 * s}
-                    height={270 * s}
-                    rx={48 * s}
+                    x={school.x - 6.5 * ls}
+                    y={school.y - 6.5 * ls}
+                    width={13 * ls}
+                    height={13 * ls}
+                    rx={2.5 * ls}
                     fill="#0284c7"
                     stroke="#fde047"
-                    strokeWidth={32 * s}
+                    strokeWidth={1.5 * ls}
                   />
                   <text
                     x={school.x}
-                    y={school.y + 72 * s}
+                    y={school.y + 3.4 * ls}
                     textAnchor="middle"
                     fill="#fef9c3"
-                    fontSize={210 * s}
+                    fontSize={9.5 * ls}
                     fontWeight="900"
                     fontFamily="monospace"
                   >
                     E
                   </text>
-                  <text
-                    x={school.x}
-                    y={school.y - 380 * s}
-                    textAnchor="middle"
-                    fill="#fde047"
-                    fontSize={265 * s}
-                    fontWeight="800"
-                    style={{ paintOrder: 'stroke' }}
-                    stroke="#0b1927"
-                    strokeWidth={55 * s}
-                    strokeLinejoin="round"
-                  >
-                    Escola de Camionagem
-                  </text>
+                  {showDetailLabels && (
+                    <text
+                      x={school.x}
+                      y={school.y - 13 * ls}
+                      textAnchor="middle"
+                      fill="#fde047"
+                      fontSize={11 * ls}
+                      fontWeight="800"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={3.4 * ls}
+                      strokeLinejoin="round"
+                    >
+                      Escola de Camionagem
+                    </text>
+                  )}
                 </g>
               ))}
 
@@ -1082,21 +1218,21 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               {hubDispatchZones.map((hq) => (
                 <g key={`hq-${hq.buildingId}`} data-testid={`world-map-hub-hq-${hq.hubId}`} pointerEvents="none">
                   <rect
-                    x={hq.x - 115 * s}
-                    y={hq.y - 115 * s}
-                    width={230 * s}
-                    height={230 * s}
-                    rx={42 * s}
+                    x={hq.x - 5.5 * ls}
+                    y={hq.y - 5.5 * ls}
+                    width={11 * ls}
+                    height={11 * ls}
+                    rx={2.2 * ls}
                     fill="#0f172a"
                     stroke={hq.hubColor}
-                    strokeWidth={32 * s}
+                    strokeWidth={1.5 * ls}
                   />
                   <text
                     x={hq.x}
-                    y={hq.y + 62 * s}
+                    y={hq.y + 3 * ls}
                     textAnchor="middle"
                     fill={hq.hubColor}
-                    fontSize={175 * s}
+                    fontSize={8.5 * ls}
                     fontWeight="900"
                     fontFamily="monospace"
                   >
@@ -1127,36 +1263,38 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   style={{ cursor: 'pointer' }}
                 >
                   <polygon
-                    points={`${stand.x},${stand.y - 185 * s} ${stand.x + 185 * s},${stand.y} ${stand.x},${stand.y + 185 * s} ${stand.x - 185 * s},${stand.y}`}
+                    points={`${stand.x},${stand.y - 8.5 * ls} ${stand.x + 8.5 * ls},${stand.y} ${stand.x},${stand.y + 8.5 * ls} ${stand.x - 8.5 * ls},${stand.y}`}
                     fill="#0f172a"
                     stroke={stand.accentColor}
-                    strokeWidth={38 * s}
+                    strokeWidth={1.8 * ls}
                   />
                   <text
                     x={stand.x}
-                    y={stand.y + 68 * s}
+                    y={stand.y + 3.2 * ls}
                     textAnchor="middle"
                     fill={stand.accentColor}
-                    fontSize={195 * s}
+                    fontSize={9 * ls}
                     fontWeight="900"
                     fontFamily="monospace"
                   >
                     S
                   </text>
-                  <text
-                    x={stand.x}
-                    y={stand.y - 250 * s}
-                    textAnchor="middle"
-                    fill={stand.accentColor}
-                    fontSize={220 * s}
-                    fontWeight="800"
-                    style={{ paintOrder: 'stroke' }}
-                    stroke="#0b1927"
-                    strokeWidth={50 * s}
-                    strokeLinejoin="round"
-                  >
-                    {stand.shortName}
-                  </text>
+                  {showDetailLabels && (
+                    <text
+                      x={stand.x}
+                      y={stand.y - 12 * ls}
+                      textAnchor="middle"
+                      fill={stand.accentColor}
+                      fontSize={10 * ls}
+                      fontWeight="800"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={3.2 * ls}
+                      strokeLinejoin="round"
+                    >
+                      {stand.shortName}
+                    </text>
+                  )}
                 </g>
               ))}
 
@@ -1166,6 +1304,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 const rad = (berth.angleDeg * Math.PI) / 180;
                 const approachX = Math.round(berth.x - Math.cos(rad) * 460);
                 const approachY = Math.round(berth.y - Math.sin(rad) * 460);
+                const showFerryLabel =
+                  showDetailLabels ||
+                  berth.terminalId === 'arctic_fjord' ||
+                  berth.terminalId === 'desert_fjord';
                 return (
                   <g
                     key={`ferry-${berth.objectId}`}
@@ -1190,43 +1332,45 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <circle
                       cx={berth.x}
                       cy={berth.y}
-                      r={310 * s}
+                      r={10.5 * ls}
                       fill={spec.color}
                       opacity={0.18}
                     />
                     <circle
                       cx={berth.x}
                       cy={berth.y}
-                      r={235 * s}
+                      r={7.5 * ls}
                       fill="#082f49"
                       stroke={spec.color}
-                      strokeWidth={46 * s}
+                      strokeWidth={1.8 * ls}
                     />
                     <text
                       x={berth.x}
-                      y={berth.y + 74 * s}
+                      y={berth.y + 3.2 * ls}
                       textAnchor="middle"
                       fill="#e0f2fe"
-                      fontSize={210 * s}
+                      fontSize={9 * ls}
                       fontWeight="900"
                       fontFamily="monospace"
                     >
                       F
                     </text>
-                    <text
-                      x={berth.x}
-                      y={berth.y - 310 * s}
-                      textAnchor="middle"
-                      fill={spec.color}
-                      fontSize={220 * s}
-                      fontWeight="800"
-                      style={{ paintOrder: 'stroke' }}
-                      stroke="#0b1927"
-                      strokeWidth={54 * s}
-                      strokeLinejoin="round"
-                    >
-                      {spec.shortName}
-                    </text>
+                    {showFerryLabel && (
+                      <text
+                        x={berth.x}
+                        y={berth.y - 12 * ls}
+                        textAnchor="middle"
+                        fill={spec.color}
+                        fontSize={10 * ls}
+                        fontWeight="800"
+                        style={{ paintOrder: 'stroke' }}
+                        stroke="#0b1927"
+                        strokeWidth={3.2 * ls}
+                        strokeLinejoin="round"
+                      >
+                        {spec.shortName}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -1252,21 +1396,25 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       <circle
                         cx={enav.dockPos.x}
                         cy={enav.dockPos.y}
-                        r={165 * s}
+                        r={7 * ls}
                         fill="#10b981"
-                        fillOpacity={0.14}
+                        fillOpacity={0.18}
                         stroke="#34d399"
-                        strokeWidth={28 * s}
-                        opacity={0.65}
+                        strokeWidth={1.6 * ls}
+                        opacity={0.75}
                       />
                       <text
                         x={enav.dockPos.x}
-                        y={enav.dockPos.y - 250 * s}
+                        y={enav.dockPos.y - 12 * ls}
                         textAnchor="middle"
                         fill="#6ee7b7"
-                        fontSize={210 * s}
-                        fontWeight="600"
-                        opacity={0.85}
+                        fontSize={10.5 * ls}
+                        fontWeight="700"
+                        opacity={0.92}
+                        style={{ paintOrder: 'stroke' }}
+                        stroke="#0b1927"
+                        strokeWidth={3.2 * ls}
+                        strokeLinejoin="round"
                       >
                         Doca do Exame
                       </text>
@@ -1277,27 +1425,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           x2={enav.x}
                           y2={enav.y}
                           stroke="#f59e0b"
-                          strokeWidth={48 * s}
-                          strokeDasharray={`${160 * s} ${110 * s}`}
+                          strokeWidth={2.2 * ls}
+                          strokeDasharray={`${7 * ls} ${5 * ls}`}
                           opacity={0.92}
                         />
                       )}
                       <circle
                         cx={enav.x}
                         cy={enav.y}
-                        r={240 * s}
+                        r={9 * ls}
                         fill="#f59e0b"
-                        fillOpacity={0.25}
+                        fillOpacity={0.28}
                         stroke="#fbbf24"
-                        strokeWidth={44 * s}
+                        strokeWidth={2 * ls}
                       />
                       <text
                         x={enav.x}
-                        y={enav.y - 310 * s}
+                        y={enav.y - 14 * ls}
                         textAnchor="middle"
                         fill="#fde68a"
-                        fontSize={240 * s}
-                        fontWeight="700"
+                        fontSize={12 * ls}
+                        fontWeight="800"
+                        style={{ paintOrder: 'stroke' }}
+                        stroke="#0b1927"
+                        strokeWidth={3.6 * ls}
+                        strokeLinejoin="round"
                       >
                         Reengatar
                       </text>
@@ -1317,27 +1469,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         x2={enav.dockPos.x}
                         y2={enav.dockPos.y}
                         stroke={strokeCol}
-                        strokeWidth={48 * s}
-                        strokeDasharray={`${160 * s} ${120 * s}`}
+                        strokeWidth={2.2 * ls}
+                        strokeDasharray={`${7 * ls} ${5 * ls}`}
                         opacity={0.92}
                       />
                     )}
                     <circle
                       cx={enav.dockPos.x}
                       cy={enav.dockPos.y}
-                      r={230 * s}
+                      r={9 * ls}
                       fill={fillCol}
-                      fillOpacity={0.25}
+                      fillOpacity={0.28}
                       stroke={strokeCol}
-                      strokeWidth={44 * s}
+                      strokeWidth={2 * ls}
                     />
                     <text
                       x={enav.dockPos.x}
-                      y={enav.dockPos.y - 300 * s}
+                      y={enav.dockPos.y - 14 * ls}
                       textAnchor="middle"
                       fill={textCol}
-                      fontSize={240 * s}
-                      fontWeight="700"
+                      fontSize={12 * ls}
+                      fontWeight="800"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={3.6 * ls}
+                      strokeLinejoin="round"
                     >
                       Doca do Exame ({enav.licenseId})
                     </text>
@@ -1363,28 +1519,32 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         x2={deliveryPos.x}
                         y2={deliveryPos.y}
                         stroke="#34d399"
-                        strokeWidth={28 * s}
-                        strokeDasharray={`${110 * s} ${130 * s}`}
-                        opacity={0.45}
+                        strokeWidth={1.5 * ls}
+                        strokeDasharray={`${5 * ls} ${6 * ls}`}
+                        opacity={0.55}
                       />
                       <circle
                         cx={deliveryPos.x}
                         cy={deliveryPos.y}
-                        r={165 * s}
+                        r={7.5 * ls}
                         fill="#10b981"
-                        fillOpacity={0.14}
+                        fillOpacity={0.18}
                         stroke="#34d399"
-                        strokeWidth={28 * s}
-                        opacity={0.65}
+                        strokeWidth={1.6 * ls}
+                        opacity={0.8}
                       />
                       <text
                         x={deliveryPos.x}
-                        y={deliveryPos.y - 250 * s}
+                        y={deliveryPos.y - 12 * ls}
                         textAnchor="middle"
                         fill="#6ee7b7"
-                        fontSize={210 * s}
-                        fontWeight="600"
-                        opacity={0.85}
+                        fontSize={11 * ls}
+                        fontWeight="700"
+                        opacity={0.94}
+                        style={{ paintOrder: 'stroke' }}
+                        stroke="#0b1927"
+                        strokeWidth={3.2 * ls}
+                        strokeLinejoin="round"
                       >
                         2. Entrega
                       </text>
@@ -1396,27 +1556,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           x2={nav.pickupPos.x}
                           y2={nav.pickupPos.y}
                           stroke="#f59e0b"
-                          strokeWidth={48 * s}
-                          strokeDasharray={`${160 * s} ${110 * s}`}
+                          strokeWidth={2.2 * ls}
+                          strokeDasharray={`${7 * ls} ${5 * ls}`}
                           opacity={0.92}
                         />
                       )}
                       <circle
                         cx={nav.pickupPos.x}
                         cy={nav.pickupPos.y}
-                        r={240 * s}
+                        r={9 * ls}
                         fill="#f59e0b"
-                        fillOpacity={0.25}
+                        fillOpacity={0.28}
                         stroke="#fbbf24"
-                        strokeWidth={44 * s}
+                        strokeWidth={2 * ls}
                       />
                       <text
                         x={nav.pickupPos.x}
-                        y={nav.pickupPos.y - 310 * s}
+                        y={nav.pickupPos.y - 14 * ls}
                         textAnchor="middle"
                         fill="#fde68a"
-                        fontSize={240 * s}
-                        fontWeight="700"
+                        fontSize={12 * ls}
+                        fontWeight="800"
+                        style={{ paintOrder: 'stroke' }}
+                        stroke="#0b1927"
+                        strokeWidth={3.6 * ls}
+                        strokeLinejoin="round"
                       >
                         {activeMission.isRigidMission ? '1. Carregar' : '1. Recolha'}
                       </text>
@@ -1433,27 +1597,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         x2={deliveryPos.x}
                         y2={deliveryPos.y}
                         stroke="#34d399"
-                        strokeWidth={48 * s}
-                        strokeDasharray={`${160 * s} ${120 * s}`}
-                        opacity={0.9}
+                        strokeWidth={2.2 * ls}
+                        strokeDasharray={`${7 * ls} ${5 * ls}`}
+                        opacity={0.92}
                       />
                     )}
                     <circle
                       cx={deliveryPos.x}
                       cy={deliveryPos.y}
-                      r={230 * s}
+                      r={9 * ls}
                       fill="#10b981"
-                      fillOpacity={0.25}
+                      fillOpacity={0.28}
                       stroke="#34d399"
-                      strokeWidth={44 * s}
+                      strokeWidth={2 * ls}
                     />
                     <text
                       x={deliveryPos.x}
-                      y={deliveryPos.y - 300 * s}
+                      y={deliveryPos.y - 14 * ls}
                       textAnchor="middle"
                       fill="#6ee7b7"
-                      fontSize={240 * s}
-                      fontWeight="700"
+                      fontSize={12 * ls}
+                      fontWeight="800"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={3.6 * ls}
+                      strokeLinejoin="round"
                     >
                       Entrega
                     </text>
@@ -1471,7 +1639,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       d={gpsRoutePathD}
                       fill="none"
                       stroke="#020617"
-                      strokeWidth={112 * s}
+                      strokeWidth={4.6 * ls}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       opacity={0.85}
@@ -1480,7 +1648,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       d={gpsRoutePathD}
                       fill="none"
                       stroke={routeHex}
-                      strokeWidth={62 * s}
+                      strokeWidth={2.6 * ls}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       opacity={0.96}
@@ -1490,30 +1658,30 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         <circle
                           cx={dest.x}
                           cy={dest.y}
-                          r={245 * s}
+                          r={9.5 * ls}
                           fill={routeHex}
-                          fillOpacity={0.22}
+                          fillOpacity={0.24}
                           stroke={routeHex}
-                          strokeWidth={44 * s}
+                          strokeWidth={2 * ls}
                         />
                         <circle
                           cx={dest.x}
                           cy={dest.y}
-                          r={92 * s}
+                          r={3.8 * ls}
                           fill="#f8fafc"
                           stroke="#020617"
-                          strokeWidth={28 * s}
+                          strokeWidth={1.2 * ls}
                         />
                         <text
                           x={dest.x}
-                          y={dest.y - 310 * s}
+                          y={dest.y - 14 * ls}
                           textAnchor="middle"
                           fill="#a5f3fc"
-                          fontSize={240 * s}
+                          fontSize={12 * ls}
                           fontWeight="800"
                           style={{ paintOrder: 'stroke' }}
                           stroke="#0b1927"
-                          strokeWidth={55 * s}
+                          strokeWidth={3.6 * ls}
                           strokeLinejoin="round"
                         >
                           {dest.label}
@@ -1524,90 +1692,15 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 );
               })()}
 
-              {/* Fleet Trucks */}
-              {fleet.map((truck) => {
-                if (truck.id === activeTruckId || truck.isActive) return null;
-                const spec = TRUCK_CATALOG[truck.type];
-                const unlocked = isSandbox || truck.unlocked;
-                const color = `#${spec.cabColor.toString(16).padStart(6, '0')}`;
-                const isSelected = focusedTruck?.id === truck.id;
 
-                return (
-                  <g
-                    key={truck.id}
-                    transform={`translate(${truck.x}, ${truck.y}) scale(${s})`}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      if (suppressClickRef.current) return;
-                      setSelectedTruckId(truck.id);
-                    }}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    {isSelected && (
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={340}
-                        fill="none"
-                        stroke="#38bdf8"
-                        strokeWidth={40}
-                      />
-                    )}
-                    {spec.axleConfig === '4x2' && (
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={190}
-                        fill={unlocked ? color : '#0f172a'}
-                        stroke={unlocked ? '#f8fafc' : '#64748b'}
-                        strokeWidth={36}
-                      />
-                    )}
-                    {(spec.axleConfig === '6x4' || spec.axleConfig === '6x2') && (
-                      <rect
-                        x={-180}
-                        y={-180}
-                        width={360}
-                        height={360}
-                        rx={36}
-                        fill={unlocked ? color : '#0f172a'}
-                        stroke={unlocked ? '#f8fafc' : '#64748b'}
-                        strokeWidth={36}
-                      />
-                    )}
-                    {spec.axleConfig === '8x4' && (
-                      <polygon
-                        points="0,-230 230,0 0,230 -230,0"
-                        fill={unlocked ? color : '#0f172a'}
-                        stroke={unlocked ? '#f8fafc' : '#64748b'}
-                        strokeWidth={36}
-                      />
-                    )}
-                    <text
-                      x={0}
-                      y={420}
-                      textAnchor="middle"
-                      fill={unlocked ? '#e2e8f0' : '#64748b'}
-                      fontSize={210}
-                      fontWeight="600"
-                      style={{ paintOrder: 'stroke' }}
-                      stroke="#0b1927"
-                      strokeWidth={45}
-                      strokeLinejoin="round"
-                    >
-                      {spec.name}
-                    </text>
-                  </g>
-                );
-              })}
 
               {/* Player Active Truck */}
               <g
                 pointerEvents="none"
-                transform={`translate(${activeTruckPos.x}, ${activeTruckPos.y}) rotate(${(activeTruckPos.angle * 180) / Math.PI}) scale(${s})`}
+                transform={`translate(${activeTruckPos.x}, ${activeTruckPos.y}) rotate(${(activeTruckPos.angle * 180) / Math.PI}) scale(${ls / 22})`}
               >
                 <polygon
-                  points="0,-280 180,200 0,110 -180,200"
+                  points="0,-260 170,185 0,100 -170,185"
                   fill="#22d3ee"
                   stroke="#ffffff"
                   strokeWidth={36}
@@ -1706,70 +1799,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </div>
             )}
 
-            {/* Selected Fleet Truck Inspector (when user clicked a parked truck) */}
-            {focusedTruck && focusedSpec && (
-              <div className="px-3 py-2.5 border-b border-slate-800 bg-slate-900/40 shrink-0 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-white truncate">{focusedSpec.name}</div>
-                    <div className="text-[11px] text-slate-400 truncate">
-                      {focusedSpec.locationLabel} ·{' '}
-                      <span className="font-mono tabular-nums text-slate-300">
-                        {formatGpsDistance(focusedDist)}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTruckId(null)}
-                    aria-label="Fechar seleção"
-                    className="p-1 rounded text-slate-500 hover:text-white"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {!isSandbox && !focusedTruck.unlocked && (
-                  <div className="text-[11px] text-amber-300">
-                    Requisitos: {focusedSpec.unlockReq.summary}
-                  </div>
-                )}
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSetGpsDestination({
-                        x: Math.round(focusedTruck.x),
-                        y: Math.round(focusedTruck.y),
-                        label: focusedSpec.name,
-                        subtitle: focusedSpec.locationLabel,
-                        kind: 'poi',
-                        colorHex: 0x22d3ee,
-                        poiId: `fleet:${focusedTruck.id}`,
-                      });
-                      setGpsTick((t) => t + 1);
-                    }}
-                    className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors whitespace-nowrap flex items-center justify-center gap-1"
-                  >
-                    <Navigation className="w-3.5 h-3.5" />
-                    Navegar
-                  </button>
-                  {(isSandbox || (focusedTruck.unlocked && focusedDist <= 160 && isStopped)) &&
-                    focusedTruck.id !== activeTruckId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSwapTruck(focusedTruck.id, isSandbox && !(focusedDist <= 160 && isStopped));
-                          onClose();
-                        }}
-                        className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors whitespace-nowrap"
-                      >
-                        {isSandbox && focusedDist > 160 ? 'Trocar (Sandbox)' : 'Assumir'}
-                      </button>
-                    )}
-                </div>
-              </div>
-            )}
-
             {/* Tab Content */}
             {sidebarTab === 'destinations' ? (
               <div className="flex-1 min-h-0 flex flex-col">
@@ -1785,7 +1814,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           { id: 'hub', label: 'Hubs' },
                           { id: 'special', label: 'Especiais' },
                           { id: 'service', label: 'Serviços' },
-                          { id: 'fleet', label: 'Frota' },
                         ] as Array<{ id: 'all' | GpsPoiCategory; label: string }>
                       ).map((cat) => (
                         <button
@@ -1886,9 +1914,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
                   <div>Seta ciano — Camião ativo</div>
                   <div>Linha ciano / âmbar / verde — Rota GPS</div>
-                  <div>Círculo / Quad. / Losango — 4×2 / 6×4 / 8×4</div>
                   <div>Estrada castanha — Terra batida</div>
                   <div>Traço âmbar — Viadutos (Piso 1)</div>
+                  <div>Faixa dupla / tripla com centro âmbar — Autoestrada (2×2 / 2×3 vias)</div>
                   <div>Verde / Âmbar — Oficinas / Bombas</div>
                   <div>Ícone azul/amarelo [E] — Escola de Camionagem</div>
                   <div>Círculo ciano [F] + linha tracejada — Terminais &amp; Rotas Ferry Ro-Ro</div>

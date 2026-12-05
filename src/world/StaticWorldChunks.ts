@@ -381,11 +381,18 @@ export class StaticWorldChunks {
     view: Phaser.Geom.Rectangle,
     roadVersion: number,
     objectsVersion: number,
-    opts?: { immediate?: boolean; maxPrefetchBakes?: number },
+    opts?: {
+      immediate?: boolean;
+      maxPrefetchBakes?: number;
+      roadDirtyBounds?: { version: number; minX: number; minY: number; maxX: number; maxY: number } | null;
+      maxVisibleRebakes?: number;
+    },
   ): { fallbackActive: boolean } {
     this.frameCounter++;
     const immediate = opts?.immediate ?? false;
     const maxPrefetchBakes = opts?.maxPrefetchBakes ?? 1;
+    const dirtyBounds = opts?.roadDirtyBounds;
+    const maxVisibleRebakes = immediate ? Infinity : (opts?.maxVisibleRebakes ?? Infinity);
 
     const vc0x = Math.max(this.minChunkX, Math.floor(view.x / CHUNK_SIZE));
     const vc1x = Math.min(this.maxChunkX, Math.floor((view.x + view.width) / CHUNK_SIZE));
@@ -417,21 +424,65 @@ export class StaticWorldChunks {
 
     this.visibleChunkCount = visCount;
 
-    // 1. Ensure EVERY chunk intersecting the live visible viewport is present & up-to-date
-    //    so the player never sees a blank tile on load, teleport, respawn, or editor edit.
+    const chunkTouchesDirtyRoad = (cx: number, cy: number): boolean => {
+      if (!dirtyBounds || dirtyBounds.version !== roadVersion) return true;
+      const wx0 = cx * CHUNK_SIZE - 240;
+      const wy0 = cy * CHUNK_SIZE - 240;
+      const wx1 = (cx + 1) * CHUNK_SIZE + 240;
+      const wy1 = (cy + 1) * CHUNK_SIZE + 240;
+      return !(
+        dirtyBounds.maxX < wx0 ||
+        dirtyBounds.minX > wx1 ||
+        dirtyBounds.maxY < wy0 ||
+        dirtyBounds.minY > wy1
+      );
+    };
+
+    // 1. Ensure EVERY chunk intersecting the live visible viewport is present & up-to-date.
+    //    New chunks bake immediately; existing chunks untouched by single-road edits fast-forward in O(1);
+    //    existing dirty chunks respect `maxVisibleRebakes` closest to viewport center first.
+    const dirtyExisting: Array<{ entry: ChunkEntry; distSq: number }> = [];
+    const viewCx = view.x + view.width * 0.5;
+    const viewCy = view.y + view.height * 0.5;
+
     for (let cy = vc0y; cy <= vc1y; cy++) {
       for (let cx = vc0x; cx <= vc1x; cx++) {
         const key = `${cx}_${cy}`;
         const existing = this.chunks.get(key);
         if (existing) {
           existing.lastUsedFrame = this.frameCounter;
-          if (existing.roadVersion !== roadVersion || existing.objectsVersion !== objectsVersion) {
-            this.bakeIntoEntry(existing, roadVersion, objectsVersion);
+          if (
+            existing.objectsVersion === objectsVersion &&
+            existing.roadVersion === roadVersion - 1 &&
+            dirtyBounds?.version === roadVersion &&
+            !chunkTouchesDirtyRoad(cx, cy)
+          ) {
+            existing.roadVersion = roadVersion;
+          } else if (existing.roadVersion !== roadVersion || existing.objectsVersion !== objectsVersion) {
+            if (maxVisibleRebakes === Infinity) {
+              this.bakeIntoEntry(existing, roadVersion, objectsVersion);
+            } else {
+              const midX = (cx + 0.5) * CHUNK_SIZE;
+              const midY = (cy + 0.5) * CHUNK_SIZE;
+              const dx = midX - viewCx;
+              const dy = midY - viewCy;
+              dirtyExisting.push({ entry: existing, distSq: dx * dx + dy * dy });
+            }
           }
           existing.rt.setVisible(existing.hasContent);
         } else {
           this.createAndBakeChunk(cx, cy, roadVersion, objectsVersion);
         }
+      }
+    }
+
+    if (dirtyExisting.length > 0) {
+      dirtyExisting.sort((a, b) => a.distSq - b.distSq);
+      const count = Math.min(dirtyExisting.length, maxVisibleRebakes);
+      for (let i = 0; i < count; i++) {
+        const { entry } = dirtyExisting[i];
+        this.bakeIntoEntry(entry, roadVersion, objectsVersion);
+        entry.rt.setVisible(entry.hasContent);
       }
     }
 
@@ -450,6 +501,13 @@ export class StaticWorldChunks {
         if (existing) {
           existing.lastUsedFrame = this.frameCounter;
           if (
+            existing.objectsVersion === objectsVersion &&
+            existing.roadVersion === roadVersion - 1 &&
+            dirtyBounds?.version === roadVersion &&
+            !chunkTouchesDirtyRoad(cx, cy)
+          ) {
+            existing.roadVersion = roadVersion;
+          } else if (
             (existing.roadVersion !== roadVersion || existing.objectsVersion !== objectsVersion) &&
             (immediate || prefetchDone < maxPrefetchBakes)
           ) {
