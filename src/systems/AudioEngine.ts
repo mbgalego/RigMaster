@@ -28,7 +28,7 @@ import {
 } from './AudioCatalog';
 
 export type TrafficHornKind = 'car' | 'van' | 'truck' | 'short_tap';
-export type EmergencySirenKind = 'police' | 'ambulance';
+export type EmergencySirenKind = 'police' | 'ambulance' | 'fire_truck';
 
 export interface EngineAudioState {
   timeMs: number;
@@ -1579,6 +1579,12 @@ export class AudioEngine {
         const baseFreq = hi ? 880 : 659;
         this.sirenOsc.frequency.setTargetAtTime(baseFreq, now, 0.02);
         this.sirenFilter.frequency.setTargetAtTime(hi ? 1100 : 820, now, 0.03);
+      } else if (kind === 'fire_truck') {
+        // Deeper Portuguese Bombeiros two-tone horn cadence (C5 / G4)
+        const hi = Math.floor(timeMs / 480) % 2 === 0;
+        const baseFreq = hi ? 523 : 392;
+        this.sirenOsc.frequency.setTargetAtTime(baseFreq, now, 0.025);
+        this.sirenFilter.frequency.setTargetAtTime(hi ? 740 : 540, now, 0.03);
       } else {
         const hi = Math.floor(timeMs / 460) % 2 === 0;
         const baseFreq = hi ? 587 : 440;

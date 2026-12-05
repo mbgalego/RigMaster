@@ -27,22 +27,34 @@ import { RoadNetwork, type RoadSurface } from './RoadNetwork';
 import type { WorldObjects } from '../world/WorldObjects';
 import { AudioEngine, type EmergencySirenKind } from './AudioEngine';
 import {
+  BUILDING_DENSITY_RADIUS_PX,
   CIVILIAN_CAR_TINTS,
   DELIVERY_VAN_TINTS,
+  EMERGENCY_PATROL_RADIUS_PX,
+  EMERGENCY_STATION_ARRIVAL_RADIUS_PX,
   RIGID_TRUCK_TINTS,
   TRAFFIC_VEHICLE_SPECS,
   angleDiff,
   buildPlayerWideTurnEnvelope,
   buildTrafficLaneGraph,
+  chooseEmergencyRoutingConnection,
   chooseJunctionManeuver,
+  countBuildingsNear,
   evaluateEmergencyOvertake,
   evaluateIntersectionRightOfWay,
   evaluateTrafficControls,
   evaluateTrafficDensityForBiome,
+  evaluateTrafficDensityForContext,
   evaluateTrafficDensityForHour,
   evaluateWideTurnYield,
+  filterJunctionForSigns,
+  getNearestEmergencyStation,
+  hasBlockingSignAheadOnLane,
+  isConnectionForbiddenBySigns,
   isSparseTrafficBiome,
   isSparseTrafficSurface,
+  isStraightContinuationForbiddenBySigns,
+  isWithinEmergencyPatrolZone,
   normalizeAngle,
   sampleLaneAtS,
   tangentToVehicleAngle,
@@ -55,6 +67,7 @@ import {
   type LaneConnection,
   type PlayerRigTelemetry,
   type TrafficBiomeKind,
+  type TrafficEmergencyStation,
   type TrafficLane,
   type TrafficLaneGraph,
   type TrafficResourceSpot,
@@ -83,6 +96,7 @@ interface ActiveTrafficVehicle {
   tint: number;
   emergencyActive: boolean;
   emergencyToggleTimer: number;
+  emergencyTargetStationId: string | null;
 
   // Pose & kinematics
   x: number;
@@ -180,6 +194,9 @@ export class TrafficSystem {
     laneById: new Map(),
     resources: [],
     intersections: [],
+    buildings: [],
+    emergencyStations: [],
+    noParkingZones: [],
   };
   private builtRoadVersion: number = -1;
   private builtObjVersion: number = -1;
@@ -359,10 +376,20 @@ export class TrafficSystem {
     const px = ctx.playerRig.x;
     const py = ctx.playerRig.y;
 
-    // 0. Evaluate smooth 24h + biome-aware traffic density profile (minimal traffic & no emergency units in Snow/Desert)
+    // 0. Evaluate smooth 24h + biome + building-density traffic profile
     this.currentBiomeAt = ctx.biomeAt ?? null;
     const playerBiome: TrafficBiomeKind = ctx.biomeAt ? ctx.biomeAt(px, py) : 'temperate';
-    const densityProfile = evaluateTrafficDensityForBiome(ctx.hourOfDay, playerBiome);
+    const localBuildings = countBuildingsNear(
+      px,
+      py,
+      this.graph.buildings,
+      BUILDING_DENSITY_RADIUS_PX,
+    );
+    const densityProfile = evaluateTrafficDensityForContext(
+      ctx.hourOfDay,
+      playerBiome,
+      localBuildings,
+    );
     this.currentDensityProfile = densityProfile;
 
     // 1. Seed initial active traffic & resource users on first live frame
@@ -371,7 +398,7 @@ export class TrafficSystem {
       this.seedInitialTraffic(px, py, ctx.viewRect, densityProfile);
     }
 
-    // 2. Despawn far vehicles, gently trim off-screen surplus (and stray emergency units in sparse biomes), & top up bubble
+    // 2. Despawn far vehicles, gently trim off-screen surplus (and stray emergency units), & top up bubble
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
       const dist = Math.hypot(v.x - px, v.y - py);
@@ -380,8 +407,13 @@ export class TrafficSystem {
       }
     }
 
-    const hasDisallowedEmergency =
-      !densityProfile.allowEmergency && this.vehicles.some((v) => v.spec.emergencyCapable);
+    const hasDisallowedEmergency = this.vehicles.some((v) => {
+      if (!v.spec.emergencyCapable) return false;
+      if (!densityProfile.allowEmergency) return true;
+      if (v.emergencyActive) return false;
+      const emKind = this.getEmergencyKind(v.kind);
+      return !isWithinEmergencyPatrolZone(this.graph.emergencyStations, emKind, v.x, v.y);
+    });
 
     if (this.vehicles.length > densityProfile.targetMaxVehicles || hasDisallowedEmergency) {
       this.excessTrimTimer -= dt;
@@ -421,11 +453,11 @@ export class TrafficSystem {
       const v = this.vehicles[i];
       this.updateVehicle(v, dt, ctx.timeMs, ctx.playerRig, wideEnvelope);
 
-      if (v.emergencyActive && (v.kind === 'police' || v.kind === 'ambulance')) {
+      if (v.emergencyActive && v.spec.emergencyCapable) {
         const d = Math.hypot(v.x - px, v.y - py);
         if (d < closestSirenDist) {
           closestSirenDist = d;
-          closestSirenKind = v.kind;
+          closestSirenKind = this.getEmergencyKind(v.kind);
         }
       }
     }
@@ -486,10 +518,18 @@ export class TrafficSystem {
       if (!onlyDisallowedEmergency && dist < EXCESS_TRIM_MIN_DIST) continue;
 
       const lane = this.graph.laneById.get(v.laneId);
+      const emKind: EmergencySirenKind | null = v.spec.emergencyCapable
+        ? this.getEmergencyKind(v.kind)
+        : null;
+      const outsidePatrolZone =
+        emKind !== null &&
+        !v.emergencyActive &&
+        !isWithinEmergencyPatrolZone(this.graph.emergencyStations, emKind, v.x, v.y);
       const emergencyDisallowedHere =
         v.spec.emergencyCapable &&
         (!this.currentDensityProfile.allowEmergency ||
-          this.isPointInSparseBiome(v.x, v.y, lane?.surface));
+          this.isPointInSparseBiome(v.x, v.y, lane?.surface) ||
+          outsidePatrolZone);
 
       // Prefer despawning disallowed emergency units first, otherwise farthest non-emergency vehicles
       const score = emergencyDisallowedHere
@@ -514,7 +554,7 @@ export class TrafficSystem {
     viewRect: Phaser.Geom.Rectangle,
     profile: TrafficTimeDensityProfile,
   ): void {
-    // Spawn initial road vehicles proportional to current hour-of-day & biome demand
+    // Spawn initial road vehicles proportional to current hour-of-day, biome & building density demand
     const maxAttempts = Math.max(36, profile.initialSeedVehicles * 3);
     for (let attempt = 0; attempt < maxAttempts && this.vehicles.length < profile.initialSeedVehicles; attempt++) {
       this.trySpawnVehicle(px, py, viewRect, profile);
@@ -550,6 +590,7 @@ export class TrafficSystem {
       let kind: TrafficVehicleKind = 'car_sedan';
       if (spot.preferredKind === 'ambulance') kind = 'ambulance';
       else if (spot.preferredKind === 'police') kind = 'police';
+      else if (spot.preferredKind === 'fire_truck') kind = 'fire_truck';
       else if (spot.heavyOnly) kind = 'truck_rigid';
       else kind = pickRandom(['car_compact', 'car_sedan', 'van_delivery'] as const);
 
@@ -568,10 +609,12 @@ export class TrafficSystem {
 
   private chooseNextVehicleKind(
     profile: TrafficTimeDensityProfile,
-    allowEmergency: boolean = profile.allowEmergency,
+    allowPolice: boolean = profile.allowEmergency,
+    allowAmbulance: boolean = profile.allowEmergency,
+    allowFireTruck: boolean = profile.allowEmergency,
   ): { kind: TrafficVehicleKind; emergencyActive: boolean } {
-    if (!allowEmergency) {
-      // Frontier Snow / Desert biomes: zero police/ambulances — only sparse civilian & commercial vehicles
+    if (!allowPolice && !allowAmbulance && !allowFireTruck) {
+      // Frontier / out-of-patrol zones: zero emergency units — only civilian & commercial vehicles
       const totalW = Math.max(0.01, profile.commuterWeight + profile.commercialWeight);
       const commuterShare = profile.commuterWeight / totalW;
       const commercialShare = profile.commercialWeight / totalW;
@@ -586,31 +629,50 @@ export class TrafficSystem {
 
     let policeCount = 0;
     let ambulanceCount = 0;
+    let fireTruckCount = 0;
     let urgentCount = 0;
     for (const v of this.vehicles) {
       if (v.kind === 'police') policeCount++;
       else if (v.kind === 'ambulance') ambulanceCount++;
+      else if (v.kind === 'fire_truck') fireTruckCount++;
       if (v.emergencyActive) urgentCount++;
     }
 
     const maxPolice = profile.targetMaxVehicles >= 18 ? 2 : 1;
     const maxAmbulance = profile.targetMaxVehicles >= 18 ? 2 : 1;
+    const maxFireTruck = 1;
     const maxUrgent = profile.targetMaxVehicles >= 16 ? 2 : 1;
     const urgentChance = profile.emergencyUrgentChance;
 
-    // Ensure regular presence of police & ambulances (scaled smoothly with traffic volume)
-    if (policeCount < maxPolice && Math.random() < (profile.densityFactor < 0.35 ? 0.16 : 0.22)) {
+    // Ensure regular presence of police, ambulances & fire trucks inside their station patrol zones
+    if (
+      allowPolice &&
+      policeCount < maxPolice &&
+      Math.random() < (profile.densityFactor < 0.35 ? 0.14 : 0.2)
+    ) {
       const urgent = urgentCount < maxUrgent ? Math.random() < urgentChance : false;
       return { kind: 'police', emergencyActive: urgent };
     }
-    if (ambulanceCount < maxAmbulance && Math.random() < (profile.densityFactor < 0.35 ? 0.14 : 0.2)) {
+    if (
+      allowAmbulance &&
+      ambulanceCount < maxAmbulance &&
+      Math.random() < (profile.densityFactor < 0.35 ? 0.13 : 0.18)
+    ) {
       const urgent = urgentCount < maxUrgent ? Math.random() < urgentChance : false;
       return { kind: 'ambulance', emergencyActive: urgent };
+    }
+    if (
+      allowFireTruck &&
+      fireTruckCount < maxFireTruck &&
+      Math.random() < (profile.densityFactor < 0.35 ? 0.11 : 0.16)
+    ) {
+      const urgent = urgentCount < maxUrgent ? Math.random() < urgentChance : false;
+      return { kind: 'fire_truck', emergencyActive: urgent };
     }
 
     // Time-of-day weighted civilian vs commercial fleet mix:
     // rush hours lean heavily toward commuter cars; early morning & midday feature more vans/rigid trucks
-    const emergencyShare = 0.10;
+    const emergencyShare = 0.11;
     const nonEmergencyShare = 1 - emergencyShare;
     const totalW = Math.max(0.01, profile.commuterWeight + profile.commercialWeight);
     const commuterShare = nonEmergencyShare * (profile.commuterWeight / totalW);
@@ -625,16 +687,25 @@ export class TrafficSystem {
     if (roll < commuterShare + commercialShare) {
       return { kind: 'truck_rigid', emergencyActive: false };
     }
-    if (roll < 0.95) {
+    if (roll < 0.935 && allowPolice) {
       return {
         kind: 'police',
         emergencyActive: urgentCount < maxUrgent && Math.random() < urgentChance * 0.85,
       };
     }
-    return {
-      kind: 'ambulance',
-      emergencyActive: urgentCount < maxUrgent && Math.random() < urgentChance * 0.85,
-    };
+    if (roll < 0.97 && allowAmbulance) {
+      return {
+        kind: 'ambulance',
+        emergencyActive: urgentCount < maxUrgent && Math.random() < urgentChance * 0.85,
+      };
+    }
+    if (allowFireTruck) {
+      return {
+        kind: 'fire_truck',
+        emergencyActive: urgentCount < maxUrgent && Math.random() < urgentChance * 0.85,
+      };
+    }
+    return { kind: 'car_sedan', emergencyActive: false };
   }
 
   private trySpawnVehicle(
@@ -643,18 +714,35 @@ export class TrafficSystem {
     viewRect: Phaser.Geom.Rectangle,
     profile: TrafficTimeDensityProfile,
   ): boolean {
-    const candidates: Array<{ lane: TrafficLane; s: number; x: number; y: number; isSparse: boolean }> = [];
+    const candidates: Array<{
+      lane: TrafficLane;
+      s: number;
+      x: number;
+      y: number;
+      isSparse: boolean;
+      buildingCount: number;
+    }> = [];
     const padView = 150;
     const minClearSq = profile.minSpawnClearancePx * profile.minSpawnClearancePx;
     const sparseMinClearSq = Math.max(minClearSq, 680 * 680);
 
-    // Enforce sparse frontier cap per-point too so driving near the east border never floods Snow/Desert roads
+    // Enforce sparse frontier & remote low-building caps per-candidate too so city borders never flood remote roads
     const sparseProfile = evaluateTrafficDensityForBiome(profile.hourOfDay, 'snow');
+    const remoteZeroBuildingProfile = evaluateTrafficDensityForContext(
+      profile.hourOfDay,
+      'temperate',
+      0,
+    );
     let activeSparseCount = 0;
+    let activeRemoteCount = 0;
     for (const v of this.vehicles) {
       const vLane = this.graph.laneById.get(v.laneId);
       if (this.isPointInSparseBiome(v.x, v.y, vLane?.surface)) {
         activeSparseCount++;
+      } else if (
+        countBuildingsNear(v.x, v.y, this.graph.buildings, BUILDING_DENSITY_RADIUS_PX) === 0
+      ) {
+        activeRemoteCount++;
       }
     }
 
@@ -682,6 +770,21 @@ export class TrafficSystem {
           continue;
         }
 
+        const candBuildings = isSparse
+          ? 0
+          : countBuildingsNear(pt.x, pt.y, this.graph.buildings, BUILDING_DENSITY_RADIUS_PX);
+        if (!isSparse && candBuildings === 0 && activeRemoteCount >= remoteZeroBuildingProfile.targetMaxVehicles) {
+          continue;
+        }
+
+        // Never spawn inside a road segment immediately blocked by `no_entry`
+        if (
+          hasBlockingSignAheadOnLane(lane, s, false, 260) &&
+          hasBlockingSignAheadOnLane(lane, s, true, 260)
+        ) {
+          continue;
+        }
+
         // Avoid spawning visibly inside the current camera viewport
         if (
           pt.x >= viewRect.left - padView &&
@@ -692,8 +795,15 @@ export class TrafficSystem {
           continue;
         }
 
-        // Keep time-of-day & biome clearance from existing AI vehicles (tighter at rush hour, very wide in Snow/Desert)
-        const reqClearSq = isSparse ? sparseMinClearSq : minClearSq;
+        // Keep time-of-day, building-density & biome clearance from existing AI vehicles
+        const candProfile = evaluateTrafficDensityForContext(
+          profile.hourOfDay,
+          isSparse ? 'snow' : 'temperate',
+          candBuildings,
+        );
+        const reqClearSq = isSparse
+          ? sparseMinClearSq
+          : Math.max(minClearSq, candProfile.minSpawnClearancePx ** 2);
         let clear = true;
         for (const other of this.vehicles) {
           if (other.layer !== lane.layer) continue;
@@ -704,17 +814,41 @@ export class TrafficSystem {
           }
         }
         if (clear) {
-          candidates.push({ lane, s, x: pt.x, y: pt.y, isSparse });
+          candidates.push({ lane, s, x: pt.x, y: pt.y, isSparse, buildingCount: candBuildings });
         }
       }
     }
 
     if (candidates.length === 0) return false;
     const chosen = pickRandom(candidates);
-    const { kind, emergencyActive } = this.chooseNextVehicleKind(
+    const allowBaseEm = profile.allowEmergency && !chosen.isSparse;
+    const allowPolice =
+      allowBaseEm &&
+      isWithinEmergencyPatrolZone(this.graph.emergencyStations, 'police', chosen.x, chosen.y);
+    const allowAmbulance =
+      allowBaseEm &&
+      isWithinEmergencyPatrolZone(this.graph.emergencyStations, 'ambulance', chosen.x, chosen.y);
+    const allowFireTruck =
+      allowBaseEm &&
+      isWithinEmergencyPatrolZone(this.graph.emergencyStations, 'fire_truck', chosen.x, chosen.y);
+
+    let { kind, emergencyActive } = this.chooseNextVehicleKind(
       profile,
-      profile.allowEmergency && !chosen.isSparse,
+      allowPolice,
+      allowAmbulance,
+      allowFireTruck,
     );
+
+    // Ensure spawned vehicle kind is legal for upcoming `no_trucks` / `trucks_only` signs on this lane
+    if (hasBlockingSignAheadOnLane(chosen.lane, chosen.s, TRAFFIC_VEHICLE_SPECS[kind].heavy, 280)) {
+      const altHeavy = !TRAFFIC_VEHICLE_SPECS[kind].heavy;
+      if (hasBlockingSignAheadOnLane(chosen.lane, chosen.s, altHeavy, 280)) {
+        return false;
+      }
+      kind = altHeavy ? 'truck_rigid' : 'car_sedan';
+      emergencyActive = false;
+    }
+
     this.createVehicle(kind, chosen.lane, chosen.s, emergencyActive);
     return true;
   }
@@ -729,6 +863,23 @@ export class TrafficSystem {
     const spec = TRAFFIC_VEHICLE_SPECS[kind];
     const pose = sampleLaneAtS(lane, s);
 
+    let resolvedEmergency = emergencyActive && spec.emergencyCapable;
+    let emergencyTargetStationId: string | null = null;
+    if (resolvedEmergency) {
+      const emKind = this.getEmergencyKind(kind);
+      const station = getNearestEmergencyStation(
+        this.graph.emergencyStations,
+        emKind,
+        pose.x,
+        pose.y,
+      );
+      if (station && Math.hypot(pose.x - station.x, pose.y - station.y) > EMERGENCY_STATION_ARRIVAL_RADIUS_PX) {
+        emergencyTargetStationId = station.id;
+      } else {
+        resolvedEmergency = false;
+      }
+    }
+
     let tint = 0xffffff;
     if (kind === 'car_compact' || kind === 'car_sedan') {
       tint = pickRandom(CIVILIAN_CAR_TINTS);
@@ -736,6 +887,9 @@ export class TrafficSystem {
       tint = pickRandom(DELIVERY_VAN_TINTS);
     } else if (kind === 'truck_rigid') {
       tint = pickRandom(RIGID_TRUCK_TINTS);
+    } else if (kind === 'fire_truck') {
+      // Dedicated Bombeiros red/white/yellow Portuguese sprite stays un-tinted for full vibrancy
+      tint = 0xffffff;
     } else {
       // Police & Ambulance use pure white base + crisp vector livery markings
       tint = 0xf8fafc;
@@ -769,14 +923,15 @@ export class TrafficSystem {
       kind,
       spec,
       tint,
-      emergencyActive,
+      emergencyActive: resolvedEmergency,
       emergencyToggleTimer: spec.emergencyCapable ? 22 + Math.random() * 28 : 9999,
+      emergencyTargetStationId,
       x: pose.x,
       y: pose.y,
       angle: pose.angle,
       vx: 0,
       vy: 0,
-      speed: Math.min(lane.speedLimitPxS, emergencyActive ? spec.emergencySpeed : spec.cruiseSpeed) * 0.72,
+      speed: Math.min(lane.speedLimitPxS, resolvedEmergency ? spec.emergencySpeed : spec.cruiseSpeed) * 0.72,
       layer: lane.layer,
       lateralOffset: 0,
       targetLateralOffset: 0,
@@ -861,22 +1016,50 @@ export class TrafficSystem {
     v.hornWaveTimer = Math.max(0, v.hornWaveTimer - dt);
     v.errandCooldown = Math.max(0, v.errandCooldown - dt);
 
-    // Occasional dispatch toggle for police & ambulances when cruising on the road
-    // (never activate sirens or patrol urgently inside Snow/Desert frontier biomes)
+    // Emergency dispatch, restricted patrol lifecycle, and station-arrival conclusion
     if (v.spec.emergencyCapable) {
       const curLane = this.graph.laneById.get(v.laneId);
       const inSparse = this.isPointInSparseBiome(v.x, v.y, curLane?.surface);
-      if (inSparse || !this.currentDensityProfile.allowEmergency) {
+      const targetStation = this.resolveEmergencyStation(v);
+
+      if (!targetStation || inSparse || !this.currentDensityProfile.allowEmergency) {
         v.emergencyActive = false;
+        v.emergencyTargetStationId = null;
+      } else if (v.emergencyActive) {
+        v.emergencyTargetStationId = targetStation.id;
+        const distToStation = Math.hypot(v.x - targetStation.x, v.y - targetStation.y);
+        if (v.layer === 0 && distToStation <= EMERGENCY_STATION_ARRIVAL_RADIUS_PX) {
+          // Arrived at target Hospital / Police Station -> terminate emergency response cleanly
+          v.emergencyActive = false;
+          v.emergencyTargetStationId = null;
+          v.emergencyToggleTimer = 34 + Math.random() * 28;
+          v.errandCooldown = Math.min(v.errandCooldown, 1.5);
+        } else {
+          // Failsafe timeout only if route is physically unreachable for >140s
+          v.emergencyToggleTimer -= dt;
+          if (v.emergencyToggleTimer <= -140) {
+            v.emergencyActive = false;
+            v.emergencyTargetStationId = null;
+            v.emergencyToggleTimer = 30 + Math.random() * 25;
+          }
+        }
       } else if (v.state === 'cruising') {
         v.emergencyToggleTimer -= dt;
         if (v.emergencyToggleTimer <= 0) {
           v.emergencyToggleTimer = 26 + Math.random() * 34;
           const activeUrgents = this.vehicles.filter((o) => o.emergencyActive).length;
-          if (v.emergencyActive) {
-            v.emergencyActive = false;
-          } else if (activeUrgents < 2 && Math.random() < 0.45) {
+          const distToStation = Math.hypot(v.x - targetStation.x, v.y - targetStation.y);
+          const emKind = this.getEmergencyKind(v.kind);
+          const inZone = isWithinEmergencyPatrolZone(
+            this.graph.emergencyStations,
+            emKind,
+            v.x,
+            v.y,
+          );
+          if (inZone && distToStation >= 480 && activeUrgents < 2 && Math.random() < 0.45) {
             v.emergencyActive = true;
+            v.emergencyTargetStationId = targetStation.id;
+            v.emergencyToggleTimer = 0;
           }
         }
       }
@@ -976,7 +1159,7 @@ export class TrafficSystem {
       v.state = 'cruising';
     }
 
-    // 3c. Traffic lights & road signs (only when on main lane, not mid-arc)
+    // 3c. Traffic lights & ALL road signs (only when on main lane, not mid-arc)
     let waitingAtControl = false;
     if (v.state !== 'turning_arc') {
       const ctrl = evaluateTrafficControls({
@@ -985,6 +1168,8 @@ export class TrafficSystem {
         currentSpeed: v.speed,
         halfLength: v.spec.length * 0.5,
         emergencyActive: v.emergencyActive,
+        isHeavy: v.spec.heavy,
+        cruiseSpeedPxS: v.emergencyActive ? v.spec.emergencySpeed : v.spec.cruiseSpeed,
         clearedStopId: v.clearedStopId,
         getLightState: (group) => {
           const st = this.worldObjects.lightState(group);
@@ -993,6 +1178,9 @@ export class TrafficSystem {
       });
 
       targetSpeed = Math.min(targetSpeed, ctrl.targetSpeedPxS);
+      if (ctrl.keepRightOffsetPx > 0) {
+        v.targetLateralOffset = Math.max(v.targetLateralOffset, ctrl.keepRightOffsetPx);
+      }
       if (ctrl.mustStopAtDistPx !== null) {
         waitingAtControl = true;
         const stopSpd = this.speedForStopDistance(ctrl.mustStopAtDistPx, v.spec.decel * 0.9);
@@ -1169,9 +1357,40 @@ export class TrafficSystem {
     if (v.s >= lane.totalLength - 4) {
       const endJunction = lane.junctions.find((j) => j.isEndOfLane);
       const rawEndConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
-      const filteredEndConns = v.spec.emergencyCapable
-        ? this.filterConnectionsForEmergency(rawEndConns)
-        : rawEndConns;
+      let filteredEndConns = rawEndConns.filter(
+        (c) => !isConnectionForbiddenBySigns(c, this.graph.laneById, v.spec.heavy),
+      );
+      if (filteredEndConns.length === 0) filteredEndConns = rawEndConns;
+
+      if (v.spec.emergencyCapable) {
+        if (v.emergencyActive) {
+          const targetStation = this.resolveEmergencyStation(v);
+          if (targetStation && endJunction) {
+            const routed = chooseEmergencyRoutingConnection({
+              junction: endJunction,
+              lane,
+              laneById: this.graph.laneById,
+              targetStation,
+              isHeavy: v.spec.heavy,
+            });
+            if (routed.connection) {
+              v.activeArc = routed.connection;
+              v.plannedConn = null;
+              v.plannedJunction = null;
+              v.plannedTurnDir = 'straight';
+              v.arcDist = 0;
+              v.lateralOffset = 0;
+              v.targetLateralOffset = 0;
+              v.state = 'turning_arc';
+              v.clearedStopId = null;
+              v.junctionWaitTimer = 0;
+              return;
+            }
+          }
+        }
+        filteredEndConns = this.filterConnectionsForEmergency(v, filteredEndConns);
+      }
+
       if (filteredEndConns.length > 0) {
         const picked = endJunction
           ? chooseJunctionManeuver({
@@ -1181,6 +1400,8 @@ export class TrafficSystem {
                   : { ...endJunction, connections: filteredEndConns },
               isHeavy: v.spec.heavy,
               emergencyActive: v.emergencyActive,
+              lane,
+              laneById: this.graph.laneById,
             }).connection ?? pickRandom(filteredEndConns)
           : pickRandom(filteredEndConns);
         v.activeArc = picked;
@@ -1326,7 +1547,7 @@ export class TrafficSystem {
         // Gas stations & emergency bays remain active 24/7; supermarket parking slows down late at night
         const isLateNight =
           this.currentDensityProfile.hourOfDay < 6.5 || this.currentDensityProfile.hourOfDay >= 22.0;
-        const chance =
+        const baseChance =
           spot.kind === 'gas_station' || spot.preferredKind === v.kind
             ? isLateNight
               ? 0.44
@@ -1334,6 +1555,7 @@ export class TrafficSystem {
             : isLateNight
               ? 0.1
               : 0.36;
+        const chance = spot.hasParkingSignBoost ? Math.min(0.85, baseChance * 1.65) : baseChance;
         if (Math.random() < chance) {
           return spot;
         }
@@ -1471,6 +1693,24 @@ export class TrafficSystem {
   // Sensors, Connections & Horns
   // --------------------------------------------------------------------------
 
+  private getEmergencyKind(kind: TrafficVehicleKind): EmergencySirenKind {
+    if (kind === 'ambulance') return 'ambulance';
+    if (kind === 'fire_truck') return 'fire_truck';
+    return 'police';
+  }
+
+  private resolveEmergencyStation(v: ActiveTrafficVehicle): TrafficEmergencyStation | null {
+    if (!v.spec.emergencyCapable || this.graph.emergencyStations.length === 0) return null;
+    if (v.emergencyTargetStationId) {
+      const existing = this.graph.emergencyStations.find(
+        (s) => s.id === v.emergencyTargetStationId,
+      );
+      if (existing) return existing;
+    }
+    const emKind = this.getEmergencyKind(v.kind);
+    return getNearestEmergencyStation(this.graph.emergencyStations, emKind, v.x, v.y);
+  }
+
   private isConnectionEnteringSparseBiome(conn: LaneConnection): boolean {
     const destLane = this.graph.laneById.get(conn.toLaneId);
     if (!destLane) return false;
@@ -1480,14 +1720,46 @@ export class TrafficSystem {
     return this.isPointInSparseBiome(pt.x, pt.y, destLane.surface);
   }
 
-  private filterConnectionsForEmergency(conns: LaneConnection[]): LaneConnection[] {
+  private isPointAllowedForEmergencyPatrol(
+    v: ActiveTrafficVehicle,
+    x: number,
+    y: number,
+    surface?: RoadSurface,
+  ): boolean {
+    if (this.isPointInSparseBiome(x, y, surface)) return false;
+    const emKind = this.getEmergencyKind(v.kind);
+    if (this.graph.emergencyStations.length === 0) return true;
+    if (isWithinEmergencyPatrolZone(this.graph.emergencyStations, emKind, x, y, EMERGENCY_PATROL_RADIUS_PX)) {
+      return true;
+    }
+    // If vehicle has already drifted outside patrol zone, allow moves that bring it closer to its nearest station
+    const station = this.resolveEmergencyStation(v);
+    if (!station) return true;
+    const curD2 = (v.x - station.x) ** 2 + (v.y - station.y) ** 2;
+    const nextD2 = (x - station.x) ** 2 + (y - station.y) ** 2;
+    return nextD2 < curD2;
+  }
+
+  private filterConnectionsForEmergency(
+    v: ActiveTrafficVehicle,
+    conns: LaneConnection[],
+  ): LaneConnection[] {
+    const inZone = conns.filter((c) => {
+      const destLane = this.graph.laneById.get(c.toLaneId);
+      if (!destLane) return false;
+      const probeS = Math.min(destLane.totalLength, c.toS + 140);
+      const pt = sampleLaneAtS(destLane, probeS);
+      return this.isPointAllowedForEmergencyPatrol(v, pt.x, pt.y, destLane.surface);
+    });
+    if (inZone.length > 0) return inZone;
     const nonSparse = conns.filter((c) => !this.isConnectionEnteringSparseBiome(c));
     return nonSparse.length > 0 ? nonSparse : conns;
   }
 
   /**
    * Decides ONCE per upcoming intersection whether this vehicle goes straight,
-   * turns left, or turns right — eliminating per-frame re-rolling & right-turn bias.
+   * turns left, or turns right — respecting ALL traffic signs, patrol zones,
+   * and routing urgent emergency units back to their Hospital / Police Station.
    */
   private updateJunctionDecision(v: ActiveTrafficVehicle, lane: TrafficLane): void {
     // Clear passed straight-through junction so the next junction ahead can be planned
@@ -1506,18 +1778,46 @@ export class TrafficSystem {
       if (distAhead < -12) continue;
       if (distAhead > 340) break;
 
-      // Prevent police & ambulances from turning onto Snow/Ice/Desert frontier highways when city routes exist
+      // 1. Urgent emergency vehicle actively returning to Hospital / Police Station
+      if (v.spec.emergencyCapable && v.emergencyActive) {
+        const targetStation = this.resolveEmergencyStation(v);
+        if (targetStation) {
+          const routed = chooseEmergencyRoutingConnection({
+            junction: j,
+            lane,
+            laneById: this.graph.laneById,
+            targetStation,
+            isHeavy: v.spec.heavy,
+          });
+          v.decidedJunctionId = j.id;
+          v.plannedJunction = j;
+          v.plannedTurnDir = routed.direction;
+          v.plannedConn = routed.connection;
+          v.junctionWaitTimer = 0;
+          return;
+        }
+      }
+
+      // 2. Normal patrolling police & ambulance stay within their station patrol zone
       let evalJunction = j;
-      if (v.spec.emergencyCapable && j.connections.length > 0) {
-        const nonSparseConns = j.connections.filter((c) => !this.isConnectionEnteringSparseBiome(c));
+      if (v.spec.emergencyCapable && (j.connections.length > 0 || j.canContinueStraight)) {
+        const signFiltered = filterJunctionForSigns(j, v.spec.heavy, lane, this.graph.laneById);
+        const zoneConns = this.filterConnectionsForEmergency(v, signFiltered.connections);
         const straightAheadPose = sampleLaneAtS(lane, Math.min(lane.totalLength, j.entryS + 180));
         const straightSafe =
-          j.canContinueStraight && !this.isPointInSparseBiome(straightAheadPose.x, straightAheadPose.y, lane.surface);
-        if (nonSparseConns.length > 0 || straightSafe) {
+          signFiltered.canContinueStraight &&
+          !isStraightContinuationForbiddenBySigns(lane, j, v.spec.heavy) &&
+          this.isPointAllowedForEmergencyPatrol(
+            v,
+            straightAheadPose.x,
+            straightAheadPose.y,
+            lane.surface,
+          );
+        if (zoneConns.length > 0 || straightSafe) {
           evalJunction = {
             ...j,
             canContinueStraight: straightSafe,
-            connections: nonSparseConns,
+            connections: zoneConns,
           };
         }
       }
@@ -1526,6 +1826,8 @@ export class TrafficSystem {
         junction: evalJunction,
         isHeavy: v.spec.heavy,
         emergencyActive: v.emergencyActive,
+        lane,
+        laneById: this.graph.laneById,
       });
       v.decidedJunctionId = j.id;
       v.plannedJunction = j;
@@ -1912,16 +2214,43 @@ export class TrafficSystem {
         y: v.y + right.y * lx + fwd.y * ly,
       });
 
-      // Fallback vector body if sprite texture wasn't available
-      if (!v.sprite) {
-        this.drawFallbackBody(g, toWorld, halfW, halfL, v.tint);
+      // Lazy-attach Tier-2 sprites (e.g. fire_truck) as soon as async texture load completes
+      if (!v.sprite && this.scene.textures.exists(v.spec.spriteKey)) {
+        v.sprite = this.scene.add
+          .image(v.x, v.y, v.spec.spriteKey)
+          .setDisplaySize(v.spec.width, v.spec.length)
+          .setRotation(v.angle)
+          .setTint(v.tint)
+          .setDepth(v.layer === 1 ? 20.2 : 9.2)
+          .setLighting(false);
       }
 
-      // 1. Police & Ambulance livery markings + roof lightbars
+      // Fallback vector body if sprite texture isn't ready yet
+      if (!v.sprite) {
+        this.drawFallbackBody(
+          g,
+          toWorld,
+          halfW,
+          halfL,
+          v.kind === 'fire_truck' ? 0xdc2626 : v.tint,
+        );
+      }
+
+      // 1. Police, Ambulance & Bombeiros livery markings + roof lightbars
       if (v.kind === 'police') {
         this.drawPoliceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase);
       } else if (v.kind === 'ambulance') {
         this.drawAmbulanceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase);
+      } else if (v.kind === 'fire_truck') {
+        this.drawFireTruckLivery(
+          g,
+          toWorld,
+          halfW,
+          halfL,
+          v.emergencyActive,
+          strobePhase,
+          !v.sprite,
+        );
       }
 
       // 2. Headlights & soft forward cones (night / rain / fog / storm, or always on urgent emergency)
@@ -2149,6 +2478,62 @@ export class TrafficSystem {
       g.fillCircle(leftBar.x, leftBar.y, 2.5);
       g.fillStyle(0x2563eb, 0.82);
       g.fillCircle(rightBar.x, rightBar.y, 2.5);
+    }
+  }
+
+  private drawFireTruckLivery(
+    g: Phaser.GameObjects.Graphics,
+    toWorld: (lx: number, ly: number) => { x: number; y: number },
+    halfW: number,
+    halfL: number,
+    emergencyActive: boolean,
+    strobePhase: boolean,
+    drawVectorFallbackDetails: boolean,
+  ): void {
+    const drawRect = (x0: number, x1: number, y0: number, y1: number, color: number, alpha: number = 0.92) => {
+      const a = toWorld(x0, y0);
+      const b = toWorld(x1, y0);
+      const c = toWorld(x1, y1);
+      const d = toWorld(x0, y1);
+      g.fillStyle(color, alpha);
+      g.beginPath();
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+      g.lineTo(c.x, c.y);
+      g.lineTo(d.x, d.y);
+      g.closePath();
+      g.fillPath();
+    };
+
+    if (drawVectorFallbackDetails) {
+      // Portuguese Bombeiros white cab roof, silver pump deck & aluminum ladder fallback
+      drawRect(-halfW * 0.72, halfW * 0.72, halfL * 0.25, halfL * 0.65, 0xf8fafc, 0.95);
+      drawRect(-halfW * 0.65, halfW * 0.65, -halfL * 0.85, halfL * 0.14, 0xcbd5e1, 0.95);
+      drawRect(-halfW * 0.56, -halfW * 0.26, -halfL * 0.82, halfL * 0.1, 0x94a3b8, 0.96);
+    }
+
+    // Blue cab-roof emergency lightbar strobes matching `fire_truck.webp`
+    const leftBar = toWorld(-halfW * 0.42, halfL * 0.48);
+    const rightBar = toWorld(halfW * 0.42, halfL * 0.48);
+
+    if (emergencyActive) {
+      const activePt = strobePhase ? leftBar : rightBar;
+      const otherPt = strobePhase ? rightBar : leftBar;
+      g.fillStyle(0x38bdf8, 0.28);
+      g.fillCircle(activePt.x, activePt.y, 32);
+      g.fillStyle(0x2563eb, 0.2);
+      g.fillCircle(otherPt.x, otherPt.y, 20);
+      g.fillStyle(0x38bdf8, 1);
+      g.fillCircle(activePt.x, activePt.y, 4.6);
+      g.fillStyle(0x1d4ed8, 0.95);
+      g.fillCircle(otherPt.x, otherPt.y, 3.4);
+      g.fillStyle(0xffffff, 0.95);
+      g.fillCircle(activePt.x, activePt.y, 2.2);
+    } else {
+      g.fillStyle(0x2563eb, 0.72);
+      g.fillCircle(leftBar.x, leftBar.y, 2.2);
+      g.fillStyle(0x2563eb, 0.72);
+      g.fillCircle(rightBar.x, rightBar.y, 2.2);
     }
   }
 

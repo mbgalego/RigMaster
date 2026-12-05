@@ -316,13 +316,15 @@ export type TrafficAssetKey =
   | 'traffic_car_compact'
   | 'traffic_car_sedan'
   | 'traffic_van_delivery'
-  | 'traffic_truck_rigid';
+  | 'traffic_truck_rigid'
+  | 'traffic_fire_truck';
 
 export const TRAFFIC_ASSET_KEYS: readonly TrafficAssetKey[] = [
   'traffic_car_compact',
   'traffic_car_sedan',
   'traffic_van_delivery',
   'traffic_truck_rigid',
+  'traffic_fire_truck',
 ] as const;
 
 export type StaticTruckAssetKey =
@@ -550,6 +552,7 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'traffic_car_sedan', url: '/assets/sprites/vehicles/traffic/car_sedan.webp', category: 'traffic', critical: true },
   { key: 'traffic_van_delivery', url: '/assets/sprites/vehicles/traffic/van_delivery.webp', category: 'traffic', critical: true },
   { key: 'traffic_truck_rigid', url: '/assets/sprites/vehicles/traffic/truck_rigid.webp', category: 'traffic', critical: true },
+  { key: 'traffic_fire_truck', url: '/assets/sprites/vehicles/traffic/fire_truck.webp', category: 'traffic' },
 
   // Driving School Specialized Trucks (RGBA WebP, facing UP / North — ready for future driving)
   { key: 'static_truck_school_rigid_4x2', url: '/assets/sprites/vehicles/trucks/school_rigid_4x2.webp', category: 'truck' },

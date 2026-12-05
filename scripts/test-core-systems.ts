@@ -113,17 +113,26 @@ import {
   type ExamWorldObjectLike,
 } from '../src/systems/ExamDockPlacement';
 import {
+  EMERGENCY_PATROL_RADIUS_PX,
+  EMERGENCY_STATION_ARRIVAL_RADIUS_PX,
+  TRAFFIC_VEHICLE_SPECS,
   buildPlayerWideTurnEnvelope,
   buildTrafficLaneGraph,
+  chooseEmergencyRoutingConnection,
   chooseJunctionManeuver,
+  countBuildingsNear,
   evaluateEmergencyOvertake,
   evaluateIntersectionRightOfWay,
   evaluateTrafficControls,
   evaluateTrafficDensityForBiome,
+  evaluateTrafficDensityForContext,
   evaluateTrafficDensityForHour,
   evaluateWideTurnYield,
+  getNearestEmergencyStation,
+  hasBlockingSignAheadOnLane,
   isSparseTrafficBiome,
   isSparseTrafficSurface,
+  isWithinEmergencyPatrolZone,
   type JunctionGroup,
   type TrafficWorldObjectLike,
 } from '../src/systems/TrafficMath';
@@ -4204,6 +4213,486 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       `inMenu=${editorBtnInMenu}, oldHeaderRemoved=${oldHeaderToggleRemoved}, toolbar=${gridToolbarInHeader}, scene=${editorSceneWired}`,
     );
   }
+}
+
+// ============================================================================
+// 26. Trucks-Only Sign, Full Sign Obedience, Building Density & Emergency Patrol/Return
+// ============================================================================
+{
+  const transitItems = CREATE_CATALOG.find((c) => c.id === 'transito')?.items ?? [];
+  const hasTrucksOnlyCatalog = transitItems.some(
+    (item) => item.spec.type === 'sign' && item.spec.variant === 'trucks_only' && item.spec.label === 'Apenas Pesados',
+  );
+  const worldObjectsSrc = fs.readFileSync('src/world/WorldObjects.ts', 'utf8');
+  const hasTrucksOnlyRender = worldObjectsSrc.includes("o.variant === 'trucks_only'");
+
+  // Build synthetic crossroad + curb sign world to test all 24 sign types end-to-end
+  const synthRoads = [
+    {
+      id: 'ns_main',
+      surface: 'asphalt' as const,
+      layer: 0 as const,
+      points: [
+        { x: 1000, y: 1700, w: 96 },
+        { x: 1000, y: 1000, w: 96 },
+        { x: 1000, y: 300, w: 96 },
+      ],
+    },
+    {
+      id: 'ew_cross',
+      surface: 'asphalt' as const,
+      layer: 0 as const,
+      points: [
+        { x: 300, y: 1000, w: 96 },
+        { x: 1000, y: 1000, w: 96 },
+        { x: 1700, y: 1000, w: 96 },
+      ],
+    },
+  ];
+  const rnSynth = RoadNetwork.getInstance();
+  rnSynth.fromJSON(synthRoads);
+
+  // Place signs on East/right curb (x=1044) of Northbound `ns_main:fwd`, plus Eastbound `ew_cross:fwd` & public parking lot
+  const allVariants = [
+    'stop',
+    'yield',
+    'priority_road',
+    'roundabout',
+    'mandatory_straight',
+    'mandatory_right',
+    'mandatory_left',
+    'keep_right',
+    'one_way',
+    'no_entry',
+    'no_trucks',
+    'trucks_only',
+    'no_parking',
+    'speed_30',
+    'speed',
+    'speed_80',
+    'speed_120',
+    'parking',
+    'pedestrian',
+    'danger_roundabout',
+    'danger_curve',
+    'danger_work',
+    'steep_uphill',
+    'steep_downhill',
+  ];
+
+  // Test `trucks_only` vs `no_trucks` vs `no_entry` & `one_way` on separate lanes
+  const gTrucksOnly = buildTrafficLaneGraph(rnSynth.roads, [
+    // On `ew_cross:fwd` (Eastbound -> South/right curb is y=1044, x=1300): Apenas Pesados
+    { id: 's_to', type: 'sign', variant: 'trucks_only', x: 1300, y: 1044, w: 22, h: 22, angle: 0 },
+    // On `ns_main:fwd` past intersection (East/right curb is x=1044, y=760): Proibido Pesados
+    { id: 's_nt', type: 'sign', variant: 'no_trucks', x: 1044, y: 760, w: 22, h: 22, angle: 0 },
+    // On `ew_cross:rev`? Place `one_way` facing Eastbound (y=1044, x=550) so Westbound lane gets `no_entry`
+    { id: 's_ow', type: 'sign', variant: 'one_way', x: 550, y: 1044, w: 22, h: 22, angle: 0 },
+    // Explicit speed_120 on `ns_main:fwd` approach (y=1240), plus keep_right (y=1520)
+    { id: 's_120', type: 'sign', variant: 'speed_120', x: 1044, y: 1240, w: 22, h: 22, angle: 0 },
+    { id: 's_kr', type: 'sign', variant: 'keep_right', x: 1044, y: 1520, w: 22, h: 22, angle: 0 },
+    // Parking lots: one blocked by `no_parking`, one boosted by `parking`
+    { id: 'lot_blocked', type: 'parking_lot', x: 650, y: 1180, w: 240, h: 160, angle: 0, params: { cars: false } },
+    { id: 's_np', type: 'sign', variant: 'no_parking', x: 650, y: 1150, w: 22, h: 22, angle: 0 },
+    { id: 'lot_ok', type: 'parking_lot', x: 1350, y: 1180, w: 240, h: 160, angle: 0, params: { cars: false } },
+    { id: 's_pk', type: 'sign', variant: 'parking', x: 1350, y: 1150, w: 22, h: 22, angle: 0 },
+  ]);
+
+  const nsFwd = gTrucksOnly.laneById.get('ns_main:fwd')!;
+  const ewFwd = gTrucksOnly.laneById.get('ew_cross:fwd')!;
+  const ewRev = gTrucksOnly.laneById.get('ew_cross:rev')!;
+
+  const toCtrl = ewFwd.controls.find((c) => c.kind === 'trucks_only');
+  const carAtTrucksOnly = toCtrl
+    ? evaluateTrafficControls({
+        lane: ewFwd,
+        currentS: Math.max(0, toCtrl.s - 85),
+        currentSpeed: 80,
+        halfLength: 27,
+        emergencyActive: false,
+        isHeavy: false,
+        clearedStopId: null,
+        getLightState: () => 'green',
+      })
+    : null;
+  const heavyAtTrucksOnly = toCtrl
+    ? evaluateTrafficControls({
+        lane: ewFwd,
+        currentS: Math.max(0, toCtrl.s - 85),
+        currentSpeed: 80,
+        halfLength: 42,
+        emergencyActive: false,
+        isHeavy: true,
+        clearedStopId: null,
+        getLightState: () => 'green',
+      })
+    : null;
+
+  const midJunction = nsFwd.junctions.find((j) => !j.isEndOfLane);
+  // Approaching `midJunction` on `ns_main:fwd`: straight has `no_trucks`, right (`ew_cross:fwd`) has `trucks_only`, left (`ew_cross:rev`)!
+  const carChoice = midJunction
+    ? chooseJunctionManeuver({
+        junction: midJunction,
+        isHeavy: false,
+        emergencyActive: false,
+        lane: nsFwd,
+        laneById: gTrucksOnly.laneById,
+        rng: () => 0.99,
+      })
+    : null;
+  const heavyChoice = midJunction
+    ? chooseJunctionManeuver({
+        junction: midJunction,
+        isHeavy: true,
+        emergencyActive: false,
+        lane: nsFwd,
+        laneById: gTrucksOnly.laneById,
+        rng: () => 0.05,
+      })
+    : null;
+
+  const oneWayNoEntryOnRev = ewRev.controls.some((c) => c.kind === 'no_entry');
+  const krCtrl = nsFwd.controls.find((c) => c.kind === 'keep_right');
+  const keepRightEval = krCtrl
+    ? evaluateTrafficControls({
+        lane: nsFwd,
+        currentS: krCtrl.s + 10,
+        currentSpeed: 90,
+        halfLength: 27,
+        emergencyActive: false,
+        isHeavy: false,
+        clearedStopId: null,
+        getLightState: () => 'green',
+      })
+    : null;
+
+  const s120Ctrl = nsFwd.controls.find((c) => c.kind === 'speed_120');
+  const speed120Eval = s120Ctrl
+    ? evaluateTrafficControls({
+        lane: nsFwd,
+        currentS: s120Ctrl.s + 15,
+        currentSpeed: 90,
+        halfLength: 27,
+        emergencyActive: false,
+        isHeavy: false,
+        cruiseSpeedPxS: 128,
+        clearedStopId: null,
+        getLightState: () => 'green',
+      })
+    : null;
+
+  const blockedLotRemaining = gTrucksOnly.resources.some((r) => r.objectId === 'lot_blocked');
+  const boostedLotSpot = gTrucksOnly.resources.find((r) => r.objectId === 'lot_ok');
+
+  check(
+    'TrafficMath: trucks_only sign in catalog/renderer & enforces Apenas Pesados, Proibido Pesados, one_way no_entry, keep_right, speed_120 & no_parking',
+    Boolean(
+      hasTrucksOnlyCatalog &&
+        hasTrucksOnlyRender &&
+        carAtTrucksOnly?.reason === 'forbidden_sign' &&
+        carAtTrucksOnly.mustStopAtDistPx !== null &&
+        heavyAtTrucksOnly?.reason === 'clear' &&
+        heavyAtTrucksOnly.mustStopAtDistPx === null &&
+        carChoice?.direction !== 'right' &&
+        heavyChoice?.direction === 'right' &&
+        oneWayNoEntryOnRev &&
+        keepRightEval &&
+        keepRightEval.keepRightOffsetPx >= 8 &&
+        speed120Eval &&
+        speed120Eval.targetSpeedPxS >= 120 &&
+        !blockedLotRemaining &&
+        boostedLotSpot?.hasParkingSignBoost === true &&
+        hasBlockingSignAheadOnLane(ewFwd, (toCtrl?.s ?? 200) - 100, false, 280) &&
+        !hasBlockingSignAheadOnLane(ewFwd, (toCtrl?.s ?? 200) - 100, true, 280),
+    ),
+    `catalog=${hasTrucksOnlyCatalog}, render=${hasTrucksOnlyRender}, car@to=${carAtTrucksOnly?.reason}, heavy@to=${heavyAtTrucksOnly?.reason}, carTurn=${carChoice?.direction}, heavyTurn=${heavyChoice?.direction}, oneWayRev=${oneWayNoEntryOnRev}, keepRight=${keepRightEval?.keepRightOffsetPx}, speed120=${speed120Eval?.targetSpeedPxS}, boosted=${boostedLotSpot?.hasParkingSignBoost}, blockedLot=${blockedLotRemaining}`,
+  );
+
+  // Verify remaining sign variants (mandatory_left, mandatory_right, priority_road, roundabout, danger_*, steep_*, pedestrian, speed_80)
+  const gMandatory = buildTrafficLaneGraph(rnSynth.roads, [
+    { id: 's_ml', type: 'sign', variant: 'mandatory_left', x: 1044, y: 1160, w: 22, h: 22, angle: 0 },
+    { id: 's_pr', type: 'sign', variant: 'priority_road', x: 1044, y: 1180, w: 22, h: 22, angle: 0 },
+    { id: 's_dw', type: 'sign', variant: 'danger_work', x: 1044, y: 1450, w: 22, h: 22, angle: 0 },
+    { id: 's_su', type: 'sign', variant: 'steep_uphill', x: 1044, y: 1580, w: 22, h: 22, angle: 0 },
+  ]);
+  const nsMandatory = gMandatory.laneById.get('ns_main:fwd')!;
+  const jMand = nsMandatory.junctions.find((j) => !j.isEndOfLane)!;
+  const forcedLeft = chooseJunctionManeuver({
+    junction: jMand,
+    isHeavy: false,
+    emergencyActive: false,
+    lane: nsMandatory,
+    laneById: gMandatory.laneById,
+    rng: () => 0.1, // would normally go straight
+  });
+  const prioRow = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: -Math.PI / 2,
+    halfLength: 27,
+    currentS: jMand.entryS - 45,
+    junction: jMand,
+    chosenTurn: 'straight',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: null,
+    waitTimerSec: 0,
+    others: [{ id: 'fromRight', x: 1150, y: 980, angle: Math.PI, speed: 65, width: 26, length: 54 }],
+  });
+  const roundJunction: JunctionGroup = {
+    id: 'test:roundabout',
+    isEndOfLane: false,
+    entryS: 400,
+    centerX: 1000,
+    centerY: 1000,
+    radius: 95,
+    canContinueStraight: true,
+    controlKind: 'roundabout',
+    yieldLineS: 370,
+    connections: [],
+  };
+  const roundLeftYield = evaluateIntersectionRightOfWay({
+    x: 1020,
+    y: 1110,
+    laneAngle: 0,
+    halfLength: 27,
+    currentS: 310,
+    junction: roundJunction,
+    chosenTurn: 'right',
+    plannedConn: null,
+    emergencyActive: false,
+    lightState: null,
+    waitTimerSec: 0,
+    others: [{ id: 'circulatingLeft', x: 890, y: 1005, angle: Math.PI / 2, speed: 65, width: 26, length: 54 }],
+  });
+  const dwCtrl = nsMandatory.controls.find((c) => c.kind === 'danger_work')!;
+  const dwEval = evaluateTrafficControls({
+    lane: nsMandatory,
+    currentS: dwCtrl.s + 10,
+    currentSpeed: 95,
+    halfLength: 27,
+    emergencyActive: false,
+    isHeavy: false,
+    clearedStopId: null,
+    getLightState: () => 'green',
+  });
+  const suCtrl = nsMandatory.controls.find((c) => c.kind === 'steep_uphill')!;
+  const suHeavyEval = evaluateTrafficControls({
+    lane: nsMandatory,
+    currentS: suCtrl.s + 10,
+    currentSpeed: 95,
+    halfLength: 42,
+    emergencyActive: false,
+    isHeavy: true,
+    clearedStopId: null,
+    getLightState: () => 'green',
+  });
+
+  // Verify every single variant in `allVariants` produces a lane control or zone without being ignored
+  const gAll24 = buildTrafficLaneGraph(
+    rnSynth.roads,
+    allVariants.map((variant, idx) => ({
+      id: `s_all_${idx}`,
+      type: 'sign',
+      variant,
+      x: 1044,
+      y: 1200 + (idx % 12) * 35,
+      w: 22,
+      h: 22,
+      angle: 0,
+    })),
+  );
+  const indexedKinds = new Set(gAll24.lanes.flatMap((l) => l.controls.map((c) => c.kind)));
+  const hasAllControlKinds =
+    indexedKinds.size >= 21 && gAll24.noParkingZones.length === 1 && indexedKinds.has('no_entry');
+
+  check(
+    'TrafficMath: all 24 sign types indexed; mandatory turns, priority_road, roundabout, danger_work & heavy slope limits enforced',
+    Boolean(
+      hasAllControlKinds &&
+        jMand.controlKind === 'priority_road' &&
+        forcedLeft.direction === 'left' &&
+        !prioRow.shouldYield &&
+        roundLeftYield.shouldYield &&
+        dwEval.targetSpeedPxS <= 65 &&
+        suHeavyEval.targetSpeedPxS <= 72,
+    ),
+    `indexedKinds=${indexedKinds.size}, mandDir=${forcedLeft.direction}, prioYield=${prioRow.shouldYield}, roundYield=${roundLeftYield.shouldYield}, workCap=${dwEval.targetSpeedPxS}, uphillHeavy=${suHeavyEval.targetSpeedPxS}`,
+  );
+
+  // Real rigworld.json: Building density traffic reduction & emergency patrol/station-return routing
+  const rawWorld26 = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+    roads: any[];
+    objects: Array<{ id: string; type: string; variant?: string; x: number; y: number; w: number; h: number; angle: number; params?: Record<string, unknown> }>;
+  };
+  const rn26 = RoadNetwork.getInstance();
+  rn26.fromJSON(rawWorld26.roads);
+  const gReal26 = buildTrafficLaneGraph(
+    rn26.roads,
+    rawWorld26.objects.map((o) => ({ ...o, angle: ((Number(o.angle) || 0) * Math.PI) / 180 })),
+  );
+
+  const bldDowntown = countBuildingsNear(8600, 12500, gReal26.buildings);
+  const bldSerra = countBuildingsNear(16000, -4000, gReal26.buildings);
+  const bldQuarry = countBuildingsNear(22000, 2000, gReal26.buildings);
+  const denseProfile = evaluateTrafficDensityForContext(18.0, 'temperate', bldDowntown);
+  const remoteSerraProfile = evaluateTrafficDensityForContext(18.0, 'temperate', bldSerra);
+  const remoteQuarryProfile = evaluateTrafficDensityForContext(12.0, 'temperate', bldQuarry);
+
+  check(
+    'TrafficMath: AI traffic scales down sharply in remote low-building areas vs urban centers on rigworld.json',
+    bldDowntown >= 12 &&
+      bldSerra === 0 &&
+      bldQuarry === 0 &&
+      denseProfile.targetMaxVehicles >= 28 &&
+      remoteSerraProfile.targetMaxVehicles <= 6 &&
+      remoteQuarryProfile.targetMaxVehicles <= 4 &&
+      remoteSerraProfile.minSpawnClearancePx > denseProfile.minSpawnClearancePx,
+    `downtown(${bldDowntown} bldgs)=${denseProfile.targetMaxVehicles}, serra(${bldSerra} bldgs)=${remoteSerraProfile.targetMaxVehicles}, quarry(${bldQuarry} bldgs)=${remoteQuarryProfile.targetMaxVehicles}`,
+  );
+
+  // Emergency patrol zone restriction + lane-graph routing back to Hospital / Police Station
+  const cityHospital = getNearestEmergencyStation(gReal26.emergencyStations, 'ambulance', 2000, 6800);
+  const downtownPolice = getNearestEmergencyStation(gReal26.emergencyStations, 'police', 8600, 12500);
+  const ambInCity = isWithinEmergencyPatrolZone(gReal26.emergencyStations, 'ambulance', 2000, 6800);
+  const ambInHarbor = isWithinEmergencyPatrolZone(gReal26.emergencyStations, 'ambulance', 5760, 4700);
+  const polInQuarry = isWithinEmergencyPatrolZone(gReal26.emergencyStations, 'police', 22000, 2000);
+
+  // Test emergency routing on synthetic T-junction returning directly to a hospital
+  const hospJunctionLane = gReal26.lanes.find(
+    (l) =>
+      l.layer === 0 &&
+      cityHospital &&
+      l.junctions.some((j) => {
+        const d = Math.hypot(j.centerX - cityHospital.x, j.centerY - cityHospital.y);
+        return d > 400 && d < 2200 && j.connections.length >= 1;
+      }),
+  );
+  const hospTestJunction = hospJunctionLane?.junctions.find(
+    (j) =>
+      cityHospital &&
+      Math.hypot(j.centerX - cityHospital.x, j.centerY - cityHospital.y) > 400 &&
+      Math.hypot(j.centerX - cityHospital.x, j.centerY - cityHospital.y) < 2200 &&
+      j.connections.length >= 1,
+  );
+  const hospRouted =
+    hospJunctionLane && hospTestJunction && cityHospital
+      ? chooseEmergencyRoutingConnection({
+          junction: hospTestJunction,
+          lane: hospJunctionLane,
+          laneById: gReal26.laneById,
+          targetStation: cityHospital,
+        })
+      : null;
+
+  const trafficSysSrc = fs.readFileSync('src/systems/TrafficSystem.ts', 'utf8');
+  const arrivalClearsEmergency =
+    trafficSysSrc.includes('EMERGENCY_STATION_ARRIVAL_RADIUS_PX') &&
+    trafficSysSrc.includes('chooseEmergencyRoutingConnection') &&
+    trafficSysSrc.includes('evaluateTrafficDensityForContext');
+
+  check(
+    'TrafficMath & TrafficSystem: emergency units patrol near Hospital/Police zones and route to station to end emergency',
+    Boolean(
+      gReal26.emergencyStations.length >= 4 &&
+        cityHospital?.kind === 'hospital' &&
+        downtownPolice?.kind === 'police_station' &&
+        cityHospital.distToStationByLane.size >= 15 &&
+        EMERGENCY_PATROL_RADIUS_PX === 2700 &&
+        EMERGENCY_STATION_ARRIVAL_RADIUS_PX === 240 &&
+        ambInCity &&
+        !ambInHarbor &&
+        !polInQuarry &&
+        hospRouted !== null &&
+        arrivalClearsEmergency,
+    ),
+    `stations=${gReal26.emergencyStations.length}, hospReachableLanes=${cityHospital?.distToStationByLane.size}, inCity=${ambInCity}, inHarbor=${ambInHarbor}, inQuarry=${polInQuarry}, routed=${hospRouted?.direction}`,
+  );
+
+  // 27. Portuguese Fire Trucks (`fire_truck`) — sprite, Bombeiros stations/bays, patrol zone & urgent return
+  const fireSpec = TRAFFIC_VEHICLE_SPECS.fire_truck;
+  const fireSpriteOnDisk = fs.existsSync('public/assets/sprites/vehicles/traffic/fire_truck.webp');
+  const fireStations = gReal26.emergencyStations.filter((s) => s.kind === 'fire_station');
+  const fireBays = gReal26.resources.filter(
+    (r) => r.kind === 'fire_station_parking' && r.preferredKind === 'fire_truck',
+  );
+  const nearestFireCity = getNearestEmergencyStation(
+    gReal26.emergencyStations,
+    'fire_truck',
+    2000,
+    6800,
+  );
+  const fireInCity = isWithinEmergencyPatrolZone(gReal26.emergencyStations, 'fire_truck', 2000, 6800);
+  const fireInDowntown = isWithinEmergencyPatrolZone(
+    gReal26.emergencyStations,
+    'fire_truck',
+    8600,
+    12500,
+  );
+  const fireInHarbor = isWithinEmergencyPatrolZone(
+    gReal26.emergencyStations,
+    'fire_truck',
+    5760,
+    4700,
+  );
+  const fireInQuarry = isWithinEmergencyPatrolZone(
+    gReal26.emergencyStations,
+    'fire_truck',
+    22000,
+    2000,
+  );
+  const fireLane = gReal26.lanes.find(
+    (l) =>
+      l.layer === 0 &&
+      nearestFireCity &&
+      l.junctions.some((j) => {
+        const d = Math.hypot(j.centerX - nearestFireCity.x, j.centerY - nearestFireCity.y);
+        return d > 400 && d < 2200 && j.connections.length >= 1;
+      }),
+  );
+  const fireJunction = fireLane?.junctions.find(
+    (j) =>
+      nearestFireCity &&
+      Math.hypot(j.centerX - nearestFireCity.x, j.centerY - nearestFireCity.y) > 400 &&
+      Math.hypot(j.centerX - nearestFireCity.x, j.centerY - nearestFireCity.y) < 2200 &&
+      j.connections.length >= 1,
+  );
+  const fireRouted =
+    fireLane && fireJunction && nearestFireCity
+      ? chooseEmergencyRoutingConnection({
+          junction: fireJunction,
+          lane: fireLane,
+          laneById: gReal26.laneById,
+          targetStation: nearestFireCity,
+          isHeavy: fireSpec.heavy,
+        })
+      : null;
+  const audioEngSrc = fs.readFileSync('src/systems/AudioEngine.ts', 'utf8');
+  const fireWiredInRuntime =
+    trafficSysSrc.includes("kind === 'fire_truck'") &&
+    trafficSysSrc.includes('drawFireTruckLivery') &&
+    audioEngSrc.includes("kind === 'fire_truck'");
+
+  check(
+    'TrafficMath & TrafficSystem: Portuguese fire trucks have dedicated WebP sprite, fire_station bays, patrol limits & urgent station return',
+    Boolean(
+      fireSpec?.spriteKey === 'traffic_fire_truck' &&
+        fireSpec.emergencyCapable &&
+        fireSpec.heavy &&
+        fireSpriteOnDisk &&
+        fireStations.length >= 2 &&
+        fireBays.length >= 2 &&
+        nearestFireCity?.kind === 'fire_station' &&
+        nearestFireCity.distToStationByLane.size >= 15 &&
+        fireInCity &&
+        fireInDowntown &&
+        !fireInHarbor &&
+        !fireInQuarry &&
+        fireRouted !== null &&
+        fireWiredInRuntime,
+    ),
+    `sprite=${fireSpriteOnDisk}, stations=${fireStations.length}, bays=${fireBays.length}, lanes=${nearestFireCity?.distToStationByLane.size}, city=${fireInCity}, dt=${fireInDowntown}, harbor=${fireInHarbor}, quarry=${fireInQuarry}, routed=${fireRouted?.direction}`,
+  );
 }
 
 console.log(`\nCore systems suite finished: ${passed} passed, ${failures} failed.`);

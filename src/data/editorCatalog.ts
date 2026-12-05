@@ -327,6 +327,7 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'sign', w: 22, h: 22, variant: 'one_way', label: 'Sentido Único' }, icon: MoveUp },
       { spec: { type: 'sign', w: 22, h: 22, variant: 'no_entry', label: 'Sentido Proibido' }, icon: CircleMinus },
       { spec: { type: 'sign', w: 22, h: 22, variant: 'no_trucks', label: 'Proibido Pesados' }, icon: CircleOff },
+      { spec: { type: 'sign', w: 22, h: 22, variant: 'trucks_only', label: 'Apenas Pesados' }, icon: Truck },
       { spec: { type: 'sign', w: 22, h: 22, variant: 'no_parking', label: 'Proibido Estacionar' }, icon: Ban },
       { spec: { type: 'sign', w: 22, h: 22, variant: 'speed_30', label: 'Limite 30' }, icon: Gauge },
       { spec: { type: 'sign', w: 22, h: 22, variant: 'speed', label: 'Limite 50' }, icon: Gauge },

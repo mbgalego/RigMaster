@@ -17,7 +17,8 @@ export type TrafficVehicleKind =
   | 'van_delivery'
   | 'truck_rigid'
   | 'police'
-  | 'ambulance';
+  | 'ambulance'
+  | 'fire_truck';
 
 export interface TrafficVehicleSpec {
   kind: TrafficVehicleKind;
@@ -119,6 +120,20 @@ export const TRAFFIC_VEHICLE_SPECS: Record<TrafficVehicleKind, TrafficVehicleSpe
     heavy: false,
     emergencyCapable: true,
   },
+  fire_truck: {
+    kind: 'fire_truck',
+    spriteKey: 'traffic_fire_truck',
+    width: 34,
+    length: 84,
+    cruiseSpeed: 108,
+    emergencySpeed: 164,
+    accel: 68,
+    emergencyAccel: 118,
+    decel: 175,
+    hornKind: 'truck',
+    heavy: true,
+    emergencyCapable: true,
+  },
 };
 
 export const CIVILIAN_CAR_TINTS: readonly number[] = [
@@ -194,7 +209,26 @@ export type LaneControlKind =
   | 'traffic_light'
   | 'stop'
   | 'yield'
+  | 'priority_road'
+  | 'roundabout_sign'
+  | 'mandatory_straight'
+  | 'mandatory_right'
+  | 'mandatory_left'
+  | 'keep_right'
+  | 'no_entry'
+  | 'no_trucks'
+  | 'trucks_only'
   | 'speed_30'
+  | 'speed_50'
+  | 'speed_80'
+  | 'speed_120'
+  | 'parking'
+  | 'pedestrian'
+  | 'danger_roundabout'
+  | 'danger_curve'
+  | 'danger_work'
+  | 'steep_uphill'
+  | 'steep_downhill'
   | 'crosswalk'
   | 'roundabout';
 
@@ -207,9 +241,17 @@ export interface LaneControlPoint {
   group?: 0 | 1; // for traffic_light
   zoneLength: number; // e.g. 280 px for speed_30, 80 px for crosswalk
   speedLimitPxS?: number;
+  heavySpeedLimitPxS?: number;
+  lateralOffsetPx?: number;
 }
 
-export type JunctionControlKind = 'traffic_light' | 'stop' | 'yield' | 'uncontrolled';
+export type JunctionControlKind =
+  | 'traffic_light'
+  | 'stop'
+  | 'yield'
+  | 'roundabout'
+  | 'priority_road'
+  | 'uncontrolled';
 
 export interface JunctionGroup {
   id: string;
@@ -227,6 +269,10 @@ export interface JunctionGroup {
   controlKind: JunctionControlKind;
   /** Associated traffic light phase group when controlKind === 'traffic_light'. */
   lightGroup?: 0 | 1;
+  /** Mandatory turn enforced by signage ahead of this junction (if any). */
+  mandatoryTurn?: TurnDirection | null;
+  /** Keep-right signage active ahead of this junction (avoids left turns when alternatives exist). */
+  keepRight?: boolean;
   /** Station s where a yielding vehicle waits before entering the conflict zone. */
   yieldLineS: number;
   /** All legal turn/continuation connections departing from this junction. */
@@ -260,6 +306,7 @@ export type TrafficResourceKind =
   | 'supermarket_parking'
   | 'hospital_parking'
   | 'police_parking'
+  | 'fire_station_parking'
   | 'civic_parking'
   | 'public_parking';
 
@@ -283,7 +330,9 @@ export interface TrafficResourceSpot {
   /** Allowed vehicle filters. */
   heavyOnly: boolean;
   lightOnly: boolean;
-  preferredKind?: 'police' | 'ambulance';
+  preferredKind?: 'police' | 'ambulance' | 'fire_truck';
+  /** Boosted pull-in likelihood when near an explicit Parking (P) sign. */
+  hasParkingSignBoost?: boolean;
   /** Nearest ground road lane to branch from & rejoin. */
   attachLaneId: string;
   attachS: number;
@@ -298,11 +347,29 @@ export interface TrafficIntersectionHint {
   layer: 0 | 1;
 }
 
+export interface TrafficBuildingPoint {
+  x: number;
+  y: number;
+  variant: string;
+}
+
+export interface TrafficEmergencyStation {
+  id: string;
+  kind: 'hospital' | 'police_station' | 'fire_station';
+  x: number;
+  y: number;
+  /** Shortest road distance (px) along legal lanes from each lane to reach this station. */
+  distToStationByLane: Map<string, number>;
+}
+
 export interface TrafficLaneGraph {
   lanes: TrafficLane[];
   laneById: Map<string, TrafficLane>;
   resources: TrafficResourceSpot[];
   intersections: TrafficIntersectionHint[];
+  buildings: TrafficBuildingPoint[];
+  emergencyStations: TrafficEmergencyStation[];
+  noParkingZones: Array<{ x: number; y: number }>;
 }
 
 export interface PlayerRigSegment {
@@ -1127,8 +1194,105 @@ export function buildTrafficLaneGraph(
     lane.connections.sort((a, b) => a.fromS - b.fromS);
   }
 
-  // 3. Index traffic lights, STOP/YIELD/speed-30 signs, crosswalks, and roundabouts onto lanes
+  // 3. Index traffic lights, ALL road sign variants, crosswalks, roundabouts, buildings & emergency stations
+  const noParkingZones: Array<{ x: number; y: number }> = [];
+  const parkingSignZones: Array<{ x: number; y: number }> = [];
+  const buildings: TrafficBuildingPoint[] = [];
+  const emergencyStationSeeds: Array<{ id: string; kind: TrafficEmergencyStation['kind']; x: number; y: number }> = [];
+
+  interface SignControlSpec {
+    kind: LaneControlKind;
+    offsetBack: number;
+    zoneLength: number;
+    speedLimitPxS?: number;
+    heavySpeedLimitPxS?: number;
+    lateralOffsetPx?: number;
+  }
+
+  const mapSignVariantToSpec = (variant: string): SignControlSpec | null => {
+    switch (variant) {
+      case 'stop':
+        return { kind: 'stop', offsetBack: 28, zoneLength: 28 };
+      case 'yield':
+        return { kind: 'yield', offsetBack: 28, zoneLength: 28 };
+      case 'priority_road':
+        return { kind: 'priority_road', offsetBack: 32, zoneLength: 320 };
+      case 'roundabout':
+        return { kind: 'roundabout_sign', offsetBack: 32, zoneLength: 150, speedLimitPxS: 66 };
+      case 'mandatory_straight':
+        return { kind: 'mandatory_straight', offsetBack: 32, zoneLength: 85 };
+      case 'mandatory_right':
+        return { kind: 'mandatory_right', offsetBack: 32, zoneLength: 85 };
+      case 'mandatory_left':
+        return { kind: 'mandatory_left', offsetBack: 32, zoneLength: 85 };
+      case 'keep_right':
+        return {
+          kind: 'keep_right',
+          offsetBack: 10,
+          zoneLength: 170,
+          speedLimitPxS: 96,
+          lateralOffsetPx: 10,
+        };
+      case 'no_entry':
+        return { kind: 'no_entry', offsetBack: 24, zoneLength: 70 };
+      case 'no_trucks':
+        return { kind: 'no_trucks', offsetBack: 24, zoneLength: 70 };
+      case 'trucks_only':
+        return { kind: 'trucks_only', offsetBack: 24, zoneLength: 70 };
+      case 'speed_30':
+        return { kind: 'speed_30', offsetBack: 0, zoneLength: 320, speedLimitPxS: 68 };
+      case 'speed':
+        return { kind: 'speed_50', offsetBack: 0, zoneLength: 320, speedLimitPxS: 104 };
+      case 'speed_80':
+        return { kind: 'speed_80', offsetBack: 0, zoneLength: 360, speedLimitPxS: 148 };
+      case 'speed_120':
+        return { kind: 'speed_120', offsetBack: 0, zoneLength: 420, speedLimitPxS: 205 };
+      case 'parking':
+        return { kind: 'parking', offsetBack: 0, zoneLength: 220, speedLimitPxS: 92 };
+      case 'pedestrian':
+        return { kind: 'pedestrian', offsetBack: 24, zoneLength: 140, speedLimitPxS: 72 };
+      case 'danger_roundabout':
+        return { kind: 'danger_roundabout', offsetBack: 24, zoneLength: 150, speedLimitPxS: 78 };
+      case 'danger_curve':
+        return {
+          kind: 'danger_curve',
+          offsetBack: 10,
+          zoneLength: 200,
+          speedLimitPxS: 80,
+          heavySpeedLimitPxS: 68,
+        };
+      case 'danger_work':
+        return { kind: 'danger_work', offsetBack: 10, zoneLength: 240, speedLimitPxS: 62 };
+      case 'steep_uphill':
+        return {
+          kind: 'steep_uphill',
+          offsetBack: 0,
+          zoneLength: 260,
+          speedLimitPxS: 94,
+          heavySpeedLimitPxS: 68,
+        };
+      case 'steep_downhill':
+        return {
+          kind: 'steep_downhill',
+          offsetBack: 0,
+          zoneLength: 260,
+          speedLimitPxS: 88,
+          heavySpeedLimitPxS: 64,
+        };
+      default:
+        return null;
+    }
+  };
+
   for (const o of worldObjects) {
+    if (o.type === 'building') {
+      const bv = String(o.variant ?? o.params?.variant ?? 'commercial');
+      buildings.push({ x: o.x, y: o.y, variant: bv });
+      if (bv === 'hospital' || bv === 'police_station' || bv === 'fire_station') {
+        emergencyStationSeeds.push({ id: o.id, kind: bv, x: o.x, y: o.y });
+      }
+    }
+
     if (o.type === 'traffic_light') {
       const group: 0 | 1 = o.params?.group === 1 ? 1 : 0;
       const approach = computeControlApproachTangent(o);
@@ -1178,9 +1342,61 @@ export function buildTrafficLaneGraph(
       }
     } else if (o.type === 'sign') {
       const variant = String(o.variant ?? o.params?.variant ?? '');
-      if (variant !== 'stop' && variant !== 'yield' && variant !== 'speed_30') continue;
+      if (variant === 'no_parking') {
+        noParkingZones.push({ x: o.x, y: o.y });
+        continue;
+      }
+      if (variant === 'parking') {
+        parkingSignZones.push({ x: o.x, y: o.y });
+      }
 
       const approach = computeControlApproachTangent(o);
+
+      // `one_way` sign enforces one-way travel along the signed lane and adds `no_entry` to any opposing lane on that road
+      if (variant === 'one_way') {
+        for (const lane of lanes) {
+          if (lane.layer !== 0 || lane.oneWay) continue;
+          if (
+            o.x < lane.minX - 110 ||
+            o.x > lane.maxX + 110 ||
+            o.y < lane.minY - 110 ||
+            o.y > lane.maxY + 110
+          ) {
+            continue;
+          }
+          const proj = projectPointOntoLane(lane, o.x, o.y);
+          if (proj.dist > Math.max(85, lane.points[0].w * 0.85)) continue;
+          if (approach) {
+            const dot = proj.tx * approach.tx + proj.ty * approach.ty;
+            if (dot < 0.45) continue;
+          } else {
+            const rx = -proj.ty;
+            const ry = proj.tx;
+            const sideDot = (o.x - proj.x) * rx + (o.y - proj.y) * ry;
+            if (sideDot < -12) continue;
+          }
+          // Block all opposing-direction lanes on this road segment
+          for (const opp of lanes) {
+            if (opp.roadId !== lane.roadId || opp.dir === lane.dir || opp.layer !== 0) continue;
+            const oppProj = projectPointOntoLane(opp, o.x, o.y);
+            const ctrlS = Math.max(10, oppProj.s - 20);
+            const pt = sampleLaneAtS(opp, ctrlS);
+            opp.controls.push({
+              id: `${o.id}:one_way_block:${opp.id}`,
+              kind: 'no_entry',
+              s: ctrlS,
+              x: pt.x,
+              y: pt.y,
+              zoneLength: 70,
+            });
+          }
+        }
+        continue;
+      }
+
+      const spec = mapSignVariantToSpec(variant);
+      if (!spec) continue;
+
       for (const lane of lanes) {
         if (lane.layer !== 0) continue;
         if (
@@ -1197,24 +1413,26 @@ export function buildTrafficLaneGraph(
         if (approach) {
           const dot = proj.tx * approach.tx + proj.ty * approach.ty;
           if (dot < 0.45) continue;
-        } else {
-          // Road signs stand on the right curb of the lane they govern
+        } else if (!lane.oneWay) {
+          // On two-way roads, signs stand on the right curb of the lane they govern
           const rx = -proj.ty;
           const ry = proj.tx;
           const sideDot = (o.x - proj.x) * rx + (o.y - proj.y) * ry;
           if (sideDot < -12) continue;
         }
 
-        const ctrlS = Math.max(10, proj.s - (variant === 'speed_30' ? 0 : 28));
+        const ctrlS = Math.max(10, proj.s - spec.offsetBack);
         const pt = sampleLaneAtS(lane, ctrlS);
         lane.controls.push({
           id: `${o.id}:${lane.id}`,
-          kind: variant,
+          kind: spec.kind,
           s: ctrlS,
           x: pt.x,
           y: pt.y,
-          zoneLength: variant === 'speed_30' ? 320 : 28,
-          speedLimitPxS: variant === 'speed_30' ? 68 : undefined,
+          zoneLength: spec.zoneLength,
+          speedLimitPxS: spec.speedLimitPxS,
+          heavySpeedLimitPxS: spec.heavySpeedLimitPxS,
+          lateralOffsetPx: spec.lateralOffsetPx,
         });
       }
     } else if (o.type === 'crosswalk') {
@@ -1338,22 +1556,57 @@ export function buildTrafficLaneGraph(
         }
       }
 
-      // Match governing control point (priority: traffic_light > stop > yield > uncontrolled)
+      // Match governing control point (priority: traffic_light > stop > yield > roundabout > priority_road > uncontrolled)
       let controlKind: JunctionControlKind = 'uncontrolled';
       let lightGroup: 0 | 1 | undefined;
       let yieldLineS = Math.max(0, entryS - 18);
+      let mandatoryTurn: TurnDirection | null = null;
+      let keepRight = false;
+
       const prio = (k: JunctionControlKind): number =>
-        k === 'traffic_light' ? 3 : k === 'stop' ? 2 : k === 'yield' ? 1 : 0;
+        k === 'traffic_light'
+          ? 5
+          : k === 'stop'
+            ? 4
+            : k === 'yield'
+              ? 3
+              : k === 'roundabout'
+                ? 2
+                : k === 'priority_road'
+                  ? 1
+                  : 0;
 
       for (const ctrl of lane.controls) {
-        if (ctrl.kind !== 'traffic_light' && ctrl.kind !== 'stop' && ctrl.kind !== 'yield') {
-          continue;
+        if (ctrl.s >= entryS - 220 && ctrl.s <= maxS + 45) {
+          if (ctrl.kind === 'mandatory_straight') mandatoryTurn = 'straight';
+          else if (ctrl.kind === 'mandatory_right') mandatoryTurn = 'right';
+          else if (ctrl.kind === 'mandatory_left') mandatoryTurn = 'left';
+          else if (ctrl.kind === 'keep_right') keepRight = true;
         }
-        if (ctrl.s >= entryS - 125 && ctrl.s <= maxS + 30) {
-          if (prio(ctrl.kind) > prio(controlKind)) {
-            controlKind = ctrl.kind;
+
+        const mappedKind: JunctionControlKind | null =
+          ctrl.kind === 'traffic_light'
+            ? 'traffic_light'
+            : ctrl.kind === 'stop'
+              ? 'stop'
+              : ctrl.kind === 'yield'
+                ? 'yield'
+                : ctrl.kind === 'roundabout' || ctrl.kind === 'roundabout_sign'
+                  ? 'roundabout'
+                  : ctrl.kind === 'priority_road'
+                    ? 'priority_road'
+                    : null;
+        if (!mappedKind) continue;
+
+        if (ctrl.s >= entryS - 220 && ctrl.s <= maxS + 40) {
+          if (prio(mappedKind) > prio(controlKind)) {
+            controlKind = mappedKind;
             lightGroup = ctrl.group;
-            yieldLineS = ctrl.s;
+            if (mappedKind === 'traffic_light' || mappedKind === 'stop' || mappedKind === 'yield') {
+              yieldLineS = ctrl.s;
+            } else if (mappedKind === 'roundabout' && ctrl.s >= entryS - 85) {
+              yieldLineS = ctrl.s;
+            }
           }
         }
       }
@@ -1370,6 +1623,8 @@ export function buildTrafficLaneGraph(
         canContinueStraight,
         controlKind,
         lightGroup,
+        mandatoryTurn,
+        keepRight,
         yieldLineS,
         connections: conns,
       };
@@ -1396,14 +1651,114 @@ export function buildTrafficLaneGraph(
     lane.junctions.sort((a, b) => a.entryS - b.entryS);
   }
 
-  // 4. Extract world resource spots (gas stations, supermarkets, civic/public parking)
-  const resources = extractTrafficResources(worldObjects, lanes);
+  // 4. Extract world resource spots (filtering out curb/lot bays near no_parking signs & boosting near parking signs)
+  const rawResources = extractTrafficResources(worldObjects, lanes);
+  const resources: TrafficResourceSpot[] = [];
+  for (const spot of rawResources) {
+    // Gas station fuel pumps & dedicated emergency bays are never blocked by street no_parking signs
+    if (spot.kind !== 'gas_station' && !spot.preferredKind) {
+      const blockedByNoPark = noParkingZones.some(
+        (z) => distSq(spot.stopX, spot.stopY, z.x, z.y) <= 175 * 175,
+      );
+      if (blockedByNoPark) continue;
+    }
+    if (spot.kind !== 'gas_station') {
+      const nearParkingSign = parkingSignZones.some(
+        (z) => distSq(spot.stopX, spot.stopY, z.x, z.y) <= 260 * 260,
+      );
+      if (nearParkingSign) {
+        spot.hasParkingSignBoost = true;
+      }
+    }
+    resources.push(spot);
+  }
+
+  // 5. Build reverse adjacency graph & precompute shortest road distances to every Hospital & Police Station
+  const incomingByLaneId = new Map<string, LaneConnection[]>();
+  for (const lane of lanes) {
+    for (const conn of lane.connections) {
+      // Skip connections that enter lanes forbidden to light emergency units (no_entry / trucks_only)
+      const destLane = laneById.get(conn.toLaneId);
+      if (destLane && isConnectionForbiddenBySigns(conn, laneById, false)) {
+        continue;
+      }
+      let arr = incomingByLaneId.get(conn.toLaneId);
+      if (!arr) {
+        arr = [];
+        incomingByLaneId.set(conn.toLaneId, arr);
+      }
+      arr.push(conn);
+    }
+  }
+
+  const emergencyStations: TrafficEmergencyStation[] = emergencyStationSeeds.map((seed) => {
+    const distToStationByLane = new Map<string, number>();
+    const queue: Array<{ laneId: string; dist: number }> = [];
+
+    for (const lane of lanes) {
+      if (lane.layer !== 0) continue;
+      if (
+        seed.x < lane.minX - 500 ||
+        seed.x > lane.maxX + 500 ||
+        seed.y < lane.minY - 500 ||
+        seed.y > lane.maxY + 500
+      ) {
+        continue;
+      }
+      const proj = projectPointOntoLane(lane, seed.x, seed.y);
+      if (proj.dist <= 480) {
+        const initDist = proj.dist * 0.4 + Math.max(0, proj.s * 0.25);
+        const prev = distToStationByLane.get(lane.id);
+        if (prev === undefined || initDist < prev) {
+          distToStationByLane.set(lane.id, initDist);
+          queue.push({ laneId: lane.id, dist: initDist });
+        }
+      }
+    }
+
+    // Reverse Dijkstra across ground/bridge connections back from station lanes
+    while (queue.length > 0) {
+      let bestIdx = 0;
+      for (let q = 1; q < queue.length; q++) {
+        if (queue[q].dist < queue[bestIdx].dist) bestIdx = q;
+      }
+      const cur = queue.splice(bestIdx, 1)[0];
+      const recorded = distToStationByLane.get(cur.laneId);
+      if (recorded === undefined || cur.dist > recorded + 0.01) continue;
+
+      const incoming = incomingByLaneId.get(cur.laneId);
+      if (!incoming) continue;
+      const destLane = laneById.get(cur.laneId);
+      const destTailPenalty = destLane ? Math.max(0, (destLane.totalLength - 120) * 0.08) : 0;
+
+      for (const conn of incoming) {
+        const edgeCost = conn.arcLength + Math.max(40, conn.fromS * 0.65) + destTailPenalty;
+        const candDist = cur.dist + edgeCost;
+        const prevDist = distToStationByLane.get(conn.fromLaneId);
+        if (prevDist === undefined || candDist < prevDist) {
+          distToStationByLane.set(conn.fromLaneId, candDist);
+          queue.push({ laneId: conn.fromLaneId, dist: candDist });
+        }
+      }
+    }
+
+    return {
+      id: seed.id,
+      kind: seed.kind,
+      x: seed.x,
+      y: seed.y,
+      distToStationByLane,
+    };
+  });
 
   return {
     lanes,
     laneById,
     resources,
     intersections,
+    buildings,
+    emergencyStations,
+    noParkingZones,
   };
 }
 
@@ -1566,6 +1921,8 @@ function extractBuildingParkingSpots(
     front = 94 + (hasParking ? 68 : 0);
   } else if (v === 'hospital') {
     front = 98 + (hasParking ? 82 : 0);
+  } else if (v === 'fire_station') {
+    front = 96 + (hasParking ? 68 : 0);
   } else if (v === 'hypermarket') {
     front = 188;
     side = 16;
@@ -1717,6 +2074,36 @@ function extractBuildingParkingSpots(
     }
     if (hasParking) {
       addParkingRowEmptyStalls(fullLeft, frontY + 98, fullW, 66, 16, 67, true, 'hospital_parking');
+    }
+  } else if (v === 'fire_station') {
+    // Dedicated fire-engine emergency bay on the 3-bay front concrete apron
+    const bayStop = toWorld(0, frontY + 48);
+    const bayEntry = toWorld(0, frontY + 96);
+    const attach = findNearestGroundLane(lanes, bayEntry.x, bayEntry.y, 440);
+    if (attach) {
+      spots.push({
+        id: `firebay:${o.id}`,
+        objectId: o.id,
+        kind: 'fire_station_parking',
+        entryX: bayEntry.x,
+        entryY: bayEntry.y,
+        stopX: bayStop.x,
+        stopY: bayStop.y,
+        stopAngle: noseAngle,
+        exitX: bayEntry.x,
+        exitY: bayEntry.y,
+        driveThrough: false,
+        heavyOnly: true,
+        lightOnly: false,
+        preferredKind: 'fire_truck',
+        attachLaneId: attach.lane.id,
+        attachS: attach.s,
+        rejoinLaneId: attach.lane.id,
+        rejoinS: Math.min(attach.lane.totalLength - 10, attach.s + 28),
+      });
+    }
+    if (hasParking) {
+      addParkingRowEmptyStalls(fullLeft, frontY + 96, fullW, 56, 12, 41, false, 'fire_station_parking');
     }
   } else if (v === 'hypermarket') {
     const row1Top = frontY + 26;
@@ -2065,12 +2452,74 @@ export function evaluateWideTurnYield(
 // Traffic Signal & Sign Obedience Helper (Pure & Unit-Testable)
 // ----------------------------------------------------------------------------
 
+export function isControlBlockingVehicle(kind: LaneControlKind, isHeavy: boolean): boolean {
+  if (kind === 'no_entry') return true;
+  if (kind === 'no_trucks' && isHeavy) return true;
+  if (kind === 'trucks_only' && !isHeavy) return true;
+  return false;
+}
+
+export function isConnectionForbiddenBySigns(
+  conn: LaneConnection,
+  laneById: ReadonlyMap<string, TrafficLane>,
+  isHeavy: boolean,
+): boolean {
+  const dest = laneById.get(conn.toLaneId);
+  if (!dest) return false;
+  for (const ctrl of dest.controls) {
+    if (!isControlBlockingVehicle(ctrl.kind, isHeavy)) continue;
+    if (ctrl.s >= conn.toS - 55 && ctrl.s <= conn.toS + 300) {
+      return true;
+    }
+    if (ctrl.kind === 'no_entry' && ctrl.s > conn.toS + 300 && ctrl.s <= conn.toS + 750) {
+      const hasEarlierExit = dest.junctions.some(
+        (j) => !j.isEndOfLane && j.entryS > conn.toS + 30 && j.entryS < ctrl.s - 20,
+      );
+      if (!hasEarlierExit) return true;
+    }
+  }
+  return false;
+}
+
+export function isStraightContinuationForbiddenBySigns(
+  lane: TrafficLane,
+  junction: JunctionGroup,
+  isHeavy: boolean,
+): boolean {
+  for (const ctrl of lane.controls) {
+    if (!isControlBlockingVehicle(ctrl.kind, isHeavy)) continue;
+    if (ctrl.s >= junction.entryS - 12 && ctrl.s <= junction.entryS + 300) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasBlockingSignAheadOnLane(
+  lane: TrafficLane,
+  s: number,
+  isHeavy: boolean,
+  lookaheadPx: number = 280,
+): boolean {
+  for (const ctrl of lane.controls) {
+    if (!isControlBlockingVehicle(ctrl.kind, isHeavy)) continue;
+    if (ctrl.s >= s - 24 && ctrl.s <= s + lookaheadPx) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface TrafficControlEvalInput {
   lane: TrafficLane;
   currentS: number;
   currentSpeed: number;
   halfLength: number;
   emergencyActive: boolean;
+  /** Whether this vehicle is heavy (uses trucks_only, blocked by no_trucks). */
+  isHeavy?: boolean;
+  /** Vehicle cruise speed cap when an explicit speed sign allows faster flow than street default. */
+  cruiseSpeedPxS?: number;
   /** ID of STOP sign the vehicle has already completed a full stop for. */
   clearedStopId: string | null;
   getLightState: (group: 0 | 1) => 'green' | 'yellow' | 'red';
@@ -2080,32 +2529,86 @@ export interface TrafficControlEvalResult {
   targetSpeedPxS: number;
   mustStopAtDistPx: number | null;
   activeStopSignId: string | null;
-  reason: 'clear' | 'red_light' | 'stop_sign' | 'yield_sign' | 'speed_zone' | 'emergency_caution';
+  keepRightOffsetPx: number;
+  reason:
+    | 'clear'
+    | 'red_light'
+    | 'stop_sign'
+    | 'yield_sign'
+    | 'speed_zone'
+    | 'forbidden_sign'
+    | 'emergency_caution';
 }
 
 /**
- * Evaluates upcoming traffic lights, STOP/YIELD/speed_30 signs, crosswalks,
+ * Evaluates upcoming traffic lights, ALL road sign variants, crosswalks,
  * and roundabouts along the vehicle's current lane.
  */
 export function evaluateTrafficControls(input: TrafficControlEvalInput): TrafficControlEvalResult {
-  const { lane, currentS, currentSpeed, halfLength, emergencyActive, clearedStopId, getLightState } = input;
-  let targetSpeedPxS = lane.speedLimitPxS;
+  const {
+    lane,
+    currentS,
+    currentSpeed,
+    halfLength,
+    emergencyActive,
+    clearedStopId,
+    getLightState,
+  } = input;
+  const isHeavy = input.isHeavy === true;
+  let explicitSpeedSignPxS: number | null = null;
+  let cautionSpeedCapPxS: number | null = null;
   let mustStopAtDistPx: number | null = null;
   let activeStopSignId: string | null = null;
+  let keepRightOffsetPx = 0;
   let reason: TrafficControlEvalResult['reason'] = 'clear';
 
+  const isSpeedSignZone = (kind: LaneControlKind): boolean =>
+    kind === 'speed_30' || kind === 'speed_50' || kind === 'speed_80' || kind === 'speed_120';
+
+  const isCautionZone = (kind: LaneControlKind): boolean =>
+    kind === 'crosswalk' ||
+    kind === 'roundabout' ||
+    kind === 'roundabout_sign' ||
+    kind === 'pedestrian' ||
+    kind === 'parking' ||
+    kind === 'keep_right' ||
+    kind === 'danger_roundabout' ||
+    kind === 'danger_curve' ||
+    kind === 'danger_work' ||
+    kind === 'steep_uphill' ||
+    kind === 'steep_downhill';
+
   for (const ctrl of lane.controls) {
-    // Active zone check (speed_30, crosswalk, roundabout)
+    // 1. Explicit speed limit sign zone (30 / 50 / 80 / 120)
     if (
-      (ctrl.kind === 'speed_30' || ctrl.kind === 'crosswalk' || ctrl.kind === 'roundabout') &&
+      isSpeedSignZone(ctrl.kind) &&
       currentS >= ctrl.s - 95 &&
       currentS <= ctrl.s + ctrl.zoneLength
     ) {
-      const cap = ctrl.speedLimitPxS ?? 76;
-      const effectiveCap = emergencyActive ? Math.max(cap * 1.45, 118) : cap;
-      if (effectiveCap < targetSpeedPxS) {
-        targetSpeedPxS = effectiveCap;
-        if (reason === 'clear') reason = 'speed_zone';
+      const signCap = ctrl.speedLimitPxS ?? 104;
+      const effectiveSign = emergencyActive ? Math.max(signCap * 1.3, 128) : signCap;
+      if (explicitSpeedSignPxS === null || effectiveSign < explicitSpeedSignPxS) {
+        explicitSpeedSignPxS = effectiveSign;
+      }
+      continue;
+    }
+
+    // 2. Caution / hazard / slope / keep-right / crosswalk / roundabout zones
+    if (
+      isCautionZone(ctrl.kind) &&
+      currentS >= ctrl.s - 95 &&
+      currentS <= ctrl.s + ctrl.zoneLength
+    ) {
+      if (ctrl.kind === 'keep_right' && ctrl.lateralOffsetPx) {
+        keepRightOffsetPx = Math.max(keepRightOffsetPx, ctrl.lateralOffsetPx);
+      }
+      const rawCap =
+        isHeavy && ctrl.heavySpeedLimitPxS !== undefined
+          ? ctrl.heavySpeedLimitPxS
+          : (ctrl.speedLimitPxS ?? 76);
+      const effectiveCap = emergencyActive ? Math.max(rawCap * 1.4, 118) : rawCap;
+      if (cautionSpeedCapPxS === null || effectiveCap < cautionSpeedCapPxS) {
+        cautionSpeedCapPxS = effectiveCap;
       }
       continue;
     }
@@ -2114,6 +2617,17 @@ export function evaluateTrafficControls(input: TrafficControlEvalInput): Traffic
     // Once front bumper crosses 6px past the stop bar, always let vehicle finish clearing the junction
     if (distToLine < -6 || distToLine > 250) continue;
 
+    // 3. Prohibitive / regulatory access signs (`no_entry`, `no_trucks`, `trucks_only`)
+    if (isControlBlockingVehicle(ctrl.kind, isHeavy)) {
+      const stopDist = Math.max(0, distToLine);
+      if (mustStopAtDistPx === null || stopDist < mustStopAtDistPx) {
+        mustStopAtDistPx = stopDist;
+        reason = 'forbidden_sign';
+      }
+      continue;
+    }
+
+    // 4. Signalized intersections & regulatory priority signs
     if (ctrl.kind === 'traffic_light') {
       const phase = getLightState(ctrl.group ?? 0);
       if (phase === 'green') continue;
@@ -2121,8 +2635,8 @@ export function evaluateTrafficControls(input: TrafficControlEvalInput): Traffic
       if (emergencyActive) {
         // Emergency vehicles with siren & strobes slow cautiously through red lights
         const cautionCap = 72;
-        if (cautionCap < targetSpeedPxS) {
-          targetSpeedPxS = cautionCap;
+        if (cautionSpeedCapPxS === null || cautionCap < cautionSpeedCapPxS) {
+          cautionSpeedCapPxS = cautionCap;
           reason = 'emergency_caution';
         }
         continue;
@@ -2142,8 +2656,8 @@ export function evaluateTrafficControls(input: TrafficControlEvalInput): Traffic
       if (clearedStopId === ctrl.id) continue;
       if (emergencyActive) {
         const cautionCap = 76;
-        if (cautionCap < targetSpeedPxS) {
-          targetSpeedPxS = cautionCap;
+        if (cautionSpeedCapPxS === null || cautionCap < cautionSpeedCapPxS) {
+          cautionSpeedCapPxS = cautionCap;
           reason = 'emergency_caution';
         }
         continue;
@@ -2156,17 +2670,36 @@ export function evaluateTrafficControls(input: TrafficControlEvalInput): Traffic
       }
     } else if (ctrl.kind === 'yield') {
       const cap = emergencyActive ? 108 : 54;
-      if (distToLine < 140 && cap < targetSpeedPxS) {
-        targetSpeedPxS = cap;
+      if (distToLine < 140 && (cautionSpeedCapPxS === null || cap < cautionSpeedCapPxS)) {
+        cautionSpeedCapPxS = cap;
         if (reason === 'clear') reason = 'yield_sign';
       }
     }
+  }
+
+  let targetSpeedPxS = lane.speedLimitPxS;
+  if (explicitSpeedSignPxS !== null) {
+    // Allow explicit higher speed limit signs on paved roads (capped by vehicle cruise ability), never overriding snow/ice/dirt safety
+    const canRaiseLimit = lane.surface === 'asphalt' || lane.surface === 'cobble';
+    const maxVehicle = input.cruiseSpeedPxS ?? explicitSpeedSignPxS;
+    if (canRaiseLimit && explicitSpeedSignPxS > lane.speedLimitPxS) {
+      targetSpeedPxS = Math.min(explicitSpeedSignPxS, maxVehicle);
+    } else if (explicitSpeedSignPxS < targetSpeedPxS) {
+      targetSpeedPxS = explicitSpeedSignPxS;
+      if (reason === 'clear') reason = 'speed_zone';
+    }
+  }
+
+  if (cautionSpeedCapPxS !== null && cautionSpeedCapPxS < targetSpeedPxS) {
+    targetSpeedPxS = cautionSpeedCapPxS;
+    if (reason === 'clear') reason = 'speed_zone';
   }
 
   return {
     targetSpeedPxS,
     mustStopAtDistPx,
     activeStopSignId,
+    keepRightOffsetPx,
     reason,
   };
 }
@@ -2349,6 +2882,9 @@ export interface JunctionManeuverInput {
   junction: JunctionGroup;
   isHeavy: boolean;
   emergencyActive: boolean;
+  /** Optional current lane & graph lookup to enforce downstream no_entry / no_trucks / trucks_only signs. */
+  lane?: TrafficLane;
+  laneById?: ReadonlyMap<string, TrafficLane>;
   /** Optional deterministic RNG in [0, 1) for unit testing (defaults to Math.random). */
   rng?: () => number;
 }
@@ -2360,25 +2896,72 @@ export interface JunctionManeuverDecision {
   connection: LaneConnection | null;
 }
 
+/** Filters a JunctionGroup's straight & turning exits to obey prohibitive/mandatory/keep-right signs. */
+export function filterJunctionForSigns(
+  junction: JunctionGroup,
+  isHeavy: boolean,
+  lane?: TrafficLane,
+  laneById?: ReadonlyMap<string, TrafficLane>,
+): {
+  canContinueStraight: boolean;
+  connections: LaneConnection[];
+} {
+  let straightAllowed = junction.canContinueStraight;
+  if (straightAllowed && lane && isStraightContinuationForbiddenBySigns(lane, junction, isHeavy)) {
+    straightAllowed = false;
+  }
+
+  let validConns = laneById
+    ? junction.connections.filter((c) => !isConnectionForbiddenBySigns(c, laneById, isHeavy))
+    : [...junction.connections];
+
+  // Enforce mandatory turn / straight arrows (`mandatory_straight`, `mandatory_right`, `mandatory_left`)
+  const mTurn = junction.mandatoryTurn;
+  if (mTurn) {
+    if (mTurn === 'straight') {
+      const straightOnly = validConns.filter((c) => c.turn === 'straight');
+      if (straightAllowed || straightOnly.length > 0) {
+        return { canContinueStraight: straightAllowed, connections: straightOnly };
+      }
+    } else {
+      const matchingConns = validConns.filter((c) => c.turn === mTurn);
+      if (matchingConns.length > 0) {
+        return { canContinueStraight: false, connections: matchingConns };
+      }
+    }
+  }
+
+  // Enforce `keep_right` (disallows left turns when straight or right options exist)
+  if (junction.keepRight) {
+    const nonLeftConns = validConns.filter((c) => c.turn !== 'left');
+    if (straightAllowed || nonLeftConns.length > 0) {
+      validConns = nonLeftConns;
+    }
+  }
+
+  return { canContinueStraight: straightAllowed, connections: validConns };
+}
+
 /**
  * Decides ONCE per intersection which legal direction a vehicle will take
- * (straight, left, or right), respecting one-way streets and lane topology
- * with balanced weights and zero bias toward right turns.
+ * (straight, left, or right), respecting one-way streets, ALL road signs,
+ * and lane topology with balanced weights.
  */
 export function chooseJunctionManeuver(
   input: JunctionManeuverInput,
 ): JunctionManeuverDecision {
-  const { junction, isHeavy, emergencyActive } = input;
+  const { junction, isHeavy, emergencyActive, lane, laneById } = input;
   const rng = input.rng ?? Math.random;
 
-  const straightConns = junction.connections.filter((c) => c.turn === 'straight');
-  const leftConns = junction.connections.filter((c) => c.turn === 'left');
-  const rightConns = junction.connections.filter((c) => c.turn === 'right');
+  const filtered = filterJunctionForSigns(junction, isHeavy, lane, laneById);
+  const straightConns = filtered.connections.filter((c) => c.turn === 'straight');
+  const leftConns = filtered.connections.filter((c) => c.turn === 'left');
+  const rightConns = filtered.connections.filter((c) => c.turn === 'right');
 
   const options: Array<{ dir: TurnDirection; weight: number; conns: Array<LaneConnection | null> }> = [];
 
   // Straight option: either staying on the current lane (mid-road) or taking an explicit straight end connection
-  if (junction.canContinueStraight) {
+  if (filtered.canContinueStraight) {
     const w = emergencyActive ? 55 : isHeavy ? 52 : 44;
     options.push({ dir: 'straight', weight: w, conns: [null] });
   } else if (straightConns.length > 0) {
@@ -2578,7 +3161,7 @@ export function evaluateIntersectionRightOfWay(
       }
     }
 
-    // 5. STOP / YIELD signs: yield to priority cross-traffic before entering
+    // 5. STOP / YIELD / Roundabout priority rules: yield to cross-traffic or circulating roundabout vehicles
     if (junction.controlKind === 'stop' || junction.controlKind === 'yield') {
       const isCrossTraffic = Math.abs(headingDot) < 0.55;
       if (isCrossTraffic && distToCenter < 225 && (approachDot > 0.28 || distToCenter < junction.radius) && movingOrNear) {
@@ -2591,9 +3174,24 @@ export function evaluateIntersectionRightOfWay(
           continue;
         }
       }
+    } else if (junction.controlKind === 'roundabout') {
+      // European roundabout rule: entering traffic yields to vehicles circulating from the LEFT inside the roundabout
+      const isCrossOrCirculating = Math.abs(headingDot) < 0.65;
+      const fromLeft = posRight < -10;
+      if (
+        isCrossOrCirculating &&
+        fromLeft &&
+        distToCenter < Math.max(195, junction.radius * 1.3) &&
+        (approachDot > 0.2 || distToCenter < junction.radius) &&
+        movingOrNear
+      ) {
+        setYield('yield_cross_traffic');
+        continue;
+      }
     }
 
     // 6. Uncontrolled intersection: Right-Hand Priority ("Prioridade à Direita")
+    //    Skipped completely when `priority_road` sign grants our approach priority!
     if (junction.controlKind === 'uncontrolled') {
       const isFromRight = posRight > 16 && Math.abs(headingDot) < 0.55;
       if (isFromRight && distToCenter < 190 && approachDot > 0.3 && movingOrNear) {
@@ -2663,6 +3261,194 @@ export interface TrafficTimeDensityProfile {
   biome: TrafficBiomeKind;
   /** Semantic time-of-day traffic regime. */
   periodTag: TrafficTimePeriodTag;
+  /** Local building count (within BUILDING_DENSITY_RADIUS_PX) used to thin remote areas. */
+  buildingCount?: number;
+  /** Building density multiplier in [0.16, 1.0]. */
+  buildingDensityFactor?: number;
+}
+
+export const BUILDING_DENSITY_RADIUS_PX = 1800;
+export const EMERGENCY_PATROL_RADIUS_PX = 2700;
+export const EMERGENCY_STATION_ARRIVAL_RADIUS_PX = 240;
+
+export function countBuildingsNear(
+  x: number,
+  y: number,
+  buildings: ReadonlyArray<{ x: number; y: number }>,
+  radiusPx: number = BUILDING_DENSITY_RADIUS_PX,
+): number {
+  const r2 = radiusPx * radiusPx;
+  let count = 0;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    const dx = b.x - x;
+    const dy = b.y - y;
+    if (dx * dx + dy * dy <= r2) count++;
+  }
+  return count;
+}
+
+/**
+ * Smooth scaling factor from local building density:
+ *  - 0 buildings (isolated highways / quarry / forest): 0.16
+ *  - 1..3 buildings (small villages / islands): 0.26..0.42
+ *  - 4..11 buildings (suburban districts): 0.50..0.92
+ *  - 12+ buildings (dense city cores): 1.0
+ */
+export function computeBuildingDensityFactor(buildingCount: number): number {
+  const n = Math.max(0, buildingCount);
+  if (n === 0) return 0.16;
+  if (n <= 3) return Number((0.26 + (n - 1) * 0.08).toFixed(3));
+  if (n < 12) return Number((0.5 + ((n - 4) / 7) * 0.42).toFixed(3));
+  return 1;
+}
+
+function emergencyUnitToStationKind(
+  vehicleKind: 'police' | 'ambulance' | 'fire_truck',
+): TrafficEmergencyStation['kind'] {
+  if (vehicleKind === 'ambulance') return 'hospital';
+  if (vehicleKind === 'fire_truck') return 'fire_station';
+  return 'police_station';
+}
+
+export function getNearestEmergencyStation(
+  stations: ReadonlyArray<TrafficEmergencyStation>,
+  vehicleKind: 'police' | 'ambulance' | 'fire_truck',
+  x: number,
+  y: number,
+): TrafficEmergencyStation | null {
+  if (stations.length === 0) return null;
+  const preferredKind = emergencyUnitToStationKind(vehicleKind);
+  const matching = stations.filter((s) => s.kind === preferredKind);
+  const pool = matching.length > 0 ? matching : stations;
+
+  let best: TrafficEmergencyStation | null = null;
+  let bestD2 = Infinity;
+  for (const s of pool) {
+    const d2 = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = s;
+    }
+  }
+  return best;
+}
+
+export function isWithinEmergencyPatrolZone(
+  stations: ReadonlyArray<TrafficEmergencyStation>,
+  vehicleKind: 'police' | 'ambulance' | 'fire_truck',
+  x: number,
+  y: number,
+  radiusPx: number = EMERGENCY_PATROL_RADIUS_PX,
+): boolean {
+  const preferredKind = emergencyUnitToStationKind(vehicleKind);
+  const matching = stations.filter((s) => s.kind === preferredKind);
+  const pool = matching.length > 0 ? matching : stations;
+  const r2 = radiusPx * radiusPx;
+  for (const s of pool) {
+    const d2 = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d2 <= r2) return true;
+  }
+  return false;
+}
+
+/**
+ * Chooses the best legal intersection maneuver for an urgent emergency vehicle
+ * returning to its target Hospital / Police Station using precomputed road-graph
+ * distances (with Euclidean fallback when disconnected).
+ */
+export function chooseEmergencyRoutingConnection(input: {
+  junction: JunctionGroup;
+  lane: TrafficLane;
+  laneById: ReadonlyMap<string, TrafficLane>;
+  targetStation: TrafficEmergencyStation;
+  isHeavy?: boolean;
+}): JunctionManeuverDecision {
+  const { junction, lane, laneById, targetStation } = input;
+  const isHeavy = input.isHeavy === true;
+  const filtered = filterJunctionForSigns(junction, isHeavy, lane, laneById);
+
+  const scorePointToStation = (x: number, y: number): number =>
+    Math.hypot(targetStation.x - x, targetStation.y - y);
+
+  const scoreDirectStationOnLane = (
+    l: TrafficLane,
+    minS: number,
+  ): number | null => {
+    if (l.layer !== 0) return null;
+    if (
+      targetStation.x < l.minX - 500 ||
+      targetStation.x > l.maxX + 500 ||
+      targetStation.y < l.minY - 500 ||
+      targetStation.y > l.maxY + 500
+    ) {
+      return null;
+    }
+    const proj = projectPointOntoLane(l, targetStation.x, targetStation.y);
+    if (proj.dist <= 480 && proj.s >= minS - 40) {
+      return Math.max(0, proj.s - minS) + proj.dist * 0.25;
+    }
+    return null;
+  };
+
+  interface CandidateOpt {
+    direction: TurnDirection;
+    connection: LaneConnection | null;
+    score: number;
+  }
+  const candidates: CandidateOpt[] = [];
+
+  if (filtered.canContinueStraight) {
+    let straightScore = scoreDirectStationOnLane(lane, junction.entryS);
+    if (straightScore === null) {
+      let bestLater = Infinity;
+      for (const later of lane.connections) {
+        if (later.fromS <= junction.entryS + 35) continue;
+        const dest = laneById.get(later.toLaneId);
+        if (!dest || isConnectionForbiddenBySigns(later, laneById, isHeavy)) continue;
+        const directDest = scoreDirectStationOnLane(dest, later.toS);
+        const destGraph =
+          directDest ?? targetStation.distToStationByLane.get(dest.id);
+        if (destGraph !== undefined && Number.isFinite(destGraph)) {
+          const total = (later.fromS - junction.entryS) + later.arcLength + destGraph;
+          if (total < bestLater) bestLater = total;
+        }
+      }
+      const aheadPt = sampleLaneAtS(lane, Math.min(lane.totalLength, junction.entryS + 160));
+      const euclid = scorePointToStation(aheadPt.x, aheadPt.y);
+      straightScore = Number.isFinite(bestLater) ? bestLater + euclid * 0.05 : 50_000 + euclid;
+    }
+    candidates.push({ direction: 'straight', connection: null, score: straightScore });
+  }
+
+  for (const conn of filtered.connections) {
+    const dest = laneById.get(conn.toLaneId);
+    if (!dest) continue;
+    const aheadPt = sampleLaneAtS(dest, Math.min(dest.totalLength, conn.toS + 140));
+    const euclid = scorePointToStation(aheadPt.x, aheadPt.y);
+    const directDest = scoreDirectStationOnLane(dest, conn.toS);
+    const destGraph = directDest ?? targetStation.distToStationByLane.get(dest.id);
+    const score =
+      destGraph !== undefined && Number.isFinite(destGraph)
+        ? conn.arcLength + destGraph + euclid * 0.05
+        : 50_000 + conn.arcLength + euclid;
+    candidates.push({
+      direction: conn.turn,
+      connection: conn,
+      score,
+    });
+  }
+
+  if (candidates.length === 0) {
+    return { junctionId: junction.id, direction: 'straight', connection: null };
+  }
+
+  candidates.sort((a, b) => a.score - b.score);
+  return {
+    junctionId: junction.id,
+    direction: candidates[0].direction,
+    connection: candidates[0].connection,
+  };
 }
 
 interface TrafficHourKeyframe {
@@ -2800,5 +3586,69 @@ export function evaluateTrafficDensityForBiome(
     commercialWeight: 0.65,
     emergencyUrgentChance: 0,
     allowEmergency: false,
+  };
+}
+
+/**
+ * Full context-aware AI traffic density evaluator combining:
+ * - Time of day (24h rush-hour vs night curve)
+ * - Biome ('snow' / 'desert' ultra-sparse cap vs 'temperate' / 'alpine')
+ * - Local building density (thins out traffic significantly in remote/low-building areas)
+ */
+export function evaluateTrafficDensityForContext(
+  hourOfDay: number,
+  biome: TrafficBiomeKind = 'temperate',
+  buildingCount?: number,
+): TrafficTimeDensityProfile {
+  const base = evaluateTrafficDensityForBiome(hourOfDay, biome);
+  if (buildingCount === undefined || !Number.isFinite(buildingCount)) {
+    return {
+      ...base,
+      buildingCount: 12,
+      buildingDensityFactor: 1,
+    };
+  }
+
+  const safeCount = Math.max(0, Math.round(buildingCount));
+  const bf = computeBuildingDensityFactor(safeCount);
+  if (isSparseTrafficBiome(biome) || bf >= 0.999) {
+    return {
+      ...base,
+      buildingCount: safeCount,
+      buildingDensityFactor: bf,
+    };
+  }
+
+  const targetMaxVehicles = Math.max(
+    safeCount === 0 ? 2 : 3,
+    Math.round(base.targetMaxVehicles * bf),
+  );
+  const initialSeedVehicles = Math.max(
+    1,
+    Math.min(targetMaxVehicles, Math.round(targetMaxVehicles * 0.7)),
+  );
+  const spawnIntervalSec = Number(
+    clamp(base.spawnIntervalSec / Math.max(0.28, bf), base.spawnIntervalSec, 4.5).toFixed(2),
+  );
+  const minSpawnClearancePx = Math.max(
+    base.minSpawnClearancePx,
+    Math.round(base.minSpawnClearancePx / Math.max(0.42, Math.sqrt(bf))),
+  );
+  // Remote open roads carry more commercial freight vs city commuters
+  const commercialShift = (1 - bf) * 0.16;
+  const commuterWeight = Number(clamp(base.commuterWeight - commercialShift, 0.25, 0.85).toFixed(3));
+  const commercialWeight = Number(clamp(base.commercialWeight + commercialShift, 0.15, 0.75).toFixed(3));
+
+  return {
+    ...base,
+    densityFactor: Number((base.densityFactor * bf).toFixed(4)),
+    targetMaxVehicles,
+    initialSeedVehicles,
+    spawnIntervalSec,
+    minSpawnClearancePx,
+    commuterWeight,
+    commercialWeight,
+    buildingCount: safeCount,
+    buildingDensityFactor: bf,
   };
 }

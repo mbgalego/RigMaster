@@ -80,7 +80,7 @@ export type WObjType =
   | 'air_water'       // tyre-air, water & vacuum service island (solid)
   | 'price_sign'      // fuel price totem (solid)
   | 'lamp'            // street lamp (solid small)
-  | 'sign'            // traffic sign (stop|yield|speed|speed_30|speed_80|speed_120|no_parking|no_entry|no_trucks|pedestrian|roundabout|mandatory_straight|mandatory_right|mandatory_left|keep_right|priority_road|one_way|parking|steep_uphill|steep_downhill|danger_curve|danger_roundabout|danger_work)
+  | 'sign'            // traffic sign (stop|yield|speed|speed_30|speed_80|speed_120|no_parking|no_entry|no_trucks|trucks_only|pedestrian|roundabout|mandatory_straight|mandatory_right|mandatory_left|keep_right|priority_road|one_way|parking|steep_uphill|steep_downhill|danger_curve|danger_roundabout|danger_work)
   | 'traffic_light'   // signal head (params: dir 'n'|'s'|'e'|'w', group 0|1)
   | 'wind_turbine'    // alpine wind turbine (solid mast base + animated spinning 3-blade rotor)
   | 'log_pile'        // stacked timber logs at logging yard (solid)
@@ -7650,18 +7650,25 @@ export class WorldObjects {
             g.fillCircle(o.x, o.y, s * 0.90);
             g.fillStyle(0xffffff, 1);
             g.fillRect(o.x - 7.4 * u, o.y - 1.9 * u, 14.8 * u, 3.8 * u);
-          } else if (o.variant === 'no_trucks') {
-            // Proibido a automóveis pesados (C3b): disco branco, anel vermelho, silhueta de camião
-            drawRedRingDisk();
-            g.fillStyle(0x0f172a, 1);
+          } else if (o.variant === 'no_trucks' || o.variant === 'trucks_only') {
+            // Proibido a pesados (C3b: anel vermelho + silhueta preta) vs Apenas pesados (obrigação: disco azul + silhueta branca)
+            const isMandatoryHeavy = o.variant === 'trucks_only';
+            if (isMandatoryHeavy) {
+              drawBlueDisk();
+            } else {
+              drawRedRingDisk();
+            }
+            const truckColor = isMandatoryHeavy ? 0xffffff : 0x0f172a;
+            const windowColor = isMandatoryHeavy ? 0x1d4ed8 : 0xffffff;
+            g.fillStyle(truckColor, 1);
             // Caixa de carga
             g.fillRect(o.x - 6.6 * u, o.y - 3.6 * u, 8.2 * u, 5.2 * u);
             // Cabina frontal
             g.fillRect(o.x + 1.8 * u, o.y - 2.2 * u, 4.4 * u, 3.8 * u);
-            g.fillStyle(0xffffff, 1);
+            g.fillStyle(windowColor, 1);
             g.fillRect(o.x + 3.0 * u, o.y - 1.5 * u, 2.3 * u, 1.5 * u);
             // Chassis + rodas
-            g.fillStyle(0x0f172a, 1);
+            g.fillStyle(truckColor, 1);
             g.fillRect(o.x - 6.6 * u, o.y + 1.5 * u, 12.8 * u, 1.1 * u);
             g.fillCircle(o.x - 4.1 * u, o.y + 3.1 * u, 1.65 * u);
             g.fillCircle(o.x + 3.9 * u, o.y + 3.1 * u, 1.65 * u);
