@@ -20,10 +20,12 @@ import type { RoadSurface, RoadGuardrailMode, RoadPointGuardrail } from './syste
 import type {
   AddObjectSpec,
   EditorTool,
+  GridUIState,
   ObjectUIState,
   RoadUIState,
   TerrainUIState,
 } from './scenes/EditorScene';
+import { EDITOR_GRID_SIZES } from './world/EditorGridMath';
 import { compoundParts } from './world/WorldObjects';
 import {
   TERRAIN_PAINT_CATALOG,
@@ -122,6 +124,7 @@ import {
   Dices,
   Settings,
   User,
+  Grid3x3,
 } from 'lucide-react';
 
 interface CollapsibleMenuSectionProps {
@@ -226,6 +229,12 @@ export default function App() {
     radius: 96,
     clipWater: true,
     strokeCount: 0,
+  });
+
+  // Grid snap live state (pushed via EditorScene.subscribeUI)
+  const [gridUI, setGridUI] = useState<GridUIState>({
+    enabled: true,
+    size: 32,
   });
 
   // Road tool live state (pushed via EditorScene.subscribeUI)
@@ -616,6 +625,7 @@ export default function App() {
         setRoadUI((prev) => (prev === snap.road ? prev : snap.road));
         setObjectUI((prev) => (prev === snap.object ? prev : snap.object));
         setTerrainUI((prev) => (prev === snap.terrain ? prev : snap.terrain));
+        setGridUI((prev) => (prev === snap.grid ? prev : snap.grid));
         if (snap.editorTool !== editorToolRef.current) {
           editorToolRef.current = snap.editorTool;
           setEditorTool(snap.editorTool);
@@ -1094,26 +1104,62 @@ export default function App() {
       )}
 
       {/* TOP COMPACT INDUSTRIAL APP BAR */}
-      <header className="absolute top-0 left-0 right-0 h-12 bg-slate-950/92 border-b border-cyan-500/30 px-2 sm:px-4 flex items-center justify-between z-50 shadow-lg shadow-black/50">
-        <div className="flex items-center gap-1.5 sm:gap-2.5">
-        {/* Paint & Drive Mode Switcher */}
-          <button
-            onClick={handleToggleMode}
-            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded text-[11px] font-bold transition-all border ${
-              isEditorMode
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 shadow-md shadow-amber-500/20'
-                : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60 shadow-md shadow-cyan-500/20'
-            }`}
-            title="Alternar Modo (Tab)"
-          >
-            {isEditorMode ? <Layers className="w-3.5 h-3.5 text-amber-400" /> : <Play className="w-3.5 h-3.5 text-cyan-400" />}
-            <span className="hidden md:inline">{isEditorMode ? 'Modo Editor (Paint)' : 'Modo Condução (Editor)'}</span>
-            <span className="md:hidden">{isEditorMode ? 'Paint' : 'Editor'}</span>
-          </button>
+      <header className="absolute top-0 left-0 right-0 h-12 bg-slate-950/92 border-b border-cyan-500/30 px-2 sm:px-4 flex items-center justify-between gap-2 z-50 shadow-lg shadow-black/50">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          {isEditorMode ? (
+            <div
+              data-testid="editor-grid-toolbar"
+              className="flex items-center gap-1 sm:gap-1.5 bg-slate-900/90 border border-cyan-500/40 rounded-lg px-1.5 py-0.5 shadow-inner"
+            >
+              <button
+                type="button"
+                data-testid="btn-editor-grid-snap"
+                onClick={() => {
+                  const ed = getEditorScene();
+                  if (ed) ed.toggleGridSnap();
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition-colors border whitespace-nowrap ${
+                  gridUI.enabled
+                    ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/70'
+                    : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-white'
+                }`}
+                title="Snap à Grelha (Tecla G) · Segura Shift durante arrasto para mover livremente"
+              >
+                <Grid3x3 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Grelha</span>
+                <span className="font-mono text-[10px]">{gridUI.enabled ? 'ON' : 'OFF'}</span>
+              </button>
+              <div className="flex items-center gap-0.5 bg-slate-950/90 rounded border border-slate-800 p-0.5">
+                {EDITOR_GRID_SIZES.map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    data-testid={`btn-editor-grid-size-${sz}`}
+                    onClick={() => {
+                      const ed = getEditorScene();
+                      if (ed) ed.setGridSize(sz);
+                    }}
+                    title={`Passo da grelha: ${sz} px`}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                      gridUI.size === sz
+                        ? gridUI.enabled
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'bg-slate-700 text-slate-100'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+              <span className="hidden lg:inline text-[10px] font-mono text-slate-400 pl-1 whitespace-nowrap">
+                G · Shift livre
+              </span>
+            </div>
+          ) : (
+            <TopDrivingBar telemetry={telemetry} />
+          )}
         </div>
-
-        {/* TOP SPEED & GEAR HUD (minimal — warnings are toasts) */}
-        {!isEditorMode && <TopDrivingBar telemetry={telemetry} />}
 
         {/* Action Controls & Consolidated Dropdown Menu */}
         <div className="flex items-center gap-1 sm:gap-1.5">
@@ -1206,6 +1252,38 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* World Editor / Drive Switcher */}
+                <button
+                  type="button"
+                  data-testid="btn-toggle-editor"
+                  onClick={() => {
+                    handleToggleMode();
+                    setIsMenuOpen(false);
+                  }}
+                  title="Alternar entre Condução e Editor de Mapa (Tab)"
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                    isEditorMode
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-500/60 hover:bg-amber-500/30'
+                      : 'bg-slate-900 text-slate-200 border-slate-800 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {isEditorMode ? (
+                      <Play className="w-3.5 h-3.5 text-amber-300" />
+                    ) : (
+                      <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                    )}
+                    <span>{isEditorMode ? 'Voltar à Condução (Tab)' : 'Editor de Mapa (Tab)'}</span>
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                      isEditorMode ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {isEditorMode ? 'ATIVO' : 'OFF'}
+                  </span>
+                </button>
 
                 {/* 2. Vehicles (Sandbox only — completely hidden in Career) */}
                 {telemetry.gameMode === 'sandbox' && (
@@ -2458,7 +2536,7 @@ export default function App() {
                     })()}
                   </>
                 )}
-                <div className="ed-fs-sm text-slate-500 px-1 pt-0.5 shrink-0">clica no mapa para desenhar</div>
+                <div className="ed-fs-sm text-slate-500 px-1 pt-0.5 shrink-0">clica no mapa para desenhar · G snap grelha · Shift livre</div>
               </div>
             )}
             {/* FLYOUT — submenu da ferramenta Objectos (duplicar/copiar/colar/apagar + tipo de atrelado do pad selecionado) */}
@@ -2992,7 +3070,7 @@ export default function App() {
                     <span className="ed-fs text-slate-400 shrink-0 hidden lg:inline">clica num objecto para selecionar</span>
                   </>
                 )}
-                <div className="ed-fs-sm text-slate-500 px-1 pt-0.5 shrink-0">Del apaga · Ctrl+D duplica · Ctrl+C/V copia e cola · Shift+S snap rotação 45°</div>
+                <div className="ed-fs-sm text-slate-500 px-1 pt-0.5 shrink-0">Del apaga · Ctrl+D duplica · Ctrl+C/V copia e cola · G snap grelha · Shift livre · Shift+S rotação 45°</div>
               </div>
             )}
             {/* FLYOUT — ferramenta Composto (marquee) */}

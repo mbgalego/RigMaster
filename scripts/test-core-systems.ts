@@ -203,6 +203,17 @@ import {
   isPixelatedPaintCellFilled,
   snapWorldToPaintCell,
 } from '../src/world/TerrainPaintMath';
+import {
+  EDITOR_GRID_SIZES,
+  DEFAULT_EDITOR_GRID_SIZE,
+  computeGridAlignedDuplicatePosition,
+  computeGridAlignedResize,
+  computeVisibleGridLines,
+  normalizeEditorGridSize,
+  snapCoordToGrid,
+  snapDimensionToGrid,
+  snapPointToGrid,
+} from '../src/world/EditorGridMath';
 import fs from 'fs';
 
 let failures = 0;
@@ -4083,6 +4094,114 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         !rWater.allowsTrees &&
         rendererFixed,
       `mats=(${centerMat}/${forestRingMat}/${grassOuterRimMat}/${surroundingOceanMat}), renderer=${rendererFixed}`,
+    );
+  }
+
+  // EditorGridMath: pure coordinate snapping, corner-anchored resize, duplicate offset & zoom-adaptive grid lines
+  {
+    const presetsOk =
+      EDITOR_GRID_SIZES.join(',') === '16,32,64,128' &&
+      DEFAULT_EDITOR_GRID_SIZE === 32 &&
+      normalizeEditorGridSize(18) === 16 &&
+      normalizeEditorGridSize(60) === 64 &&
+      normalizeEditorGridSize(NaN) === 32;
+
+    const pZero = snapPointToGrid(-4, 5, 32);
+    const noNegZero = Object.is(pZero.x, 0) && Object.is(pZero.y, 0);
+    const pSnapped = snapPointToGrid(114, -79, 32);
+    const dimSnapped = snapDimensionToGrid(7, 32, 20) === 32 && snapDimensionToGrid(94, 32, 20) === 96;
+
+    // Axis-aligned resize: dragged corner at (198, 226) should snap to (192, 224) with grid=32
+    const alignedResize = computeGridAlignedResize({
+      pinX: 64,
+      pinY: 64,
+      pointerX: 198,
+      pointerY: 226,
+      angle: 0,
+      gridSize: 32,
+      snapEnabled: true,
+    });
+    // Angled 45 deg resize: local w/h snap to multiples of 32
+    const angledResize = computeGridAlignedResize({
+      pinX: 0,
+      pinY: 0,
+      pointerX: 100,
+      pointerY: 20,
+      angle: Math.PI / 4,
+      gridSize: 32,
+      snapEnabled: true,
+    });
+    // Bypassed resize preserves raw pointer location
+    const freeResize = computeGridAlignedResize({
+      pinX: 64,
+      pinY: 64,
+      pointerX: 198,
+      pointerY: 226,
+      angle: 0,
+      gridSize: 32,
+      snapEnabled: false,
+    });
+
+    const dupPos = computeGridAlignedDuplicatePosition(100, 200, 64, 50, 32, true);
+    const zoomedOutGrid = computeVisibleGridLines(-4000, -3000, 20000, 15000, 0.04, 16);
+    const zoomedInGrid = computeVisibleGridLines(-200, -200, 800, 600, 1.0, 32);
+
+    check(
+      'EditorGridMath: coordinate snapping, axis-aligned/angled resize, duplicate offset & zoom-adaptive grid lines',
+      presetsOk &&
+        noNegZero &&
+        pSnapped.x === 128 &&
+        pSnapped.y === -64 &&
+        snapCoordToGrid(49, 16) === 48 &&
+        dimSnapped &&
+        alignedResize.w === 128 &&
+        alignedResize.h === 160 &&
+        alignedResize.x === 128 &&
+        alignedResize.y === 144 &&
+        angledResize.w % 32 === 0 &&
+        angledResize.h % 32 === 0 &&
+        freeResize.w === 134 &&
+        freeResize.h === 162 &&
+        dupPos.x % 32 === 0 &&
+        dupPos.y % 32 === 0 &&
+        zoomedOutGrid.step >= 256 &&
+        zoomedOutGrid.vertical.length <= 240 &&
+        zoomedInGrid.step === 32 &&
+        zoomedInGrid.vertical.some((l) => l.isOrigin && l.isMajor),
+      `presets=${presetsOk}, aligned=${JSON.stringify(alignedResize)}, angled=${JSON.stringify(angledResize)}, zoomOutStep=${zoomedOutGrid.step}`,
+    );
+  }
+
+  // Editor UX wiring: Editor button moved into menu dropdown & Snap-to-Grid wired across App.tsx + EditorScene.ts
+  {
+    const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+    const editorSrc = fs.readFileSync('src/scenes/EditorScene.ts', 'utf8');
+
+    const menuStart = appSrc.indexOf('data-testid="hud-menu-dropdown"');
+    const toggleBtnIdx = appSrc.indexOf('data-testid="btn-toggle-editor"');
+    const headerEndIdx = appSrc.indexOf('</header>');
+
+    const editorBtnInMenu = menuStart > 0 && toggleBtnIdx > menuStart;
+    const oldHeaderToggleRemoved =
+      !appSrc.slice(0, headerEndIdx).includes('Modo Editor (Paint)') &&
+      !appSrc.slice(0, headerEndIdx).includes('Modo Condução (Editor)');
+    const gridToolbarInHeader =
+      appSrc.includes('data-testid="editor-grid-toolbar"') &&
+      appSrc.includes('data-testid="btn-editor-grid-snap"') &&
+      appSrc.includes('btn-editor-grid-size-');
+
+    const editorSceneWired =
+      editorSrc.includes('computeGridAlignedResize') &&
+      editorSrc.includes('computeVisibleGridLines') &&
+      editorSrc.includes("on('keydown-G'") &&
+      editorSrc.includes('toggleGridSnap') &&
+      editorSrc.includes('setGridSize') &&
+      editorSrc.includes('drawGridOverlay(');
+
+    check(
+      'Editor UX wiring: editor toggle button inside Menu dropdown & Snap-to-Grid bar/shortcuts wired',
+      editorBtnInMenu && oldHeaderToggleRemoved && gridToolbarInHeader && editorSceneWired,
+      `inMenu=${editorBtnInMenu}, oldHeaderRemoved=${oldHeaderToggleRemoved}, toolbar=${gridToolbarInHeader}, scene=${editorSceneWired}`,
     );
   }
 }

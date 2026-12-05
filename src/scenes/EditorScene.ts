@@ -30,6 +30,16 @@ import {
 import { World } from '../world/World';
 import { TerrainPaintMaterial, TERRAIN_PAINT_MAP } from '../world/WorldTerrain';
 import { PixelatedBrushPreviewCache, TERRAIN_PAINT_CELL_WORLD_PX } from '../world/TerrainPaintMath';
+import {
+  DEFAULT_EDITOR_GRID_SIZE,
+  computeGridAlignedDuplicatePosition,
+  computeGridAlignedResize,
+  computeVisibleGridLines,
+  normalizeEditorGridSize,
+  snapCoordToGrid,
+  snapPointToGrid,
+  type EditorGridSize,
+} from '../world/EditorGridMath';
 import { TrailerManager } from '../systems/TrailerManager';
 import {
   cycleRoofDetail,
@@ -132,11 +142,21 @@ export interface ObjectUIState {
   } | null;
 }
 
+export interface GridUIState {
+  enabled: boolean;
+  size: EditorGridSize;
+}
+
 export interface EditorUIStateSnapshot {
   editorTool: EditorTool;
   road: RoadUIState;
   object: ObjectUIState;
   terrain: TerrainUIState;
+  grid: GridUIState;
+}
+
+function gridUIEqual(a: GridUIState, b: GridUIState): boolean {
+  return a.enabled === b.enabled && a.size === b.size;
 }
 
 function roadUIEqual(a: RoadUIState, b: RoadUIState): boolean {
@@ -276,6 +296,7 @@ export class EditorScene extends Phaser.Scene {
   } | null = null;
 
   // ---- Overlay ----
+  private gridOverlay!: Phaser.GameObjects.Graphics;
   private roadOverlay!: Phaser.GameObjects.Graphics;
 
   // ---- Road tool state ----
@@ -288,6 +309,10 @@ export class EditorScene extends Phaser.Scene {
     index: number | null;
     grabX: number;
     grabY: number;
+    startGrabX?: number;
+    startGrabY?: number;
+    startP0X?: number;
+    startP0Y?: number;
     startBounds?: { minX: number; minY: number; maxX: number; maxY: number } | null;
     pendingUndo?: { json: string; version: number; bytes: number } | null;
   } | null = null;
@@ -332,6 +357,7 @@ export class EditorScene extends Phaser.Scene {
   private objectDrag: {
     obj: WorldObject; grabX: number; grabY: number;
     mode: 'move' | 'rotate' | 'resize';
+    startX?: number; startY?: number;
     corner?: number; startAngle?: number; startPointerAngle?: number;
     startW?: number; startH?: number;
     /** Resize anchor: the OPPOSITE corner's world position at drag start (stays pinned). */
@@ -351,6 +377,11 @@ export class EditorScene extends Phaser.Scene {
 
   /** Rotação com snap para ângulos múltiplos de 45° (ativo por padrão). */
   public rotationSnap: boolean = true;
+
+  /** Snap-to-Grid para alinhar edifícios, objectos, pontos de estrada e spawn. */
+  public gridSnap: boolean = true;
+  public gridSize: EditorGridSize = DEFAULT_EDITOR_GRID_SIZE;
+  private gridSnapIndicator: { x: number; y: number } | null = null;
 
   /** Limiar (graus) dentro do qual o ângulo salta para o múltiplo mais próximo do passo. */
   public static readonly ROTATION_SNAP_STEP_DEG = 45;
@@ -483,6 +514,9 @@ export class EditorScene extends Phaser.Scene {
     const mainCam = this.mainScene.cameras.main;
     this.cameras.main.setZoom(Phaser.Math.Clamp(mainCam.zoom, EditorScene.MIN_ZOOM, EditorScene.MAX_ZOOM));
     this.cameras.main.centerOn(mainCam.midPoint.x, mainCam.midPoint.y);
+
+    this.gridOverlay = this.add.graphics();
+    this.gridOverlay.setDepth(101);
 
     this.roadOverlay = this.add.graphics();
     this.roadOverlay.setDepth(102);
@@ -700,6 +734,7 @@ export class EditorScene extends Phaser.Scene {
       const draggedRoadStartBounds = this.roadDrag?.startBounds ?? null;
       this.cancelGesture();
       this.lastSnapResult = null;
+      this.gridSnapIndicator = null;
       this.isDraggingPan = false;
       this.prevPinchDist = 0;
       if (this.intersectionsDirtySinceRelease) {
@@ -730,6 +765,7 @@ export class EditorScene extends Phaser.Scene {
     this.objectDrag = null;
     this.compoundDrag = null;
     this.terrainDrag = null;
+    this.gridSnapIndicator = null;
   }
 
   /** On first significant move of a gesture: begin a tool drag when the press started on something editable. */
@@ -837,6 +873,12 @@ export class EditorScene extends Phaser.Scene {
       }
     });
 
+    // Toggle Snap-to-Grid with G
+    this.input.keyboard.on('keydown-G', (e: KeyboardEvent) => {
+      if (this.isTypingInInput(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      this.toggleGridSnap();
+    });
+
     // Undo last object operation with Ctrl+Z
     this.input.keyboard.on('keydown-Z', (e: KeyboardEvent) => {
       if (this.isTypingInInput(e)) return;
@@ -899,6 +941,7 @@ export class EditorScene extends Phaser.Scene {
 
   public setTool(tool: 'pan' | 'road' | 'terrain' | 'object' | 'spawn' | 'add' | 'compound') {
     this.editorTool = tool;
+    this.gridSnapIndicator = null;
     if (tool !== 'road') {
       this.pendingRoad = null;
       this.roadDrag = null;
@@ -1027,6 +1070,45 @@ export class EditorScene extends Phaser.Scene {
     };
   }
 
+  public toggleGridSnap(): boolean {
+    this.gridSnap = !this.gridSnap;
+    this.gridSnapIndicator = null;
+    this.emitUIState(true);
+    return this.gridSnap;
+  }
+
+  public setGridSnap(enabled: boolean): void {
+    if (this.gridSnap === enabled) return;
+    this.gridSnap = enabled;
+    this.gridSnapIndicator = null;
+    this.emitUIState(true);
+  }
+
+  public setGridSize(size: number): void {
+    const next = normalizeEditorGridSize(size);
+    if (this.gridSize === next) return;
+    this.gridSize = next;
+    this.emitUIState(true);
+  }
+
+  public isGridSnapActive(): boolean {
+    return this.gridSnap && !this.keyShift?.isDown;
+  }
+
+  public snapWorldPoint(x: number, y: number): { x: number; y: number } {
+    if (this.isGridSnapActive()) {
+      return snapPointToGrid(x, y, this.gridSize);
+    }
+    return { x: Math.round(x), y: Math.round(y) };
+  }
+
+  public getGridUIState(): GridUIState {
+    return {
+      enabled: this.gridSnap,
+      size: this.gridSize,
+    };
+  }
+
   /** Subscribes React UI to EditorScene state snapshots with shallow change detection. */
   public subscribeUI(listener: (snap: EditorUIStateSnapshot) => void): () => void {
     this.uiListeners.add(listener);
@@ -1035,6 +1117,7 @@ export class EditorScene extends Phaser.Scene {
       road: this.getRoadUIState(),
       object: this.getObjectUIState(),
       terrain: this.getTerrainUIState(),
+      grid: this.getGridUIState(),
     };
     this.lastEmittedUI = snap;
     listener(snap);
@@ -1049,6 +1132,7 @@ export class EditorScene extends Phaser.Scene {
     const road = this.getRoadUIState();
     const object = this.getObjectUIState();
     const terrain = this.getTerrainUIState();
+    const grid = this.getGridUIState();
     const prev = this.lastEmittedUI;
     if (
       !force &&
@@ -1056,7 +1140,8 @@ export class EditorScene extends Phaser.Scene {
       prev.editorTool === this.editorTool &&
       roadUIEqual(prev.road, road) &&
       objectUIEqual(prev.object, object) &&
-      terrainUIEqual(prev.terrain, terrain)
+      terrainUIEqual(prev.terrain, terrain) &&
+      gridUIEqual(prev.grid, grid)
     ) {
       return;
     }
@@ -1065,6 +1150,7 @@ export class EditorScene extends Phaser.Scene {
       road: prev && roadUIEqual(prev.road, road) ? prev.road : road,
       object: prev && objectUIEqual(prev.object, object) ? prev.object : object,
       terrain: prev && terrainUIEqual(prev.terrain, terrain) ? prev.terrain : terrain,
+      grid: prev && gridUIEqual(prev.grid, grid) ? prev.grid : grid,
     };
     this.lastEmittedUI = next;
     for (const listener of this.uiListeners) {
@@ -1085,18 +1171,24 @@ export class EditorScene extends Phaser.Scene {
     prevPoint?: { x: number; y: number },
     prevPrevPoint?: { x: number; y: number },
   ): { x: number; y: number; snap: RoadSnapResult | null } {
-    if (!this.snapToRoads || this.keyShift?.isDown) {
+    if (this.keyShift?.isDown) {
       return { x: Math.round(x), y: Math.round(y), snap: null };
     }
-    const snapDist = Phaser.Math.Clamp(22 / this.cameras.main.zoom, 16, 40);
-    const snap = this.roadNetwork.findRoadSnap(x, y, {
-      snapDist,
-      excludeRoadId,
-      layer,
-      prevPoint,
-      prevPrevPoint,
-    });
-    if (snap) return { x: snap.x, y: snap.y, snap };
+    if (this.snapToRoads) {
+      const snapDist = Phaser.Math.Clamp(22 / this.cameras.main.zoom, 16, 40);
+      const snap = this.roadNetwork.findRoadSnap(x, y, {
+        snapDist,
+        excludeRoadId,
+        layer,
+        prevPoint,
+        prevPrevPoint,
+      });
+      if (snap) return { x: snap.x, y: snap.y, snap };
+    }
+    if (this.gridSnap) {
+      const pt = snapPointToGrid(x, y, this.gridSize);
+      return { x: pt.x, y: pt.y, snap: null };
+    }
     return { x: Math.round(x), y: Math.round(y), snap: null };
   }
 
@@ -1332,8 +1424,11 @@ export class EditorScene extends Phaser.Scene {
       // Body of the selected road (protects against grabbing an overlapping road handle/body underneath)
       const selBody = this.roadNetwork.hitTestRoad(x, y, bodySlack, this.selectedRoad.id, true);
       if (selBody) {
+        const p0 = selBody.points[0];
         this.roadDrag = {
           road: selBody, kind: 'road', index: null, grabX: x, grabY: y,
+          startGrabX: x, startGrabY: y,
+          startP0X: p0?.x ?? x, startP0Y: p0?.y ?? y,
           startBounds: { ...this.roadNetwork.getRoadBounds(selBody) },
           pendingUndo: this.captureUndoSnapshot(),
         };
@@ -1362,11 +1457,14 @@ export class EditorScene extends Phaser.Scene {
     const candidates = this.roadNetwork.hitTestRoadAll(x, y, bodySlack);
     const body = candidates[0] ?? null;
     if (body) {
+      const p0 = body.points[0];
       this.selectedRoad = body;
       this.selectedPointIndex = null;
       this.overlappingRoads = candidates;
       this.roadDrag = {
         road: body, kind: 'road', index: null, grabX: x, grabY: y,
+        startGrabX: x, startGrabY: y,
+        startP0X: p0?.x ?? x, startP0Y: p0?.y ?? y,
         startBounds: { ...this.roadNetwork.getRoadBounds(body) },
         pendingUndo: this.captureUndoSnapshot(),
       };
@@ -1443,6 +1541,7 @@ export class EditorScene extends Phaser.Scene {
       }
       const res = this.resolveSnap(wp.x, wp.y, d.road.layer ?? 0, d.road.id, prevPt, prevPrevPt);
       this.lastSnapResult = res.snap;
+      this.gridSnapIndicator = !res.snap && this.isGridSnapActive() ? { x: res.x, y: res.y } : null;
       const prevX = p.x;
       const prevY = p.y;
       this.roadNetwork.movePoint(d.road.id, idx, res.x, res.y, true);
@@ -1467,15 +1566,31 @@ export class EditorScene extends Phaser.Scene {
         }
       }
     } else {
-      const dx = Math.round(wp.x - d.grabX);
-      const dy = Math.round(wp.y - d.grabY);
-      if (dx !== 0 || dy !== 0) {
-        flushUndo();
-        this.roadNetwork.translateRoad(d.road.id, dx, dy, true);
-        d.grabX += dx;
-        d.grabY += dy;
-        this.roadDirtySinceRelease = true;
-        this.intersectionsDirtySinceRelease = true;
+      const curP0 = d.road.points[0];
+      if (curP0 && d.startP0X !== undefined && d.startP0Y !== undefined && d.startGrabX !== undefined && d.startGrabY !== undefined) {
+        const rawP0X = d.startP0X + (wp.x - d.startGrabX);
+        const rawP0Y = d.startP0Y + (wp.y - d.startGrabY);
+        const targetP0 = this.snapWorldPoint(rawP0X, rawP0Y);
+        const dx = Math.round(targetP0.x - curP0.x);
+        const dy = Math.round(targetP0.y - curP0.y);
+        this.gridSnapIndicator = this.isGridSnapActive() ? targetP0 : null;
+        if (dx !== 0 || dy !== 0) {
+          flushUndo();
+          this.roadNetwork.translateRoad(d.road.id, dx, dy, true);
+          this.roadDirtySinceRelease = true;
+          this.intersectionsDirtySinceRelease = true;
+        }
+      } else {
+        const dx = Math.round(wp.x - d.grabX);
+        const dy = Math.round(wp.y - d.grabY);
+        if (dx !== 0 || dy !== 0) {
+          flushUndo();
+          this.roadNetwork.translateRoad(d.road.id, dx, dy, true);
+          d.grabX += dx;
+          d.grabY += dy;
+          this.roadDirtySinceRelease = true;
+          this.intersectionsDirtySinceRelease = true;
+        }
       }
     }
   }
@@ -2038,7 +2153,7 @@ export class EditorScene extends Phaser.Scene {
     if (!hit) return false;
     this.pushUndo();
     this.selectedObject = hit;
-    this.objectDrag = { obj: hit, grabX: x, grabY: y, mode: 'move' };
+    this.objectDrag = { obj: hit, grabX: x, grabY: y, startX: hit.x, startY: hit.y, mode: 'move' };
     return true;
   }
 
@@ -2070,33 +2185,44 @@ export class EditorScene extends Phaser.Scene {
     if (d.mode === 'resize' && this.isResizable(o)) {
       // Anchored resize: the OPPOSITE corner (captured in world space at drag
       // start) stays pinned; the box grows only toward the dragged direction.
-      // All measurements run from the PIN (a fixed world point), so the moving
-      // centre never perturbs the anchor frame-to-frame.
-      const c = Math.cos(o.angle), s = Math.sin(o.angle);
-      const plx = c * (wp.x - (d.pinX ?? o.x)) + s * (wp.y - (d.pinY ?? o.y)); // pointer, pin-relative local
-      const ply = -s * (wp.x - (d.pinX ?? o.x)) + c * (wp.y - (d.pinY ?? o.y));
-      const w = Math.max(20, Math.abs(plx));
-      const h = Math.max(20, Math.abs(ply));
-      this.mainScene.world.objects.resizeObject(o.id, w, h);
+      const pinX = d.pinX ?? o.x;
+      const pinY = d.pinY ?? o.y;
+      const snapActive = this.isGridSnapActive();
+      const resized = computeGridAlignedResize({
+        pinX,
+        pinY,
+        pointerX: wp.x,
+        pointerY: wp.y,
+        angle: o.angle,
+        gridSize: this.gridSize,
+        snapEnabled: snapActive,
+        minSize: 20,
+      });
+      this.mainScene.world.objects.resizeObject(o.id, resized.w, resized.h);
       const cur = this.mainScene.world.objects.get(o.id)!;
       o.w = cur.w; o.h = cur.h;
-      // New centre = midpoint between the pinned corner and the box's far
-      // corner (sign follows which side of the pin the pointer is on)
-      const ncx = (plx >= 0 ? 1 : -1) * (cur.w / 2);
-      const ncy = (ply >= 0 ? 1 : -1) * (cur.h / 2);
-      this.mainScene.world.objects.moveObject(o.id, (d.pinX ?? o.x) + ncx * c - ncy * s, (d.pinY ?? o.y) + ncx * s + ncy * c);
+      this.mainScene.world.objects.moveObject(o.id, resized.x, resized.y);
       const moved = this.mainScene.world.objects.get(o.id)!;
       o.x = moved.x; o.y = moved.y;
+      this.gridSnapIndicator =
+        snapActive && Math.abs(Math.sin(2 * o.angle)) < 0.01
+          ? snapPointToGrid(wp.x, wp.y, this.gridSize)
+          : null;
       this.roadDirtySinceRelease = true;
       return;
     }
 
-    const ddx = Math.round(wp.x - d.grabX);
-    const ddy = Math.round(wp.y - d.grabY);
-    if (ddx !== 0 || ddy !== 0) {
-      this.mainScene.world.objects.moveObject(o.id, o.x + ddx, o.y + ddy);
-      d.grabX += ddx;
-      d.grabY += ddy;
+    const snapActive = this.isGridSnapActive();
+    const rawX = (d.startX ?? o.x) + (wp.x - d.grabX);
+    const rawY = (d.startY ?? o.y) + (wp.y - d.grabY);
+    const target = snapActive
+      ? snapPointToGrid(rawX, rawY, this.gridSize)
+      : { x: Math.round(rawX), y: Math.round(rawY) };
+    this.gridSnapIndicator = snapActive ? target : null;
+    if (target.x !== o.x || target.y !== o.y) {
+      this.mainScene.world.objects.moveObject(o.id, target.x, target.y);
+      o.x = target.x;
+      o.y = target.y;
       this.attachRoadMarkingForObject(o, false);
       if (o.type === 'trailer') TrailerManager.getInstance(this.mainScene).syncForObject(o);
       if (o.type === 'hub_sign') this.garageSystem.syncFromWorld(this.mainScene.world.objects);
@@ -2189,10 +2315,18 @@ export class EditorScene extends Phaser.Scene {
     const src = this.selectedObject;
     if (!src) return;
     this.pushUndo();
+    const pos = computeGridAlignedDuplicatePosition(
+      src.x,
+      src.y,
+      src.w,
+      src.h,
+      this.gridSize,
+      this.isGridSnapActive(),
+    );
     const o = this.mainScene.world.objects.add(
       src.type,
-      src.x + 40,
-      src.y + Math.max(40, src.h / 2 + 24),
+      pos.x,
+      pos.y,
       src.w, src.h,
       { angle: src.angle, variant: src.variant, params: this.prepareClonedParams(src.type, src.params) },
     );
@@ -2223,11 +2357,12 @@ export class EditorScene extends Phaser.Scene {
     if (!this.clipboard) return;
     this.pushUndo();
     const cb = this.clipboard;
-    const at = (this.pointerWorld.x || this.pointerWorld.y)
+    const rawAt = (this.pointerWorld.x || this.pointerWorld.y)
       ? { x: this.pointerWorld.x, y: this.pointerWorld.y }
-      : { x: cb.cx + 40, y: cb.cy + 40 };
+      : { x: cb.cx + Math.max(this.gridSize, 40), y: cb.cy + Math.max(this.gridSize, 40) };
+    const at = this.snapWorldPoint(rawAt.x, rawAt.y);
     const o = this.mainScene.world.objects.add(
-      cb.type, Math.round(at.x), Math.round(at.y), cb.w, cb.h,
+      cb.type, at.x, at.y, cb.w, cb.h,
       { angle: cb.angle, variant: cb.variant, params: this.prepareClonedParams(cb.type, cb.params) },
     );
     this.attachRoadMarkingForObject(o, true);
@@ -2409,8 +2544,10 @@ export class EditorScene extends Phaser.Scene {
     const parts: CompoundPart[] = compoundParts(src).map((p) => ({
       ...p, params: p.params ? JSON.parse(JSON.stringify(p.params)) : undefined,
     }));
+    const rawStep = this.isGridSnapActive() ? Math.max(this.gridSize, snapCoordToGrid(60, this.gridSize)) : 60;
+    const pos = this.snapWorldPoint(src.x + rawStep, src.y + rawStep);
     const o = this.mainScene.world.objects.add(
-      'compound', src.x + 60, src.y + 60, src.w, src.h,
+      'compound', pos.x, pos.y, src.w, src.h,
       { angle: src.angle, variant: src.variant, params: { parts } },
     );
     this.mainScene.world.version++;
@@ -2737,7 +2874,8 @@ export class EditorScene extends Phaser.Scene {
   // ======================================================================
 
   private spawnTap(x: number, y: number) {
-    this.mainScene.world.spawnPoint = { x: Math.round(x), y: Math.round(y), angle: 0 };
+    const pt = this.snapWorldPoint(x, y);
+    this.mainScene.world.spawnPoint = { x: pt.x, y: pt.y, angle: 0 };
     this.mainScene.world.version++;
   }
 
@@ -2750,10 +2888,11 @@ export class EditorScene extends Phaser.Scene {
    *  the Objectos tool so it can be moved/rotated/resized immediately. */
   private addTap(x: number, y: number) {
     this.pushUndo();
+    const pt = this.snapWorldPoint(x, y);
     const spec = this.addType;
     if (spec.type === 'trailer') {
       // Editor-placed loose trailer: data-only world object + live entity
-      const o = this.mainScene.world.objects.add('trailer', Math.round(x), Math.round(y), spec.w, spec.h, {
+      const o = this.mainScene.world.objects.add('trailer', pt.x, pt.y, spec.w, spec.h, {
         angle: Math.PI, // depot posture: nose SOUTH, tractor reverses into it
         params: spec.params,
       });
@@ -2788,7 +2927,7 @@ export class EditorScene extends Phaser.Scene {
       // Ensure a freshly placed catalog sign always gets the newly generated unique hubId
       params.hubId = nextId;
     }
-    const o = this.mainScene.world.objects.add(spec.type, Math.round(x), Math.round(y), spec.w, spec.h, {
+    const o = this.mainScene.world.objects.add(spec.type, pt.x, pt.y, spec.w, spec.h, {
       variant: spec.variant,
       params,
     });
@@ -2805,10 +2944,45 @@ export class EditorScene extends Phaser.Scene {
   // OVERLAY (selection handles, drawing preview, spawn marker)
   // ======================================================================
 
+  private drawGridOverlay(z: number) {
+    const gg = this.gridOverlay;
+    if (!gg) return;
+    gg.clear();
+    if (!this.gridSnap || this.editorTool === 'terrain') return;
+
+    const view = this.cameras.main.worldView;
+    if (!view || view.width <= 0 || view.height <= 0) return;
+
+    const grid = computeVisibleGridLines(view.x, view.y, view.width, view.height, z, this.gridSize);
+
+    for (const line of grid.vertical) {
+      if (line.isOrigin) {
+        gg.lineStyle(1.8 / z, 0x22d3ee, 0.34);
+      } else if (line.isMajor) {
+        gg.lineStyle(1.3 / z, 0x38bdf8, 0.2);
+      } else {
+        gg.lineStyle(1 / z, 0x94a3b8, 0.11);
+      }
+      gg.lineBetween(line.coord, grid.minY, line.coord, grid.maxY);
+    }
+
+    for (const line of grid.horizontal) {
+      if (line.isOrigin) {
+        gg.lineStyle(1.8 / z, 0x22d3ee, 0.34);
+      } else if (line.isMajor) {
+        gg.lineStyle(1.3 / z, 0x38bdf8, 0.2);
+      } else {
+        gg.lineStyle(1 / z, 0x94a3b8, 0.11);
+      }
+      gg.lineBetween(grid.minX, line.coord, grid.maxX, line.coord);
+    }
+  }
+
   private drawOverlay() {
     const g = this.roadOverlay;
     g.clear();
     const z = this.cameras.main.zoom;
+    this.drawGridOverlay(z);
 
     // Spawn marker (always visible in the editor)
     const sp = this.mainScene.world.spawnPoint;
@@ -2980,6 +3154,43 @@ export class EditorScene extends Phaser.Scene {
           g.lineBetween(wp.x, wp.y - ch, wp.x, wp.y + ch);
         }
       }
+    }
+
+    // Add tool: live footprint ghost + snapped center marker before clicking
+    if (this.editorTool === 'add' && !this.lastPointerIsTouch && this.pointerWorld) {
+      const pt = this.snapWorldPoint(this.pointerWorld.x, this.pointerWorld.y);
+      const spec = this.addType;
+      g.fillStyle(0xa78bfa, 0.14);
+      g.fillRect(pt.x - spec.w / 2, pt.y - spec.h / 2, spec.w, spec.h);
+      g.lineStyle(2 / z, 0xa78bfa, 0.85);
+      g.strokeRect(pt.x - spec.w / 2, pt.y - spec.h / 2, spec.w, spec.h);
+      const ch = 8 / z;
+      g.lineStyle(1.6 / z, this.isGridSnapActive() ? 0x22d3ee : 0xa78bfa, 0.95);
+      g.lineBetween(pt.x - ch, pt.y, pt.x + ch, pt.y);
+      g.lineBetween(pt.x, pt.y - ch, pt.x, pt.y + ch);
+      if (this.isGridSnapActive()) {
+        g.strokeCircle(pt.x, pt.y, 5 / z);
+      }
+    }
+
+    // Spawn tool: snapped placement crosshair
+    if (this.editorTool === 'spawn' && !this.lastPointerIsTouch && this.pointerWorld) {
+      const pt = this.snapWorldPoint(this.pointerWorld.x, this.pointerWorld.y);
+      const ch = 10 / z;
+      g.lineStyle(1.8 / z, 0x34d399, 0.9);
+      g.strokeCircle(pt.x, pt.y, 7 / z);
+      g.lineBetween(pt.x - ch, pt.y, pt.x + ch, pt.y);
+      g.lineBetween(pt.x, pt.y - ch, pt.x, pt.y + ch);
+    }
+
+    // Active drag Grid Snap crosshair marker
+    if (this.gridSnapIndicator) {
+      const pt = this.gridSnapIndicator;
+      const ch = 9 / z;
+      g.lineStyle(1.8 / z, 0x22d3ee, 0.95);
+      g.strokeCircle(pt.x, pt.y, 6 / z);
+      g.lineBetween(pt.x - ch, pt.y, pt.x + ch, pt.y);
+      g.lineBetween(pt.x, pt.y - ch, pt.x, pt.y + ch);
     }
   }
 
