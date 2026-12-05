@@ -43,6 +43,7 @@ export class MinimapScene extends Phaser.Scene {
     mmH: number;
     baseCanvas: HTMLCanvasElement;
     landMaskCanvas: HTMLCanvasElement;
+    dynamicMaskCanvas: HTMLCanvasElement;
     paintScratchCanvas: HTMLCanvasElement;
   } | null = null;
 
@@ -209,6 +210,10 @@ export class MinimapScene extends Phaser.Scene {
     paintScratchCanvas.width = mmW;
     paintScratchCanvas.height = mmH;
 
+    const dynamicMaskCanvas = document.createElement('canvas');
+    dynamicMaskCanvas.width = mmW;
+    dynamicMaskCanvas.height = mmH;
+
     if (!baseCtx || !maskCtx) return null;
 
     const px = 2;
@@ -239,8 +244,8 @@ export class MinimapScene extends Phaser.Scene {
           else if (shore === 'rock') baseCtx.fillStyle = '#555e67';
           else baseCtx.fillStyle = '#8a744d';
         } else {
-          const region = terrain.regionAt(wx, wy);
-          const alt = terrain.elevationAt(wx, wy);
+          const alt = terrain.elevationAt(wx, wy, m);
+          const region = terrain.regionAt(wx, wy, m, alt);
           if (region === 18) baseCtx.fillStyle = '#8c8272';
           else if (region === 17) baseCtx.fillStyle = '#344620';
           else if (region === 16) baseCtx.fillStyle = '#3a7a38';
@@ -259,7 +264,14 @@ export class MinimapScene extends Phaser.Scene {
       }
     }
 
-    this.staticBaseCache = { mmW, mmH, baseCanvas, landMaskCanvas, paintScratchCanvas };
+    this.staticBaseCache = {
+      mmW,
+      mmH,
+      baseCanvas,
+      landMaskCanvas,
+      dynamicMaskCanvas,
+      paintScratchCanvas,
+    };
     return this.staticBaseCache;
   }
 
@@ -288,9 +300,19 @@ export class MinimapScene extends Phaser.Scene {
     const paintStrokes = terrain.getPaintStrokes();
     if (paintStrokes.length > 0) {
       const sctx = staticCache?.paintScratchCanvas.getContext('2d') ?? null;
-      const drawStroke = (target: CanvasRenderingContext2D, s: (typeof paintStrokes)[number]) => {
+      const dmCtx = staticCache?.dynamicMaskCanvas.getContext('2d') ?? null;
+      if (dmCtx && staticCache) {
+        dmCtx.globalCompositeOperation = 'source-over';
+        dmCtx.clearRect(0, 0, mmW, mmH);
+        dmCtx.drawImage(staticCache.landMaskCanvas, 0, 0);
+      }
+      const drawStroke = (
+        target: CanvasRenderingContext2D,
+        s: (typeof paintStrokes)[number],
+        overrideColor?: string,
+      ) => {
         if (s.points.length === 0) return;
-        const color = TERRAIN_PAINT_MAP[s.material]?.minimapColor ?? '#64748b';
+        const color = overrideColor ?? (TERRAIN_PAINT_MAP[s.material]?.minimapColor ?? '#64748b');
         const r = Math.max(1.2, s.radius * scale);
         target.save();
         target.lineCap = 'round';
@@ -316,17 +338,22 @@ export class MinimapScene extends Phaser.Scene {
       };
 
       for (const s of paintStrokes) {
-        const clipShore = s.clipWater && !isWaterPaintMaterial(s.material);
+        const isWaterBrush = isWaterPaintMaterial(s.material);
+        const clipShore = s.clipWater && !isWaterBrush;
         if (clipShore && sctx && staticCache) {
           sctx.clearRect(0, 0, mmW, mmH);
           sctx.globalCompositeOperation = 'source-over';
           drawStroke(sctx, s);
           sctx.globalCompositeOperation = 'destination-in';
-          sctx.drawImage(staticCache.landMaskCanvas, 0, 0);
+          sctx.drawImage(dmCtx ? staticCache.dynamicMaskCanvas : staticCache.landMaskCanvas, 0, 0);
           sctx.globalCompositeOperation = 'source-over';
           ctx.drawImage(staticCache.paintScratchCanvas, 0, 0);
         } else {
           drawStroke(ctx, s);
+          if (dmCtx) {
+            dmCtx.globalCompositeOperation = isWaterBrush ? 'destination-out' : 'source-over';
+            drawStroke(dmCtx, s, '#ffffff');
+          }
         }
       }
     }

@@ -194,7 +194,7 @@ import {
   getOffshoreIslandAt,
 } from '../src/world/WorldGeographyConfig';
 import { WorldBiomeSystem } from '../src/world/WorldBiomeSystem';
-import { WorldPaintedSurface } from '../src/world/WorldPaintedSurface';
+import { WorldPaintedSurface, getPaintedScatterRule } from '../src/world/WorldPaintedSurface';
 import { inferImageExtension } from '../src/systems/SpriteUrlUtils';
 import {
   PixelatedBrushPreviewCache,
@@ -3938,6 +3938,151 @@ function check(name: string, ok: boolean, detail: string = ''): void {
         matoCentralEastInteriorAsphalt === matoCentralEastInteriorSamples &&
         editedMidCovered,
       `offroad=${offroadCenterlineSamples}, oob=${outOfBoundsSamples}, leaks=${treeClearanceLeaks}, matoEast=${matoCentralEastInteriorAsphalt}/${matoCentralEastInteriorSamples}, editedMid=${editedMidCovered}`,
+    );
+  }
+
+  // Strategic World Map speedup: WorldBiomeSystem known-hint parity + persistent WorldMapBackdropCache pre-warming
+  {
+    const wbOpt = new WorldBiomeSystem();
+    const probeCoords: Array<[number, number]> = [
+      [5760, 4700],     // Mainland Harbor
+      [765, 798],       // Central start road
+      [65000, -1200],   // Mato / Floresta
+      [61500, 6200],    // Open-Pit Quarry
+      [74000, -43000],  // Arctic North
+      [74000, 44000],   // South Desert
+      [1800, 12800],    // Downtown NY
+      [-800, 14400],    // Atlantic Island
+      [8900, -8200],    // Frost Island
+      [24500, 22700],   // Dunes Island
+      [-7200, 4900],    // Emerald Island
+      [6300, 22600],    // South Island
+      [-2250, 14400],   // Open Ocean
+      [46750, -8000],   // Serra dos Ventos steep slope
+    ];
+    let hintParityOk = true;
+    for (const [px, py] of probeCoords) {
+      const m = wbOpt.coastMetric(px, py);
+      const altDirect = wbOpt.elevationAt(px, py);
+      const altHint = wbOpt.elevationAt(px, py, m);
+      const regDirect = wbOpt.regionAt(px, py);
+      const regHint = wbOpt.regionAt(px, py, m, altDirect);
+      const biomeDirect = wbOpt.biomeAt(px, py);
+      const biomeHint = wbOpt.biomeAt(px, py, altDirect);
+      if (
+        Math.abs(altDirect - altHint) > 1e-6 ||
+        regDirect !== regHint ||
+        biomeDirect !== biomeHint
+      ) {
+        hintParityOk = false;
+        break;
+      }
+    }
+
+    const cacheSrc = fs.readFileSync('src/world/WorldMapBackdropCache.ts', 'utf8');
+    const worldMapSrc = fs.readFileSync('src/components/WorldMapModal.tsx', 'utf8');
+    const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+    const terrainSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+
+    const persistentCacheWired =
+      cacheSrc.includes('WeakMap<object, BackdropCacheEntry>') &&
+      cacheSrc.includes('export function prewarmWorldMapBackdrop(') &&
+      cacheSrc.includes('export function getWorldMapBackdropIfReady(') &&
+      cacheSrc.includes('export function ensureWorldMapBackdropAsync(') &&
+      worldMapSrc.includes('getWorldMapBackdropIfReady(terrain)') &&
+      worldMapSrc.includes('ensureWorldMapBackdropAsync(terrain') &&
+      !worldMapSrc.includes('staticTerrainCacheRef') &&
+      appSrc.includes('prewarmWorldMapBackdrop(') &&
+      appSrc.includes("import('./components/WorldMapModal')") &&
+      terrainSrc.includes('cancelWorldMapBackdropPrewarm(this)');
+
+    check(
+      'Strategic World Map cache: WorldBiomeSystem known-hint parity across all biomes/islands & persistent pre-warmed backdrop',
+      hintParityOk && persistentCacheWired,
+      `hintParity=${hintParityOk}, persistentCacheWired=${persistentCacheWired}`,
+    );
+  }
+
+  // Painted islands over water: procedural trees/scatter & dynamic clipWater across stroke stack
+  {
+    const surface = new WorldPaintedSurface(1024);
+    const alwaysWater = () => true;
+
+    // 1) Paint a grass island over ocean water (clipWater: false)
+    surface.addPaintStroke({
+      material: 'grass',
+      radius: 140,
+      clipWater: false,
+      points: [{ x: 512, y: 512 }],
+    });
+    // 2) Paint forest on top WITH clipWater: true -> should land on the new island, stay clipped to its edge
+    surface.addPaintStroke({
+      material: 'forest',
+      radius: 90,
+      clipWater: true,
+      points: [{ x: 512, y: 512 }],
+    });
+    // 3) Carve a pond inside the island using water, then try painting grass with clipWater: true over the pond
+    surface.addPaintStroke({
+      material: 'water',
+      radius: 28,
+      clipWater: false,
+      points: [{ x: 512, y: 512 }],
+    });
+    surface.addPaintStroke({
+      material: 'grass',
+      radius: 24,
+      clipWater: true,
+      points: [{ x: 512, y: 512 }],
+    });
+
+    const centerMat = surface.getPaintedMaterialAt(512, 512, alwaysWater);
+    const forestRingMat = surface.getPaintedMaterialAt(570, 512, alwaysWater);
+    const grassOuterRimMat = surface.getPaintedMaterialAt(620, 512, alwaysWater);
+    const surroundingOceanMat = surface.getPaintedMaterialAt(900, 900, alwaysWater);
+
+    const rForest = getPaintedScatterRule('forest', 0.5);
+    const rAlpine = getPaintedScatterRule('forest_alpine', 0.5);
+    const rTundraSnow = getPaintedScatterRule('tundra', 0.6);
+    const rTundraPine = getPaintedScatterRule('tundra', 0.2);
+    const rSnow = getPaintedScatterRule('snow', 0.5);
+    const rSavanna = getPaintedScatterRule('savanna', 0.2);
+    const rGrass = getPaintedScatterRule('grass', 0.5);
+    const rMeadow = getPaintedScatterRule('meadow_lush', 0.5);
+    const rForestFloor = getPaintedScatterRule('forest_floor', 0.5);
+    const rSand = getPaintedScatterRule('sand', 0.5);
+    const rWater = getPaintedScatterRule('water', 0.5);
+
+    const chunkRendererSrc = fs.readFileSync('src/world/WorldChunkRenderer.ts', 'utf8');
+    const rendererFixed =
+      chunkRendererSrc.includes('if (painted === null && this.biomeSystem.isWater(wx, wy)) continue;') &&
+      chunkRendererSrc.includes('getPaintedScatterRule(painted') &&
+      chunkRendererSrc.includes('paintWaterMask');
+
+    check(
+      'Painted islands: forest/biome brushes spawn procedural trees over ocean & clipWater respects painted islands',
+      centerMat === 'water' &&
+        forestRingMat === 'forest' &&
+        grassOuterRimMat === 'grass' &&
+        surroundingOceanMat === null &&
+        rForest.allowsTrees &&
+        rForest.treeStyle === 'deciduous' &&
+        rForest.treeChance >= 0.45 &&
+        rAlpine.allowsTrees &&
+        rAlpine.treeStyle === 'alpine_pine' &&
+        rTundraSnow.treeStyle === 'snow_pine' &&
+        rTundraPine.treeStyle === 'alpine_pine' &&
+        rSnow.allowsTrees &&
+        rSnow.treeStyle === 'snow_pine' &&
+        rSavanna.allowsTrees &&
+        rSavanna.rockCactusChance > 0 &&
+        rGrass.allowsTrees &&
+        rMeadow.allowsTrees &&
+        !rForestFloor.allowsTrees &&
+        !rSand.allowsTrees &&
+        !rWater.allowsTrees &&
+        rendererFixed,
+      `mats=(${centerMat}/${forestRingMat}/${grassOuterRimMat}/${surroundingOceanMat}), renderer=${rendererFixed}`,
     );
   }
 }

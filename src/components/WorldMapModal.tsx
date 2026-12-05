@@ -13,7 +13,10 @@ import {
 } from '../systems/GpsSystem';
 import { FERRY_ROUTES, FERRY_TERMINAL_CATALOG } from '../systems/FerrySystem';
 import { World } from '../world/World';
-import { TERRAIN_PAINT_MAP, isWaterPaintMaterial } from '../world/WorldTerrain';
+import {
+  ensureWorldMapBackdropAsync,
+  getWorldMapBackdropIfReady,
+} from '../world/WorldMapBackdropCache';
 import { RoadNetwork } from '../systems/RoadNetwork';
 import type { MainScene } from '../scenes/MainScene';
 
@@ -110,12 +113,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const [gpsTick, setGpsTick] = useState(0);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const staticTerrainCacheRef = useRef<{
-    cw: number;
-    ch: number;
-    baseCanvas: HTMLCanvasElement;
-    landMaskCanvas: HTMLCanvasElement;
-  } | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragStateRef = useRef<{
     startX: number;
@@ -357,163 +354,26 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       .join(' ');
   }, [gpsSnapshot]);
 
-  // Bake procedural coastline/biomes once and composite live painted terrain strokes whenever reopened/edited
+  // Reuse persistent idle-prewarmed terrain backdrop across modal opens/closes; finish non-blockingly if still warming
   const paintStrokeCount = open && scene?.world?.terrain ? scene.world.terrain.getPaintStrokeCount() : 0;
-  const terrainBackdropUrl = useMemo(() => {
+  const terrain = scene?.world?.terrain ?? null;
+  const syncBackdropUrl = useMemo(() => {
     if (!hasOpened) return null;
-    const terrain = scene?.world?.terrain;
-    if (!terrain || typeof document === 'undefined') return null;
-    const cw = 640;
-    const ch = Math.round((WORLD_SPAN_H / WORLD_SPAN_W) * cw);
+    return getWorldMapBackdropIfReady(terrain);
+  }, [terrain, hasOpened, worldVersion, paintStrokeCount]);
 
-    if (
-      !staticTerrainCacheRef.current ||
-      staticTerrainCacheRef.current.cw !== cw ||
-      staticTerrainCacheRef.current.ch !== ch
-    ) {
-      const baseCanvas = document.createElement('canvas');
-      baseCanvas.width = cw;
-      baseCanvas.height = ch;
-      const baseCtx = baseCanvas.getContext('2d');
-      const landMaskCanvas = document.createElement('canvas');
-      landMaskCanvas.width = cw;
-      landMaskCanvas.height = ch;
-      const maskCtx = landMaskCanvas.getContext('2d');
-      if (!baseCtx || !maskCtx) return null;
-
-      const img = baseCtx.createImageData(cw, ch);
-      const maskImg = maskCtx.createImageData(cw, ch);
-      const buf = img.data;
-      const maskBuf = maskImg.data;
-      const stepX = WORLD_SPAN_W / cw;
-      const stepY = WORLD_SPAN_H / ch;
-
-      for (let py = 0; py < ch; py++) {
-        const wy = WORLD_MIN_Y + (py + 0.5) * stepY;
-        for (let px = 0; px < cw; px++) {
-          const wx = WORLD_MIN_X + (px + 0.5) * stepX;
-          const m = terrain.coastMetric(wx, wy);
-          let r = 11, g = 25, b = 39; // deep ocean
-          if (m >= -90 && m < 40) {
-            r = 16; g = 45; b = 68; // shallow coastal water
-          } else if (m >= 40 && m < 130) {
-            const shore = terrain.shoreKindAt(wx, wy);
-            if (shore === 'snow') { r = 152; g = 180; b = 200; }
-            else if (shore === 'desert') { r = 186; g = 144; b = 84; }
-            else if (shore === 'rock') { r = 74; g = 84; b = 94; }
-            else { r = 116; g = 102; b = 74; }
-          } else if (m >= 130) {
-            const region = terrain.regionAt(wx, wy);
-            const alt = terrain.elevationAt(wx, wy);
-            if (region === 18) { r = 134; g = 125; b = 110; }          // Pedreira Vale da Rocha (Open-Pit Quarry)
-            else if (region === 17) { r = 46; g = 68; b = 30; }       // Mato & Heath Scrubland
-            else if (region === 16) { r = 46; g = 112; b = 52; }      // Desert Oasis
-            else if (region === 15) { r = 148; g = 78; b = 52; }      // Red Canyon Mesa
-            else if (region === 14) { r = 182; g = 138; b = 78; }     // Golden Desert Dunes
-            else if (region === 13) { r = 120; g = 104; b = 62; }     // Savanna transition
-            else if (region === 12) { r = 118; g = 192; b = 228; }    // Frozen Glacial Lake
-            else if (region === 11) { r = 186; g = 212; b = 230; }    // Snowfields
-            else if (region === 10) { r = 82; g = 112; b = 108; }     // Tundra transition
-            else if (region === 3 && wy >= 9950) { r = 38; g = 49; b = 64; } // Downtown Metropolitano
-            else if (alt >= 500) { r = 84; g = 98; b = 112; }
-            else if (alt >= 280) { r = 53; g = 67; b = 79; }
-            else if (alt >= 55) { r = 24; g = 54; b = 42; }
-            else { r = 20; g = 42; b = 52; }
-            if (alt >= 60) {
-              const band = Math.floor(alt / 100);
-              const altR = terrain.elevationAt(wx + stepX, wy);
-              const altD = terrain.elevationAt(wx, wy + stepY);
-              if (Math.floor(altR / 100) !== band || Math.floor(altD / 100) !== band) {
-                r = Math.min(255, r + 24);
-                g = Math.min(255, g + 28);
-                b = Math.min(255, b + 32);
-              }
-            }
-          }
-          const idx = (py * cw + px) * 4;
-          buf[idx] = r;
-          buf[idx + 1] = g;
-          buf[idx + 2] = b;
-          buf[idx + 3] = 255;
-
-          const onLand = m >= 40 ? 255 : 0;
-          maskBuf[idx] = 255;
-          maskBuf[idx + 1] = 255;
-          maskBuf[idx + 2] = 255;
-          maskBuf[idx + 3] = onLand;
-        }
-      }
-      baseCtx.putImageData(img, 0, 0);
-      maskCtx.putImageData(maskImg, 0, 0);
-      staticTerrainCacheRef.current = { cw, ch, baseCanvas, landMaskCanvas };
+  const [asyncBackdropUrl, setAsyncBackdropUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || !terrain || syncBackdropUrl) {
+      if (syncBackdropUrl) setAsyncBackdropUrl(null);
+      return;
     }
+    return ensureWorldMapBackdropAsync(terrain, (url) => {
+      setAsyncBackdropUrl(url);
+    });
+  }, [open, terrain, syncBackdropUrl, worldVersion, paintStrokeCount]);
 
-    const { baseCanvas, landMaskCanvas } = staticTerrainCacheRef.current;
-    const paintStrokes = terrain.getPaintStrokes();
-    if (paintStrokes.length === 0) {
-      return baseCanvas.toDataURL('image/png');
-    }
-
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = cw;
-    outCanvas.height = ch;
-    const ctx = outCanvas.getContext('2d');
-    if (!ctx) return baseCanvas.toDataURL('image/png');
-    ctx.drawImage(baseCanvas, 0, 0);
-
-    const scratchCanvas = document.createElement('canvas');
-    scratchCanvas.width = cw;
-    scratchCanvas.height = ch;
-    const sctx = scratchCanvas.getContext('2d');
-
-    const scaleX = cw / WORLD_SPAN_W;
-    const scaleY = ch / WORLD_SPAN_H;
-    const scale = Math.min(scaleX, scaleY);
-
-    const drawStroke = (target: CanvasRenderingContext2D, s: (typeof paintStrokes)[number]) => {
-      if (s.points.length === 0) return;
-      const color = TERRAIN_PAINT_MAP[s.material]?.minimapColor ?? '#64748b';
-      const r = Math.max(0.8, s.radius * scale);
-      target.save();
-      target.lineCap = 'round';
-      target.lineJoin = 'round';
-      target.fillStyle = color;
-      target.strokeStyle = color;
-      if (s.points.length === 1) {
-        target.beginPath();
-        target.arc((s.points[0].x - WORLD_MIN_X) * scaleX, (s.points[0].y - WORLD_MIN_Y) * scaleY, r, 0, Math.PI * 2);
-        target.fill();
-      } else {
-        target.lineWidth = r * 2;
-        target.beginPath();
-        for (let i = 0; i < s.points.length; i++) {
-          const mx = (s.points[i].x - WORLD_MIN_X) * scaleX;
-          const my = (s.points[i].y - WORLD_MIN_Y) * scaleY;
-          if (i === 0) target.moveTo(mx, my);
-          else target.lineTo(mx, my);
-        }
-        target.stroke();
-      }
-      target.restore();
-    };
-
-    for (const s of paintStrokes) {
-      const clipShore = s.clipWater && !isWaterPaintMaterial(s.material);
-      if (clipShore && sctx) {
-        sctx.clearRect(0, 0, cw, ch);
-        sctx.globalCompositeOperation = 'source-over';
-        drawStroke(sctx, s);
-        sctx.globalCompositeOperation = 'destination-in';
-        sctx.drawImage(landMaskCanvas, 0, 0);
-        sctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(scratchCanvas, 0, 0);
-      } else {
-        drawStroke(ctx, s);
-      }
-    }
-
-    return outCanvas.toDataURL('image/png');
-  }, [scene, hasOpened, worldVersion, paintStrokeCount]);
+  const terrainBackdropUrl = syncBackdropUrl ?? asyncBackdropUrl;
 
   const viewW = WORLD_SPAN_W / camera.zoom;
   const viewH = WORLD_SPAN_H / camera.zoom;

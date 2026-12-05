@@ -25,6 +25,7 @@ import {
   TERRAIN_CHUNK_WORLD_PX,
   WorldChunkRenderer,
 } from './WorldChunkRenderer';
+import { cancelWorldMapBackdropPrewarm } from './WorldMapBackdropCache';
 
 export {
   TERRAIN_PAINT_CATALOG,
@@ -513,24 +514,24 @@ export class WorldTerrain {
     return this.biomeSystem.isBeach(x, y);
   }
 
-  public elevationAt(x: number, y: number): number {
-    return this.biomeSystem.elevationAt(x, y);
+  public elevationAt(x: number, y: number, knownCoastMetric?: number): number {
+    return this.biomeSystem.elevationAt(x, y, knownCoastMetric);
   }
 
   public slopeAt(x: number, y: number): TerrainSlopeSample {
     return this.biomeSystem.slopeAt(x, y);
   }
 
-  public biomeAt(x: number, y: number): WorldBiome {
-    return this.biomeSystem.biomeAt(x, y);
+  public biomeAt(x: number, y: number, knownAlt?: number): WorldBiome {
+    return this.biomeSystem.biomeAt(x, y, knownAlt);
   }
 
-  public regionAt(x: number, y: number): number {
-    return this.biomeSystem.regionAt(x, y);
+  public regionAt(x: number, y: number, knownCoastMetric?: number, knownAlt?: number): number {
+    return this.biomeSystem.regionAt(x, y, knownCoastMetric, knownAlt);
   }
 
-  public shoreKindAt(x: number, y: number): 'snow' | 'desert' | 'rock' | 'sand' {
-    return this.biomeSystem.shoreKindAt(x, y);
+  public shoreKindAt(x: number, y: number, knownAlt?: number): 'snow' | 'desert' | 'rock' | 'sand' {
+    return this.biomeSystem.shoreKindAt(x, y, knownAlt);
   }
 
   // ======================================================================
@@ -726,6 +727,7 @@ export class WorldTerrain {
     this.activeTrunkBodies.clear();
     this.trunkSubCells.clear();
     this.lastTrunkCenterCell = null;
+    cancelWorldMapBackdropPrewarm(this);
     this.paintedSurface.clear();
     this.chunkRenderer.destroy();
     if (this.scene.textures.exists('terrain_overview')) this.scene.textures.remove('terrain_overview');

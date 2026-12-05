@@ -14,6 +14,7 @@ import { WorldBiomeSystem } from './WorldBiomeSystem';
 import {
   TERRAIN_PAINT_MAP,
   WorldPaintedSurface,
+  getPaintedScatterRule,
   isWaterPaintMaterial,
   type TerrainPaintMaterial,
 } from './WorldPaintedSurface';
@@ -32,6 +33,9 @@ export class WorldChunkRenderer {
   public canopyScratchCanvas: HTMLCanvasElement | null = null;
   private canopyScratchCtx: CanvasRenderingContext2D | null = null;
   private tileCellTags: Uint8Array = new Uint8Array(
+    (TERRAIN_CHUNK_TEXEL_RES / 8) * (TERRAIN_CHUNK_TEXEL_RES / 8),
+  );
+  private paintWaterMask: Uint8Array = new Uint8Array(
     (TERRAIN_CHUNK_TEXEL_RES / 8) * (TERRAIN_CHUNK_TEXEL_RES / 8),
   );
 
@@ -135,7 +139,7 @@ export class WorldChunkRenderer {
             r = 138; g = 116; b = 77;
           }
         } else {
-          const region = this.biomeSystem.regionAt(wx, wy);
+          const region = this.biomeSystem.regionAt(wx, wy, m);
           const rgb = REGION_RGB[region] ?? REGION_RGB[0];
           r = rgb[0];
           g = rgb[1];
@@ -325,6 +329,13 @@ export class WorldChunkRenderer {
     const baseCellX = cx * gridN;
     const baseCellY = cy * gridN;
 
+    const waterGrid = this.paintWaterMask;
+    const totalCells = gridN * gridN;
+    for (let i = 0; i < totalCells; i++) {
+      const t = tags[i];
+      waterGrid[i] = t === 1 || t === 2 ? 1 : 0;
+    }
+
     for (const stroke of chunkStrokes) {
       const bounds = this.paintedSurface.strokeBounds(stroke);
       const gx0 = Math.max(0, Math.floor((bounds.minX - chunkBaseX) / TERRAIN_PAINT_CELL_WORLD_PX));
@@ -333,7 +344,9 @@ export class WorldChunkRenderer {
       const gy1 = Math.min(gridN - 1, Math.floor((bounds.maxY - chunkBaseY) / TERRAIN_PAINT_CELL_WORLD_PX));
       if (gx1 < gx0 || gy1 < gy0) continue;
 
-      const clipShore = stroke.clipWater && !isWaterPaintMaterial(stroke.material);
+      const isWaterBrush = isWaterPaintMaterial(stroke.material);
+      const clipShore = stroke.clipWater && !isWaterBrush;
+      const nextWaterBit = isWaterBrush ? 1 : 0;
 
       mctx.save();
       mctx.globalCompositeOperation = 'source-over';
@@ -346,12 +359,10 @@ export class WorldChunkRenderer {
         const ty = gy * cell;
         const worldCellY = baseCellY + gy;
         for (let gx = gx0; gx <= gx1; gx++) {
-          if (clipShore) {
-            const t = tags[row + gx];
-            if (t === 1 || t === 2) continue;
-          }
+          if (clipShore && waterGrid[row + gx] === 1) continue;
           if (isPixelatedPaintCellFilled(baseCellX + gx, worldCellY, stroke.points, stroke.radius)) {
             mctx.fillRect(gx * cell, ty, cell, cell);
+            waterGrid[row + gx] = nextWaterBit;
             anyFilled = true;
           }
         }
@@ -498,7 +509,7 @@ export class WorldChunkRenderer {
             tag = 3;
           }
         } else {
-          const region = this.biomeSystem.regionAt(wx, wy);
+          const region = this.biomeSystem.regionAt(wx, wy, m);
           color = this.biomeSystem.landCellColor(wx, wy, region, isMountainChunk);
           if (region === 0) tag = 5;
           else if (region === 1) tag = 6;
@@ -710,9 +721,9 @@ export class WorldChunkRenderer {
         const wy = chunkBaseY + ly * pxToWorld;
         const painted = this.paintedSurface.getPaintedMaterialAt(wx, wy, isWaterFn);
         if (painted !== null && TERRAIN_PAINT_MAP[painted].clearsTrees) continue;
-        if (this.biomeSystem.isWater(wx, wy)) continue;
+        if (painted === null && this.biomeSystem.isWater(wx, wy)) continue;
         if (painted === null && this.biomeSystem.isBeach(wx, wy)) continue;
-        const region = this.biomeSystem.regionAt(wx, wy);
+        const region = painted === null ? this.biomeSystem.regionAt(wx, wy) : 0;
         if (
           painted === null &&
           (region === 3 || region === 4 || region === 6 || region === 5 || region === 9 || region === 12)
@@ -720,10 +731,21 @@ export class WorldChunkRenderer {
           continue;
         }
 
-        if (painted === null && (region === 14 || region === 15 || (region === 13 && rand(ix, iy, 41) < 0.65))) {
-          const rockChance = region === 15 ? 0.14 : region === 14 ? 0.065 : 0.085;
+        const paintScatter = painted !== null ? getPaintedScatterRule(painted, rand(ix, iy, 47)) : null;
+
+        if (
+          (paintScatter && paintScatter.rockCactusChance > 0) ||
+          (painted === null && (region === 14 || region === 15 || (region === 13 && rand(ix, iy, 41) < 0.65)))
+        ) {
+          const rockChance = paintScatter
+            ? paintScatter.rockCactusChance
+            : region === 15
+              ? 0.14
+              : region === 14
+                ? 0.065
+                : 0.085;
           if (rand(ix, iy, 11) > rockChance) continue;
-          if (wx > 73000 && wx < 75000 && wy > 43000 && wy < 45000) continue;
+          if (painted === null && wx > 73000 && wx < 75000 && wy > 43000 && wy < 45000) continue;
           const r = 6 + rand(ix, iy, 13) * 5.5;
           const worldPad = r * 1.45 * pxToWorld;
           if (this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
@@ -768,46 +790,31 @@ export class WorldChunkRenderer {
           continue;
         }
 
-        const isSnowTree =
-          painted === 'snow' ||
-          (painted === 'tundra' && rand(ix, iy, 47) > 0.35) ||
-          (painted === null && (region === 11 || (region === 10 && rand(ix, iy, 47) > 0.38)));
+        const isSnowTree = paintScatter
+          ? paintScatter.treeStyle === 'snow_pine'
+          : region === 11 || (region === 10 && rand(ix, iy, 47) > 0.38);
         const isOasisPalm = painted === null && region === 16;
-        const isAlpineForest =
-          !isSnowTree &&
-          !isOasisPalm &&
-          (painted === 'forest_alpine' || painted === 'tundra' || (painted === null && (region === 7 || region === 10)));
+        const isAlpineForest = paintScatter
+          ? paintScatter.treeStyle === 'alpine_pine'
+          : !isSnowTree && !isOasisPalm && (region === 7 || region === 10);
 
-        const chance =
-          painted === 'forest'
-            ? 0.44
-            : painted === 'forest_alpine'
-              ? 0.42
-              : painted === 'tundra'
-                ? 0.28
-                : painted === 'snow'
-                  ? 0.20
-                  : painted === 'savanna'
+        const chance = paintScatter
+          ? paintScatter.treeChance
+          : region === 16
+            ? 0.30
+            : region === 17
+              ? 0.22
+              : region === 11
+                ? 0.22
+                : region === 10
+                  ? 0.30
+                  : region === 13
                     ? 0.04
-                    : painted === 'meadow_lush'
-                      ? 0.02
-                      : painted === 'grass'
-                        ? 0.03
-                        : region === 16
-                          ? 0.30
-                          : region === 17
-                            ? 0.22
-                            : region === 11
-                              ? 0.22
-                              : region === 10
-                                ? 0.30
-                                : region === 13
-                                  ? 0.04
-                                  : region === 7
-                                    ? 0.38
-                                    : region === 1
-                                      ? 0.5
-                                      : 0.03;
+                    : region === 7
+                      ? 0.38
+                      : region === 1
+                        ? 0.5
+                        : 0.03;
         if (rand(ix, iy, 11) > chance) continue;
 
         if (painted === null && region === 7 && wx > -2720 && wx < -1960 && wy > -920 && wy < -200) continue;
@@ -867,7 +874,7 @@ export class WorldChunkRenderer {
               ? '#3f8a36'
               : isAlpineForest
                 ? '#1d4229'
-                : region === 1
+                : painted === 'forest' || region === 1
                   ? '#2e5424'
                   : '#2b4e22';
           targetCanopyCtx.beginPath();

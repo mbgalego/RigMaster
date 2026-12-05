@@ -122,6 +122,55 @@ export const TERRAIN_PAINT_MAP: Record<TerrainPaintMaterial, TerrainPaintMateria
 
 export const VALID_PAINT_MATERIALS = new Set<string>(TERRAIN_PAINT_CATALOG.map((m) => m.id));
 
+export type ProceduralTreeStyle = 'deciduous' | 'alpine_pine' | 'snow_pine' | 'palm';
+
+export interface PaintedScatterRule {
+  allowsTrees: boolean;
+  treeChance: number;
+  rockCactusChance: number;
+  treeStyle: ProceduralTreeStyle;
+}
+
+/**
+ * Returns deterministic procedural tree & scatter probabilities for painted terrain brushes.
+ * Used both on the continent and on player-created islands over water.
+ */
+export function getPaintedScatterRule(
+  material: TerrainPaintMaterial,
+  randSelector: number,
+): PaintedScatterRule {
+  if (TERRAIN_PAINT_MAP[material].clearsTrees) {
+    return { allowsTrees: false, treeChance: 0, rockCactusChance: 0, treeStyle: 'deciduous' };
+  }
+  switch (material) {
+    case 'forest':
+      return { allowsTrees: true, treeChance: 0.48, rockCactusChance: 0, treeStyle: 'deciduous' };
+    case 'forest_alpine':
+      return { allowsTrees: true, treeChance: 0.44, rockCactusChance: 0, treeStyle: 'alpine_pine' };
+    case 'tundra':
+      return {
+        allowsTrees: true,
+        treeChance: 0.28,
+        rockCactusChance: 0,
+        treeStyle: randSelector > 0.35 ? 'snow_pine' : 'alpine_pine',
+      };
+    case 'snow':
+      return { allowsTrees: true, treeChance: 0.22, rockCactusChance: 0, treeStyle: 'snow_pine' };
+    case 'savanna':
+      return {
+        allowsTrees: true,
+        treeChance: 0.04,
+        rockCactusChance: randSelector < 0.55 ? 0.065 : 0,
+        treeStyle: 'deciduous',
+      };
+    case 'meadow_lush':
+      return { allowsTrees: true, treeChance: 0.03, rockCactusChance: 0, treeStyle: 'deciduous' };
+    case 'grass':
+    default:
+      return { allowsTrees: true, treeChance: 0.03, rockCactusChance: 0, treeStyle: 'deciduous' };
+  }
+}
+
 function clampRadius(radius: number): number {
   return Math.max(16, Math.min(480, Math.round(radius)));
 }
@@ -466,17 +515,20 @@ export class WorldPaintedSurface {
     if (!list || list.length === 0) return null;
 
     const { cellX, cellY, centerX, centerY } = snapWorldToPaintCell(x, y);
-    let cachedWater: boolean | null = null;
-    for (let i = list.length - 1; i >= 0; i--) {
+    let effectiveWater: boolean | null = null;
+    let result: TerrainPaintMaterial | null = null;
+    for (let i = 0; i < list.length; i++) {
       const s = list[i];
       if (!isPixelatedPaintCellFilled(cellX, cellY, s.points, s.radius)) continue;
-      if (s.clipWater && !isWaterPaintMaterial(s.material)) {
-        if (cachedWater === null) cachedWater = isWaterFn(centerX, centerY);
-        if (cachedWater) continue;
+      const isWaterBrush = isWaterPaintMaterial(s.material);
+      if (s.clipWater && !isWaterBrush) {
+        if (effectiveWater === null) effectiveWater = isWaterFn(centerX, centerY);
+        if (effectiveWater) continue;
       }
-      return s.material;
+      result = s.material;
+      effectiveWater = isWaterBrush;
     }
-    return null;
+    return result;
   }
 
   public paintedGripAt(

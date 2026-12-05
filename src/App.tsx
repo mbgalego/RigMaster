@@ -29,6 +29,7 @@ import {
   TERRAIN_PAINT_CATALOG,
   type TerrainPaintMaterial,
 } from './world/WorldTerrain';
+import { prewarmWorldMapBackdrop } from './world/WorldMapBackdropCache';
 import type { DealershipId, TruckType, UpgradeSlot } from './systems/TruckCatalog';
 import type { GpsPoiCategory } from './systems/GpsSystem';
 import { ReputationSystem, type GameMode } from './systems/ReputationSystem';
@@ -628,6 +629,16 @@ export default function App() {
       unsub?.();
     };
   }, [isEditorMode]);
+
+  // Preload WorldMapModal JS chunk and pre-warm its terrain backdrop during idle slices after boot
+  useEffect(() => {
+    if (!bootState.ready) return;
+    void import('./components/WorldMapModal');
+    const terrain = getMainScene()?.world?.terrain;
+    if (terrain) {
+      prewarmWorldMapBackdrop(terrain);
+    }
+  }, [bootState.ready]);
 
   // Keep the Phaser canvas & keyboard plugins from stealing pointer or keyboard events
   // while any HTML modal is open or any text/select input has focus.

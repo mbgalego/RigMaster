@@ -105,7 +105,9 @@ export class WorldBiomeSystem {
   }
 
   private ellipseMetric(x: number, y: number, cx: number, cy: number, rx: number, ry: number): number {
-    const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+    const nx = (x - cx) / rx;
+    const ny = (y - cy) / ry;
+    const d = Math.sqrt(nx * nx + ny * ny);
     return (1 - d) * Math.min(rx, ry);
   }
 
@@ -122,7 +124,9 @@ export class WorldBiomeSystem {
     const dy = by - ay;
     const l2 = dx * dx + dy * dy;
     const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
-    return radius - Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+    const px = x - (ax + t * dx);
+    const py = y - (ay + t * dy);
+    return radius - Math.sqrt(px * px + py * py);
   }
 
   private ellipseShapeMetric(x: number, y: number, shape: EllipseShape): number {
@@ -134,8 +138,13 @@ export class WorldBiomeSystem {
   }
 
   private peakAltitude(x: number, y: number, peak: ElevationPeakSpec): number {
-    const dist = Math.hypot((x - peak.cx) / peak.rx, (y - peak.cy) / peak.ry);
-    return peak.heightM * (1 - smoothstep(peak.innerEdge, peak.outerEdge, dist));
+    const nx = (x - peak.cx) / peak.rx;
+    const ny = (y - peak.cy) / peak.ry;
+    const outer = peak.outerEdge;
+    if (nx <= -outer || nx >= outer || ny <= -outer || ny >= outer) return 0;
+    const dist = Math.sqrt(nx * nx + ny * ny);
+    if (dist >= outer) return 0;
+    return peak.heightM * (1 - smoothstep(peak.innerEdge, outer, dist));
   }
 
   // ======================================================================
@@ -160,10 +169,9 @@ export class WorldBiomeSystem {
     const dx1 = Math.min(x, bounds.origW - x);
     const dy1 = Math.min(y, bounds.origH - y);
     const d1 = Math.min(dx1, dy1);
-    const corner1 = Math.hypot(
-      Math.max(0, cfg.origCornerMargin - dx1),
-      Math.max(0, cfg.origCornerMargin - dy1),
-    );
+    const cx1 = Math.max(0, cfg.origCornerMargin - dx1);
+    const cy1 = Math.max(0, cfg.origCornerMargin - dy1);
+    const corner1 = Math.sqrt(cx1 * cx1 + cy1 * cy1);
     const mainBase = d1 - corner1 * cfg.origCornerFactor;
 
     // 2. Complete Serra dos Ventos Alpine Massif
@@ -212,10 +220,9 @@ export class WorldBiomeSystem {
     const fcCoreX = Math.min(x - fc.minX, fc.maxX - x);
     const fcCoreY = Math.min(y - fc.minY, fc.maxY - y);
     const fcRect = Math.min(fcCoreX, fcCoreY);
-    const fcCorner = Math.hypot(
-      Math.max(0, fc.cornerMargin - fcCoreX),
-      Math.max(0, fc.cornerMargin - fcCoreY),
-    );
+    const fcx = Math.max(0, fc.cornerMargin - fcCoreX);
+    const fcy = Math.max(0, fc.cornerMargin - fcCoreY);
+    const fcCorner = Math.sqrt(fcx * fcx + fcy * fcy);
     let forestMass = fcRect - fcCorner * fc.cornerFactor;
     forestMass = smoothMax(forestMass, this.ellipseShapeMetric(x, y, fc.nwCape), fc.smoothK);
     forestMass = smoothMax(forestMass, this.ellipseShapeMetric(x, y, fc.swCape), fc.smoothK);
@@ -248,10 +255,9 @@ export class WorldBiomeSystem {
     const dtCoreX = Math.min(x - cfg.downtown.minX, cfg.downtown.maxX - x);
     const dtCoreY = Math.min(y - cfg.downtown.minY, cfg.downtown.maxY - y);
     const dtRect = Math.min(dtCoreX, dtCoreY);
-    const dtCorner = Math.hypot(
-      Math.max(0, cfg.downtown.cornerMargin - dtCoreX),
-      Math.max(0, cfg.downtown.cornerMargin - dtCoreY),
-    );
+    const dtx = Math.max(0, cfg.downtown.cornerMargin - dtCoreX);
+    const dty = Math.max(0, cfg.downtown.cornerMargin - dtCoreY);
+    const dtCorner = Math.sqrt(dtx * dtx + dty * dty);
     const dtPeninsula = dtRect - dtCorner * cfg.downtown.cornerFactor;
     const dtBatterySouth = this.ellipseShapeMetric(x, y, cfg.downtown.batterySouth);
     const dtNeck = this.capsuleShapeMetric(x, y, cfg.downtown.neck);
@@ -332,7 +338,7 @@ export class WorldBiomeSystem {
    * - Pico Branco (NE Snow, ~440m) with flat Base Ártica & Frozen Glacial Lake basin (0m).
    * - Red Canyon Mesas (SE Desert, ~195m flat plateaus) with flat Oásis do Deserto (0m).
    */
-  public elevationAt(x: number, y: number): number {
+  public elevationAt(x: number, y: number, knownCoastMetric?: number): number {
     // Fast-path: original RigWorld island and Southern Downtown peninsula stay flat at 0m
     if (x >= 50 && x <= 13400 && y >= 50 && y <= 19400) return 0;
 
@@ -342,41 +348,55 @@ export class WorldBiomeSystem {
       if (island.id === 'atlantic_island' || island.id === 'south_island') return 0;
       if (island.id === 'frost_island') {
         const { peak, flatHub, flatLake } = elevCfg.islandProfiles.frost_island;
-        const peakDist = Math.hypot((x - peak.cx) / peak.rx, (y - peak.cy) / peak.ry);
+        const px = (x - peak.cx) / peak.rx;
+        const py = (y - peak.cy) / peak.ry;
+        const peakDist = Math.sqrt(px * px + py * py);
         let ih = peak.heightM * (1 - smoothstep(peak.innerEdge, peak.outerEdge, peakDist));
-        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.hypot(x - flatHub.cx, y - flatHub.cy));
+        const hx = x - flatHub.cx;
+        const hy = y - flatHub.cy;
+        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.sqrt(hx * hx + hy * hy));
+        const lx = (x - flatLake.cx) / flatLake.rx;
+        const ly = (y - flatLake.cy) / flatLake.ry;
         const lakeMask =
-          1 -
-          smoothstep(
-            flatLake.innerEdge,
-            flatLake.outerEdge,
-            Math.hypot((x - flatLake.cx) / flatLake.rx, (y - flatLake.cy) / flatLake.ry),
-          );
+          1 - smoothstep(flatLake.innerEdge, flatLake.outerEdge, Math.sqrt(lx * lx + ly * ly));
         ih *= 1 - Math.max(hubMask, lakeMask);
         if (ih <= 0.2) return 0;
-        const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+        const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
+        const coastTaper = coastM >= 520 ? 1 : smoothstep(50, 520, coastM);
         return Math.max(0, ih * coastTaper);
       }
       if (island.id === 'dunes_island') {
         const { mesa, flatHub, flatOasis } = elevCfg.islandProfiles.dunes_island;
-        const mesaDist = Math.hypot((x - mesa.cx) / mesa.rx, (y - mesa.cy) / mesa.ry);
+        const mx = (x - mesa.cx) / mesa.rx;
+        const my = (y - mesa.cy) / mesa.ry;
+        const mesaDist = Math.sqrt(mx * mx + my * my);
         let ih = mesa.heightM * (1 - smoothstep(mesa.innerEdge, mesa.outerEdge, mesaDist));
-        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.hypot(x - flatHub.cx, y - flatHub.cy));
+        const hx = x - flatHub.cx;
+        const hy = y - flatHub.cy;
+        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.sqrt(hx * hx + hy * hy));
+        const ox = x - flatOasis.cx;
+        const oy = y - flatOasis.cy;
         const oasisMask =
-          1 - smoothstep(flatOasis.innerR, flatOasis.outerR, Math.hypot(x - flatOasis.cx, y - flatOasis.cy));
+          1 - smoothstep(flatOasis.innerR, flatOasis.outerR, Math.sqrt(ox * ox + oy * oy));
         ih *= 1 - Math.max(hubMask, oasisMask);
         if (ih <= 0.2) return 0;
-        const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+        const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
+        const coastTaper = coastM >= 520 ? 1 : smoothstep(50, 520, coastM);
         return Math.max(0, ih * coastTaper);
       }
       if (island.id === 'emerald_island') {
         const { ridge, flatHub } = elevCfg.islandProfiles.emerald_island;
-        const ridgeDist = Math.hypot((x - ridge.cx) / ridge.rx, (y - ridge.cy) / ridge.ry);
+        const rx = (x - ridge.cx) / ridge.rx;
+        const ry = (y - ridge.cy) / ridge.ry;
+        const ridgeDist = Math.sqrt(rx * rx + ry * ry);
         let ih = ridge.heightM * (1 - smoothstep(ridge.innerEdge, ridge.outerEdge, ridgeDist));
-        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.hypot(x - flatHub.cx, y - flatHub.cy));
+        const hx = x - flatHub.cx;
+        const hy = y - flatHub.cy;
+        const hubMask = 1 - smoothstep(flatHub.innerR, flatHub.outerR, Math.sqrt(hx * hx + hy * hy));
         ih *= 1 - hubMask;
         if (ih <= 0.2) return 0;
-        const coastTaper = smoothstep(50, 520, this.coastMetric(x, y));
+        const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
+        const coastTaper = coastM >= 520 ? 1 : smoothstep(50, 520, coastM);
         return Math.max(0, ih * coastTaper);
       }
     }
@@ -397,25 +417,22 @@ export class WorldBiomeSystem {
       const quarryRimAlt = this.peakAltitude(x, y, eastCfg.quarryRim);
 
       // Flat-topped Desert Canyon Mesas
-      const mesaCDist = Math.hypot(
-        (x - eastCfg.mesaCentral.cx) / eastCfg.mesaCentral.rx,
-        (y - eastCfg.mesaCentral.cy) / eastCfg.mesaCentral.ry,
-      );
+      const mcx = (x - eastCfg.mesaCentral.cx) / eastCfg.mesaCentral.rx;
+      const mcy = (y - eastCfg.mesaCentral.cy) / eastCfg.mesaCentral.ry;
+      const mesaCDist = Math.sqrt(mcx * mcx + mcy * mcy);
       const mesaCAlt =
         eastCfg.mesaCentral.heightM *
         (1 - smoothstep(eastCfg.mesaCentral.innerEdge, eastCfg.mesaCentral.outerEdge, mesaCDist));
 
-      const mesaEDist = Math.hypot(
-        (x - eastCfg.mesaEast.cx) / eastCfg.mesaEast.rx,
-        (y - eastCfg.mesaEast.cy) / eastCfg.mesaEast.ry,
-      );
+      const mex = (x - eastCfg.mesaEast.cx) / eastCfg.mesaEast.rx;
+      const mey = (y - eastCfg.mesaEast.cy) / eastCfg.mesaEast.ry;
+      const mesaEDist = Math.sqrt(mex * mex + mey * mey);
       const mesaEAlt =
         eastCfg.mesaEast.heightM * (1 - smoothstep(eastCfg.mesaEast.innerEdge, eastCfg.mesaEast.outerEdge, mesaEDist));
 
-      const mesaSDist = Math.hypot(
-        (x - eastCfg.mesaSouth.cx) / eastCfg.mesaSouth.rx,
-        (y - eastCfg.mesaSouth.cy) / eastCfg.mesaSouth.ry,
-      );
+      const msx = (x - eastCfg.mesaSouth.cx) / eastCfg.mesaSouth.rx;
+      const msy = (y - eastCfg.mesaSouth.cy) / eastCfg.mesaSouth.ry;
+      const mesaSDist = Math.sqrt(msx * msx + msy * msy);
       const mesaSAlt =
         eastCfg.mesaSouth.heightM *
         (1 - smoothstep(eastCfg.mesaSouth.innerEdge, eastCfg.mesaSouth.outerEdge, mesaSDist));
@@ -440,7 +457,9 @@ export class WorldBiomeSystem {
 
       // Open-Pit Quarry Crater ("Pedreira a Céu Aberto"): stepped/terraced excavation pit carving downward inside rim
       const qp = eastCfg.quarryPit;
-      const pitNorm = Math.hypot((x - qp.cx) / qp.rx, (y - qp.cy) / qp.ry);
+      const qpx = (x - qp.cx) / qp.rx;
+      const qpy = (y - qp.cy) / qp.ry;
+      const pitNorm = Math.sqrt(qpx * qpx + qpy * qpy);
       if (pitNorm < 1.12) {
         const pitBlend = 1 - smoothstep(0.84, 1.08, pitNorm);
         // Smooth terraced steps + steady spiral ramp grade (~10-15%) from rim (300m) down to pit floor (25m)
@@ -452,47 +471,44 @@ export class WorldBiomeSystem {
 
       // Flatten HUB yards smoothly so docks, garages, and HQ buildings sit completely level
       const qYard = eastCfg.flatQuarryYard;
+      const qyx = x - qYard.cx;
+      const qyy = y - qYard.cy;
       const qYardBlend =
-        1 - smoothstep(qYard.innerR, qYard.outerR, Math.hypot(x - qYard.cx, y - qYard.cy));
+        1 - smoothstep(qYard.innerR, qYard.outerR, Math.sqrt(qyx * qyx + qyy * qyy));
       if (qYardBlend > 0.001) {
         eh = linearInterp(eh, qYard.targetAltM, qYardBlend);
       }
 
       const fHub = eastCfg.flatFlorestaHub;
+      const fhx = x - fHub.cx;
+      const fhy = y - fHub.cy;
       const fHubBlend =
-        1 - smoothstep(fHub.innerR, fHub.outerR, Math.hypot(x - fHub.cx, y - fHub.cy));
+        1 - smoothstep(fHub.innerR, fHub.outerR, Math.sqrt(fhx * fhx + fhy * fhy));
       if (fHubBlend > 0.001) {
         eh = linearInterp(eh, fHub.targetAltM, fHubBlend);
       }
 
       const pHub = eastCfg.flatPlanaltoHub;
+      const phx = x - pHub.cx;
+      const phy = y - pHub.cy;
       const pHubBlend =
-        1 - smoothstep(pHub.innerR, pHub.outerR, Math.hypot(x - pHub.cx, y - pHub.cy));
+        1 - smoothstep(pHub.innerR, pHub.outerR, Math.sqrt(phx * phx + phy * phy));
       if (pHubBlend > 0.001) {
         eh = linearInterp(eh, pHub.targetAltM, pHubBlend);
       }
 
+      const ax = x - eastCfg.flatArctic.cx;
+      const ay = y - eastCfg.flatArctic.cy;
       const arcticFlat =
-        1 -
-        smoothstep(
-          eastCfg.flatArctic.innerR,
-          eastCfg.flatArctic.outerR,
-          Math.hypot(x - eastCfg.flatArctic.cx, y - eastCfg.flatArctic.cy),
-        );
+        1 - smoothstep(eastCfg.flatArctic.innerR, eastCfg.flatArctic.outerR, Math.sqrt(ax * ax + ay * ay));
+      const lx = (x - eastCfg.flatLake.cx) / eastCfg.flatLake.rx;
+      const ly = (y - eastCfg.flatLake.cy) / eastCfg.flatLake.ry;
       const lakeFlat =
-        1 -
-        smoothstep(
-          eastCfg.flatLake.innerEdge,
-          eastCfg.flatLake.outerEdge,
-          Math.hypot((x - eastCfg.flatLake.cx) / eastCfg.flatLake.rx, (y - eastCfg.flatLake.cy) / eastCfg.flatLake.ry),
-        );
+        1 - smoothstep(eastCfg.flatLake.innerEdge, eastCfg.flatLake.outerEdge, Math.sqrt(lx * lx + ly * ly));
+      const ox = x - eastCfg.flatOasis.cx;
+      const oy = y - eastCfg.flatOasis.cy;
       const oasisFlat =
-        1 -
-        smoothstep(
-          eastCfg.flatOasis.innerR,
-          eastCfg.flatOasis.outerR,
-          Math.hypot(x - eastCfg.flatOasis.cx, y - eastCfg.flatOasis.cy),
-        );
+        1 - smoothstep(eastCfg.flatOasis.innerR, eastCfg.flatOasis.outerR, Math.sqrt(ox * ox + oy * oy));
       eh *= 1 - Math.max(arcticFlat, lakeFlat, oasisFlat);
 
       if (eh <= 0.2) return 0;
@@ -508,7 +524,8 @@ export class WorldBiomeSystem {
       );
       eh = Math.max(0, eh + noise * (1 - onProtectedPlateau) * Math.min(1, eh / 100));
 
-      const coastTaper = smoothstep(50, 720, this.coastMetric(x, y));
+      const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
+      const coastTaper = coastM >= 720 ? 1 : smoothstep(50, 720, coastM);
       return Math.max(0, eh * coastTaper * eastMask);
     }
 
@@ -521,11 +538,15 @@ export class WorldBiomeSystem {
 
     // Serra dos Ventos primary plateaus + secondary spurs/tails
     const serraCfg = elevCfg.serraDosVentos;
-    const sDist = Math.hypot((x - serraCfg.summit.cx) / serraCfg.summit.rx, (y - serraCfg.summit.cy) / serraCfg.summit.ry);
+    const sdx = (x - serraCfg.summit.cx) / serraCfg.summit.rx;
+    const sdy = (y - serraCfg.summit.cy) / serraCfg.summit.ry;
+    const sDist = Math.sqrt(sdx * sdx + sdy * sdy);
     const summitAlt =
       serraCfg.summit.heightM * (1 - smoothstep(serraCfg.summit.innerEdge, serraCfg.summit.outerEdge, sDist));
 
-    const tDist = Math.hypot((x - serraCfg.timber.cx) / serraCfg.timber.rx, (y - serraCfg.timber.cy) / serraCfg.timber.ry);
+    const tdx = (x - serraCfg.timber.cx) / serraCfg.timber.rx;
+    const tdy = (y - serraCfg.timber.cy) / serraCfg.timber.ry;
+    const tDist = Math.sqrt(tdx * tdx + tdy * tdy);
     const timberAlt =
       serraCfg.timber.heightM * (1 - smoothstep(serraCfg.timber.innerEdge, serraCfg.timber.outerEdge, tDist));
 
@@ -548,7 +569,8 @@ export class WorldBiomeSystem {
     }
 
     if (plateauFlatness < 0.99) {
-      const coastTaper = smoothstep(45, 540, this.coastMetric(x, y));
+      const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
+      const coastTaper = coastM >= 540 ? 1 : smoothstep(45, 540, coastM);
       const effectiveTaper = linearInterp(coastTaper, 1, plateauFlatness);
       h *= effectiveTaper;
     }
@@ -568,7 +590,7 @@ export class WorldBiomeSystem {
     const hy0 = this.elevationAt(x, y - eps);
     const dhdx = (hx1 - hx0) / (2 * eps);
     const dhdy = (hy1 - hy0) / (2 * eps);
-    const gradeMag = Math.hypot(dhdx, dhdy) * WORLD_GEOGRAPHY_CONFIG.alpineGradeScale;
+    const gradeMag = Math.sqrt(dhdx * dhdx + dhdy * dhdy) * WORLD_GEOGRAPHY_CONFIG.alpineGradeScale;
     return {
       altitudeM: alt,
       dhdx,
@@ -586,11 +608,12 @@ export class WorldBiomeSystem {
   }
 
   /** High-level climate/biome classification used by physics, weather, and HUD. */
-  public biomeAt(x: number, y: number): WorldBiome {
+  public biomeAt(x: number, y: number, knownAlt?: number): WorldBiome {
     const island = getOffshoreIslandAt(x, y);
     if (island) {
       if (island.id === 'emerald_island') {
-        return this.elevationAt(x, y) >= 55 ? 'alpine' : 'temperate';
+        const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
+        return alt >= 55 ? 'alpine' : 'temperate';
       }
       return island.defaultBiome;
     }
@@ -600,16 +623,18 @@ export class WorldBiomeSystem {
       const effY = y + yShift;
       if (effY < -22500) return 'snow';
       if (effY > 23500) return 'desert';
-      if (this.elevationAt(x, y) >= 85) return 'alpine';
+      const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
+      if (alt >= 85) return 'alpine';
       return 'temperate';
     }
-    if (this.elevationAt(x, y) >= 55 || this.isSerraFoothillsZone(x, y)) return 'alpine';
+    const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
+    if (alt >= 55 || this.isSerraFoothillsZone(x, y)) return 'alpine';
     return 'temperate';
   }
 
   /** Pure shoreline style classifier shared across WorldChunkRenderer, MinimapScene, and WorldMapModal. */
-  public shoreKindAt(x: number, y: number): 'snow' | 'desert' | 'rock' | 'sand' {
-    const biome = this.biomeAt(x, y);
+  public shoreKindAt(x: number, y: number, knownAlt?: number): 'snow' | 'desert' | 'rock' | 'sand' {
+    const biome = this.biomeAt(x, y, knownAlt);
     if (biome === 'snow') return 'snow';
     if (biome === 'desert') return 'desert';
     const island = getOffshoreIslandAt(x, y);
@@ -628,9 +653,15 @@ export class WorldBiomeSystem {
    * 15 red sandstone canyon mesa, 16 desert oasis,
    * 17 Atlantic scrubland & heath ("mato"), 18 Open-Pit Limestone Quarry ("pedreira")
    */
-  public regionAt(x: number, y: number): number {
+  public regionAt(x: number, y: number, knownCoastMetric?: number, knownAlt?: number): number {
     // Open ocean outside land falls back to neutral baseline 0
-    if (this.isWater(x, y)) return 0;
+    if (
+      knownCoastMetric !== undefined
+        ? knownCoastMetric < WORLD_GEOGRAPHY_CONFIG.shoreThresholds.waterBelow
+        : this.isWater(x, y)
+    ) {
+      return 0;
+    }
 
     // Offshore Archipelago Islands — single source of truth via getOffshoreIslandAt & WORLD_GEOGRAPHY_CONFIG
     const island = getOffshoreIslandAt(x, y);
@@ -639,22 +670,26 @@ export class WorldBiomeSystem {
       switch (island.id) {
         case 'frost_island': {
           const cfg = subCfg.frost_island;
-          const alt = this.elevationAt(x, y);
+          const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
           if (y > cfg.polarHarbor.minY && Math.abs(x - cfg.polarHarbor.centerX) < cfg.polarHarbor.halfWidthX) {
             return 10; // Frosted polar harbor apron
           }
           const lk = cfg.glacialLake;
           const lakeNoise = (this.fbm(x * lk.noiseScale + lk.noiseSaltX, y * lk.noiseScale + lk.noiseSaltY, 3) - 0.5) * lk.noiseAmp;
-          if (Math.hypot((x - lk.cx) / lk.rx, (y - lk.cy) / lk.ry) + lakeNoise < 1.0) return 12;
+          const lx = (x - lk.cx) / lk.rx;
+          const ly = (y - lk.cy) / lk.ry;
+          if (Math.sqrt(lx * lx + ly * ly) + lakeNoise < 1.0) return 12;
           if (alt >= cfg.highGlacialAltM) return 12;
           return 11;
         }
         case 'dunes_island': {
           const cfg = subCfg.dunes_island;
-          const alt = this.elevationAt(x, y);
+          const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
           const oa = cfg.oasis;
           const oasisNoise = (this.fbm(x * oa.noiseScale + oa.noiseSaltX, y * oa.noiseScale + oa.noiseSaltY, 2) - 0.5) * oa.noiseAmp;
-          if (Math.hypot(x - oa.cx, y - oa.cy) + oasisNoise < oa.radius) return 16;
+          const ox = x - oa.cx;
+          const oy = y - oa.cy;
+          if (Math.sqrt(ox * ox + oy * oy) + oasisNoise < oa.radius) return 16;
           if (alt >= cfg.mesaAltM) return 15;
           const canyonNoise = this.fbm(x * 0.0009 + 19, y * 0.0009 + 53, 3);
           if (canyonNoise > cfg.canyonNoiseThreshold) return 15;
@@ -665,7 +700,7 @@ export class WorldBiomeSystem {
         }
         case 'emerald_island': {
           const cfg = subCfg.emerald_island;
-          const alt = this.elevationAt(x, y);
+          const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
           if (alt >= cfg.basaltCrestAltM) return 8;
           if (alt >= cfg.alpineForestAltM) return 7;
           if (x > cfg.harbor.minX && Math.abs(y - cfg.harbor.centerY) < cfg.harbor.halfHeightY) return 6;
@@ -711,7 +746,7 @@ export class WorldBiomeSystem {
       if (effX >= 13400) {
         const yShift = (this.fbm(x * 0.00018 + 51, y * 0.00018 + 17, 3) - 0.5) * 2600;
         const effY = y + yShift;
-        const alt = this.elevationAt(x, y);
+        const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
 
         // Far North Snow Biome
         if (effY < -22500) {
@@ -720,7 +755,9 @@ export class WorldBiomeSystem {
           }
           const eastLake = WORLD_GEOGRAPHY_CONFIG.elevation.eastContinent.flatLake;
           const lakeNoise = (this.fbm(x * 0.0009 + 5, y * 0.0009 + 41, 3) - 0.5) * 0.24;
-          const lakeDist = Math.hypot((x - eastLake.cx) / 3800, (y - eastLake.cy) / 1850) + lakeNoise;
+          const lx = (x - eastLake.cx) / 3800;
+          const ly = (y - eastLake.cy) / 1850;
+          const lakeDist = Math.sqrt(lx * lx + ly * ly) + lakeNoise;
           if (lakeDist < 1.0) return 12;
           if (alt >= 420) return 12;
           return 11;
@@ -730,7 +767,9 @@ export class WorldBiomeSystem {
         if (effY > 23500) {
           const eastOasis = WORLD_GEOGRAPHY_CONFIG.elevation.eastContinent.flatOasis;
           const oasisNoise = (this.fbm(x * 0.0012 + 9, y * 0.0012 + 31, 2) - 0.5) * 340;
-          if (Math.hypot(x - eastOasis.cx, y - eastOasis.cy) + oasisNoise < 1550) {
+          const ox = x - eastOasis.cx;
+          const oy = y - eastOasis.cy;
+          if (Math.sqrt(ox * ox + oy * oy) + oasisNoise < 1550) {
             return 16;
           }
           if (effY < 27400) {
@@ -745,7 +784,9 @@ export class WorldBiomeSystem {
         // Open-Pit Limestone Quarry basin & rim (Pedreira Vale da Rocha)
         const qp = WORLD_GEOGRAPHY_CONFIG.elevation.eastContinent.quarryPit;
         const qNoise = (this.fbm(x * 0.0009 + 29, y * 0.0009 + 7, 2) - 0.5) * 0.14;
-        if (Math.hypot((x - qp.cx) / (qp.rx * 1.48), (y - qp.cy) / (qp.ry * 1.48)) + qNoise < 1.0) {
+        const qx = (x - qp.cx) / (qp.rx * 1.48);
+        const qy = (y - qp.cy) / (qp.ry * 1.48);
+        if (Math.sqrt(qx * qx + qy * qy) + qNoise < 1.0) {
           return 18;
         }
 
@@ -763,7 +804,7 @@ export class WorldBiomeSystem {
     }
 
     // Mountain biomes driven by altitude in Serra dos Ventos & foothills
-    const alt = this.elevationAt(x, y);
+    const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
     if (alt >= 520) return 9;
     if (alt >= 300) return 8;
     if (alt >= 55) return 7;
