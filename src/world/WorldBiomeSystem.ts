@@ -197,36 +197,54 @@ export class WorldBiomeSystem {
       cfg.westFoothills.smoothK,
     );
 
-    // 5. NE Terras Geladas / Pico Branco
+    // 5. East Connector Bridge (Original Island [0..13824] -> Central Forest/Mato Continent)
+    const eastN = this.capsuleShapeMetric(x, y, cfg.eastBridge.northCorridor);
+    const eastS = this.capsuleShapeMetric(x, y, cfg.eastBridge.southCorridor);
+    const eastFill = this.capsuleShapeMetric(x, y, cfg.eastBridge.centerFill);
+    const eastBridge = smoothMax(
+      smoothMax(eastN, eastS, cfg.eastBridge.smoothK),
+      eastFill,
+      cfg.eastBridge.smoothK,
+    );
+
+    // 6. Massive Central Mato, Floresta, Serra & Pedreira Continent
+    const fc = cfg.forestContinent;
+    const fcCoreX = Math.min(x - fc.minX, fc.maxX - x);
+    const fcCoreY = Math.min(y - fc.minY, fc.maxY - y);
+    const fcRect = Math.min(fcCoreX, fcCoreY);
+    const fcCorner = Math.hypot(
+      Math.max(0, fc.cornerMargin - fcCoreX),
+      Math.max(0, fc.cornerMargin - fcCoreY),
+    );
+    let forestMass = fcRect - fcCorner * fc.cornerFactor;
+    forestMass = smoothMax(forestMass, this.ellipseShapeMetric(x, y, fc.nwCape), fc.smoothK);
+    forestMass = smoothMax(forestMass, this.ellipseShapeMetric(x, y, fc.swCape), fc.smoothK);
+    forestMass = smoothMax(forestMass, this.ellipseShapeMetric(x, y, fc.eastCapeNorth), fc.smoothK);
+    forestMass = smoothMax(forestMass, this.ellipseShapeMetric(x, y, fc.eastCapeSouth), fc.smoothK);
+
+    // 7. Far North Terras Geladas / Base Ártica (strictly north of Central Mato/Floresta)
     const snowCore = this.ellipseShapeMetric(x, y, cfg.snowMass.core);
     const snowNorthCape = this.ellipseShapeMetric(x, y, cfg.snowMass.northCape);
-    const snowJoin = this.capsuleShapeMetric(x, y, cfg.snowMass.join);
-    const snowSouthLobe = this.ellipseShapeMetric(x, y, cfg.snowMass.southLobe);
-    const snowMass = smoothMax(
-      smoothMax(smoothMax(snowCore, snowNorthCape, cfg.snowMass.primarySmoothK), snowJoin, cfg.snowMass.primarySmoothK),
-      snowSouthLobe,
-      cfg.snowMass.lobeSmoothK,
-    );
+    const snowWestFjord = this.ellipseShapeMetric(x, y, cfg.snowMass.westFjordHead);
+    const snowSouthBridge = this.capsuleShapeMetric(x, y, cfg.snowMass.southBridge);
+    const snowQuay = this.capsuleShapeMetric(x, y, cfg.snowMass.quayNose);
+    let snowMass = smoothMax(snowCore, snowNorthCape, cfg.snowMass.primarySmoothK);
+    snowMass = smoothMax(snowMass, snowWestFjord, cfg.snowMass.lobeSmoothK);
+    snowMass = smoothMax(snowMass, snowSouthBridge, cfg.snowMass.lobeSmoothK);
+    snowMass = smoothMax(snowMass, snowQuay, cfg.snowMass.quaySmoothK);
 
-    // 6. SE Deserto Dourado / Cânion Vermelho
+    // 8. Far South Deserto Dourado / Cânion Vermelho (strictly south of Central Mato/Floresta)
     const desertCore = this.ellipseShapeMetric(x, y, cfg.desertMass.core);
     const desertSouthCape = this.ellipseShapeMetric(x, y, cfg.desertMass.southCape);
-    const desertJoin = this.capsuleShapeMetric(x, y, cfg.desertMass.join);
-    const desertNorthLobe = this.ellipseShapeMetric(x, y, cfg.desertMass.northLobe);
-    const desertMass = smoothMax(
-      smoothMax(
-        smoothMax(desertCore, desertSouthCape, cfg.desertMass.primarySmoothK),
-        desertJoin,
-        cfg.desertMass.primarySmoothK,
-      ),
-      desertNorthLobe,
-      cfg.desertMass.lobeSmoothK,
-    );
+    const desertWestFjord = this.ellipseShapeMetric(x, y, cfg.desertMass.westFjordHead);
+    const desertNorthBridge = this.capsuleShapeMetric(x, y, cfg.desertMass.northBridge);
+    const desertQuay = this.capsuleShapeMetric(x, y, cfg.desertMass.quayNose);
+    let desertMass = smoothMax(desertCore, desertSouthCape, cfg.desertMass.primarySmoothK);
+    desertMass = smoothMax(desertMass, desertWestFjord, cfg.desertMass.lobeSmoothK);
+    desertMass = smoothMax(desertMass, desertNorthBridge, cfg.desertMass.lobeSmoothK);
+    desertMass = smoothMax(desertMass, desertQuay, cfg.desertMass.quaySmoothK);
 
-    // 7. Eastern Rocky Highland Pass
-    const eastPass = this.capsuleShapeMetric(x, y, cfg.eastPass.capsule);
-
-    // 8. Southern Downtown Metropolitan Peninsula
+    // 9. Southern Downtown Metropolitan Peninsula
     const dtCoreX = Math.min(x - cfg.downtown.minX, cfg.downtown.maxX - x);
     const dtCoreY = Math.min(y - cfg.downtown.minY, cfg.downtown.maxY - y);
     const dtRect = Math.min(dtCoreX, dtCoreY);
@@ -246,19 +264,11 @@ export class WorldBiomeSystem {
     let land = smoothMax(mainBase, nwCape, cfg.nwMassif.unionK);
     land = smoothMax(land, northFoothills, cfg.northFoothills.unionK);
     land = smoothMax(land, westFoothills, cfg.westFoothills.unionK);
+    land = smoothMax(land, eastBridge, cfg.eastBridge.unionK);
+    land = smoothMax(land, forestMass, fc.unionK);
     land = smoothMax(land, snowMass, cfg.snowMass.unionK);
     land = smoothMax(land, desertMass, cfg.desertMass.unionK);
-    land = smoothMax(land, eastPass, cfg.eastPass.unionK);
     land = smoothMax(land, downtownMass, cfg.downtown.unionK);
-
-    // Eastern Fjord
-    const fjord = cfg.easternFjord;
-    if (x > fjord.minX && y > fjord.minY && y < fjord.maxY) {
-      const fjordCarve = this.capsuleShapeMetric(x, y, fjord.capsule);
-      if (fjordCarve > 0) {
-        land -= fjordCarve * fjord.carveMultiplier;
-      }
-    }
 
     // Outer-edge ocean margin guard
     const edgeX = Math.min(x - bounds.worldMinX, bounds.worldW - x);
@@ -371,14 +381,29 @@ export class WorldBiomeSystem {
       }
     }
 
-    // Eastern Continent Elevation
+    // Eastern Continent Elevation (Mato/Floresta Highlands, Open-Pit Quarry, Far North Snow & Far South Desert)
     const eastCfg = elevCfg.eastContinent;
     if (x > eastCfg.maskStartX) {
       const eastMask = smoothstep(eastCfg.maskStartX, eastCfg.maskEndX, x);
       if (eastMask <= 0.0005) return 0;
 
+      // Mountain ranges & plateaus across the massive continent
+      const florestaAlt = this.peakAltitude(x, y, eastCfg.florestaSerra);
+      const gargantaAlt = this.peakAltitude(x, y, eastCfg.centralGarganta);
+      const planaltoAlt = this.peakAltitude(x, y, eastCfg.planaltoMassif);
+      const snowPassAlt = this.peakAltitude(x, y, eastCfg.snowBorderPass);
       const picoAlt = this.peakAltitude(x, y, eastCfg.picoBranco);
-      const snowWestAlt = this.peakAltitude(x, y, eastCfg.snowWest);
+      const snowWestAlt = this.peakAltitude(x, y, eastCfg.snowWestPeak);
+      const quarryRimAlt = this.peakAltitude(x, y, eastCfg.quarryRim);
+
+      // Flat-topped Desert Canyon Mesas
+      const mesaCDist = Math.hypot(
+        (x - eastCfg.mesaCentral.cx) / eastCfg.mesaCentral.rx,
+        (y - eastCfg.mesaCentral.cy) / eastCfg.mesaCentral.ry,
+      );
+      const mesaCAlt =
+        eastCfg.mesaCentral.heightM *
+        (1 - smoothstep(eastCfg.mesaCentral.innerEdge, eastCfg.mesaCentral.outerEdge, mesaCDist));
 
       const mesaEDist = Math.hypot(
         (x - eastCfg.mesaEast.cx) / eastCfg.mesaEast.rx,
@@ -395,12 +420,57 @@ export class WorldBiomeSystem {
         eastCfg.mesaSouth.heightM *
         (1 - smoothstep(eastCfg.mesaSouth.innerEdge, eastCfg.mesaSouth.outerEdge, mesaSDist));
 
-      const passAlt = this.peakAltitude(x, y, eastCfg.rockyPass);
+      // Gentle rolling foothills across the Mato & Floresta plains (18..75m outside flat hubs/coast)
+      const rollingNoise = this.fbm(x * 0.00018 + 7, y * 0.00018 + 13, 3);
+      const matoHills =
+        y > -23500 && y < 24500 && x > 32000
+          ? Math.max(0, (rollingNoise - 0.38) * 145) * smoothstep(32000, 38000, x)
+          : 0;
 
-      let eh = smoothMax(picoAlt, snowWestAlt, eastCfg.snowWest.smoothK);
+      let eh = Math.max(matoHills, quarryRimAlt);
+      eh = smoothMax(eh, florestaAlt, eastCfg.florestaSerra.smoothK);
+      eh = smoothMax(eh, gargantaAlt, eastCfg.centralGarganta.smoothK);
+      eh = smoothMax(eh, planaltoAlt, eastCfg.planaltoMassif.smoothK);
+      eh = smoothMax(eh, snowPassAlt, eastCfg.snowBorderPass.smoothK);
+      eh = smoothMax(eh, picoAlt, eastCfg.picoBranco.smoothK);
+      eh = smoothMax(eh, snowWestAlt, eastCfg.snowWestPeak.smoothK);
+      eh = smoothMax(eh, mesaCAlt, eastCfg.mesaCentral.smoothK);
       eh = smoothMax(eh, mesaEAlt, eastCfg.mesaEast.smoothK);
       eh = smoothMax(eh, mesaSAlt, eastCfg.mesaSouth.smoothK);
-      eh = smoothMax(eh, passAlt, eastCfg.rockyPass.smoothK);
+
+      // Open-Pit Quarry Crater ("Pedreira a Céu Aberto"): stepped/terraced excavation pit carving downward inside rim
+      const qp = eastCfg.quarryPit;
+      const pitNorm = Math.hypot((x - qp.cx) / qp.rx, (y - qp.cy) / qp.ry);
+      if (pitNorm < 1.12) {
+        const pitBlend = 1 - smoothstep(0.84, 1.08, pitNorm);
+        // Smooth terraced steps + steady spiral ramp grade (~10-15%) from rim (300m) down to pit floor (25m)
+        const rampT = smoothstep(0.24, 0.94, pitNorm);
+        const stairWave = Math.sin(rampT * Math.PI * 5) * 1.8;
+        const pitTarget = linearInterp(qp.floorM, qp.rimM, rampT) + stairWave * smoothstep(0.26, 0.45, pitNorm) * (1 - smoothstep(0.82, 0.94, pitNorm));
+        eh = linearInterp(eh, pitTarget, pitBlend);
+      }
+
+      // Flatten HUB yards smoothly so docks, garages, and HQ buildings sit completely level
+      const qYard = eastCfg.flatQuarryYard;
+      const qYardBlend =
+        1 - smoothstep(qYard.innerR, qYard.outerR, Math.hypot(x - qYard.cx, y - qYard.cy));
+      if (qYardBlend > 0.001) {
+        eh = linearInterp(eh, qYard.targetAltM, qYardBlend);
+      }
+
+      const fHub = eastCfg.flatFlorestaHub;
+      const fHubBlend =
+        1 - smoothstep(fHub.innerR, fHub.outerR, Math.hypot(x - fHub.cx, y - fHub.cy));
+      if (fHubBlend > 0.001) {
+        eh = linearInterp(eh, fHub.targetAltM, fHubBlend);
+      }
+
+      const pHub = eastCfg.flatPlanaltoHub;
+      const pHubBlend =
+        1 - smoothstep(pHub.innerR, pHub.outerR, Math.hypot(x - pHub.cx, y - pHub.cy));
+      if (pHubBlend > 0.001) {
+        eh = linearInterp(eh, pHub.targetAltM, pHubBlend);
+      }
 
       const arcticFlat =
         1 -
@@ -426,11 +496,19 @@ export class WorldBiomeSystem {
       eh *= 1 - Math.max(arcticFlat, lakeFlat, oasisFlat);
 
       if (eh <= 0.2) return 0;
-      const noise = (this.fbm(x * 0.0013 + 31, y * 0.0013 + 17, 3) - 0.5) * 32;
-      const onMesaTop = Math.max(smoothstep(0.55, 0.35, mesaEDist), smoothstep(0.52, 0.32, mesaSDist));
-      eh = Math.max(0, eh + noise * (1 - onMesaTop) * Math.min(1, eh / 100));
+      const noise = (this.fbm(x * 0.0012 + 31, y * 0.0012 + 17, 3) - 0.5) * 26;
+      const onProtectedPlateau = Math.max(
+        smoothstep(0.54, 0.34, mesaCDist),
+        smoothstep(0.54, 0.34, mesaEDist),
+        smoothstep(0.52, 0.32, mesaSDist),
+        pitNorm < 1.05 ? 1 : 0,
+        fHubBlend,
+        pHubBlend,
+        qYardBlend,
+      );
+      eh = Math.max(0, eh + noise * (1 - onProtectedPlateau) * Math.min(1, eh / 100));
 
-      const coastTaper = smoothstep(50, 560, this.coastMetric(x, y));
+      const coastTaper = smoothstep(50, 720, this.coastMetric(x, y));
       return Math.max(0, eh * coastTaper * eastMask);
     }
 
@@ -518,14 +596,27 @@ export class WorldBiomeSystem {
     }
 
     if (x > 13000) {
-      const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;
-      const ySplit = 4850 + (this.fbm(x * 0.0005 + 51, y * 0.0005 + 17, 3) - 0.5) * 880;
-      if (x + xShift >= 14500) {
-        return y < ySplit ? 'snow' : 'desert';
-      }
+      const yShift = (this.fbm(x * 0.00018 + 51, y * 0.00018 + 17, 3) - 0.5) * 2600;
+      const effY = y + yShift;
+      if (effY < -22500) return 'snow';
+      if (effY > 23500) return 'desert';
+      if (this.elevationAt(x, y) >= 85) return 'alpine';
+      return 'temperate';
     }
     if (this.elevationAt(x, y) >= 55 || this.isSerraFoothillsZone(x, y)) return 'alpine';
     return 'temperate';
+  }
+
+  /** Pure shoreline style classifier shared across WorldChunkRenderer, MinimapScene, and WorldMapModal. */
+  public shoreKindAt(x: number, y: number): 'snow' | 'desert' | 'rock' | 'sand' {
+    const biome = this.biomeAt(x, y);
+    if (biome === 'snow') return 'snow';
+    if (biome === 'desert') return 'desert';
+    const island = getOffshoreIslandAt(x, y);
+    if (island?.id === 'emerald_island') return 'rock';
+    if (!island && (x < -1200 || (y < -1200 && x < 12500))) return 'rock';
+    if (biome === 'alpine') return 'rock';
+    return 'sand';
   }
 
   /**
@@ -534,7 +625,8 @@ export class WorldBiomeSystem {
    * 7 alpine pine / logging forest, 8 alpine rock / scree, 9 alpine summit plateau,
    * 10 frosted tundra (snow transition), 11 deep snowfields, 12 frozen glacial ice lake,
    * 13 arid savanna/steppe (desert transition), 14 golden desert dunes,
-   * 15 red sandstone canyon mesa, 16 desert oasis
+   * 15 red sandstone canyon mesa, 16 desert oasis,
+   * 17 Atlantic scrubland & heath ("mato"), 18 Open-Pit Limestone Quarry ("pedreira")
    */
   public regionAt(x: number, y: number): number {
     // Open ocean outside land falls back to neutral baseline 0
@@ -612,40 +704,61 @@ export class WorldBiomeSystem {
       }
     }
 
-    // Eastern expansion biomes
-    if (x > 12500) {
-      const xShift = (this.fbm(x * 0.00055 + 11, y * 0.00055 + 23, 3) - 0.5) * 950;
+    // Massive Continental Expansion: North Snow / Central Mato & Floresta + Pedreira / South Desert
+    if (x > 13000) {
+      const xShift = (this.fbm(x * 0.0004 + 11, y * 0.0004 + 23, 3) - 0.5) * 950;
       const effX = x + xShift;
-      if (effX >= 13200) {
-        const ySplit = 4850 + (this.fbm(x * 0.0005 + 51, y * 0.0005 + 17, 3) - 0.5) * 880;
+      if (effX >= 13400) {
+        const yShift = (this.fbm(x * 0.00018 + 51, y * 0.00018 + 17, 3) - 0.5) * 2600;
+        const effY = y + yShift;
         const alt = this.elevationAt(x, y);
 
-        if (y < ySplit) {
-          const passBand = y > ySplit - 680 && x < 18600;
-          if (effX < 15950 || passBand) {
-            return alt >= 75 ? 8 : 10;
+        // Far North Snow Biome
+        if (effY < -22500) {
+          if (effY > -25600) {
+            return alt >= 195 ? 8 : 10; // Frosted tundra transition
           }
           const eastLake = WORLD_GEOGRAPHY_CONFIG.elevation.eastContinent.flatLake;
-          const lakeNoise = (this.fbm(x * 0.0014 + 5, y * 0.0014 + 41, 3) - 0.5) * 0.24;
-          const lakeDist = Math.hypot((x - eastLake.cx) / 2350, (y - eastLake.cy) / 1120) + lakeNoise;
+          const lakeNoise = (this.fbm(x * 0.0009 + 5, y * 0.0009 + 41, 3) - 0.5) * 0.24;
+          const lakeDist = Math.hypot((x - eastLake.cx) / 3800, (y - eastLake.cy) / 1850) + lakeNoise;
           if (lakeDist < 1.0) return 12;
-          if (alt >= 355) return 12;
+          if (alt >= 420) return 12;
           return 11;
-        } else {
+        }
+
+        // Far South Desert Biome
+        if (effY > 23500) {
           const eastOasis = WORLD_GEOGRAPHY_CONFIG.elevation.eastContinent.flatOasis;
-          const oasisNoise = (this.fbm(x * 0.0018 + 9, y * 0.0018 + 31, 2) - 0.5) * 280;
-          if (Math.hypot(x - eastOasis.cx, y - eastOasis.cy) + oasisNoise < 1080) {
+          const oasisNoise = (this.fbm(x * 0.0012 + 9, y * 0.0012 + 31, 2) - 0.5) * 340;
+          if (Math.hypot(x - eastOasis.cx, y - eastOasis.cy) + oasisNoise < 1550) {
             return 16;
           }
-          const passBand = y < ySplit + 680 && x < 18600;
-          if (effX < 15950 || passBand) {
-            return alt >= 75 ? 15 : 13;
+          if (effY < 27400) {
+            return alt >= 110 ? 15 : 13; // Arid savanna / scrub transition
           }
-          if (alt >= 65) return 15;
-          const canyonPatch = this.fbm(x * 0.00085 + 61, y * 0.00085 + 19, 3);
-          if (canyonPatch > 0.65 && x > 16800) return 15;
+          if (alt >= 72) return 15;
+          const canyonPatch = this.fbm(x * 0.00045 + 61, y * 0.00045 + 19, 3);
+          if (canyonPatch > 0.66) return 15;
           return 14;
         }
+
+        // Open-Pit Limestone Quarry basin & rim (Pedreira Vale da Rocha)
+        const qp = WORLD_GEOGRAPHY_CONFIG.elevation.eastContinent.quarryPit;
+        const qNoise = (this.fbm(x * 0.0009 + 29, y * 0.0009 + 7, 2) - 0.5) * 0.14;
+        if (Math.hypot((x - qp.cx) / (qp.rx * 1.48), (y - qp.cy) / (qp.ry * 1.48)) + qNoise < 1.0) {
+          return 18;
+        }
+
+        // Central Mato, Floresta & Mountain Ridges
+        if (alt >= 340) return 9;
+        if (alt >= 215) return 8;
+        if (alt >= 80) return 7;
+
+        const matoNoise = this.fbm(x * 0.00028 + 37, y * 0.00028 + 91, 3);
+        const detailNoise = this.fbm(x * 0.00085 + 73, y * 0.00085 + 19, 2);
+        if (matoNoise > 0.57) return 7;      // Dense Pine Floresta belts
+        if (matoNoise < 0.41 || detailNoise > 0.60) return 17; // Mato / Atlantic Scrubland & Heath
+        return detailNoise > 0.36 ? 1 : 0;   // Deep woodland & grass clearings
       }
     }
 
@@ -694,6 +807,18 @@ export class WorldBiomeSystem {
 
     let base: string;
     switch (region) {
+      case 18: {
+        // Open-Pit Limestone Quarry Terraces (tiered pale gravel & ochre rock benches)
+        const q = this.fbm(x * 0.009 + 31, y * 0.009 + 7, 3);
+        base = q > 0.62 ? '#9a9080' : q > 0.36 ? '#847b6c' : '#6f675a';
+        break;
+      }
+      case 17: {
+        // Mato / Atlantic Scrubland & Heath (warm dry olive-moss brush)
+        const m = this.fbm(x * 0.008 + 13, y * 0.008 + 59, 2);
+        base = m > 0.62 ? '#425229' : m > 0.35 ? '#344421' : '#29371b';
+        break;
+      }
       case 16: {
         const g = this.fbm(x * 0.01 + 11, y * 0.01 + 29, 2);
         base = g > 0.55 ? '#3f843a' : '#316d30';
@@ -777,7 +902,7 @@ export class WorldBiomeSystem {
       }
     }
 
-    if (allowMountainShade && region >= 7 && region !== 12 && region !== 16) {
+    if (allowMountainShade && ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18)) {
       const s = this.slopeAt(x, y);
       if (s.slopePercent > 1.2) {
         const lightDot = (s.dhdx * 0.707 + s.dhdy * 0.707) * 16.2;

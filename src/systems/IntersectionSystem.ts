@@ -264,39 +264,103 @@ function buildArcLengths(samples: Array<{ x: number; y: number }>): number[] {
   return cum;
 }
 
+interface SampleBlock {
+  start: number;
+  end: number; // inclusive segment start index (uses samples[i]..samples[i+1])
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+const BLOCK_SIZE = 32;
+
+function buildSampleBlocks(
+  samples: Array<{ x: number; y: number; w: number }>,
+): { blocks: SampleBlock[]; box: { minX: number; minY: number; maxX: number; maxY: number } } {
+  const blocks: SampleBlock[] = [];
+  let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity;
+  let maxW = 0;
+  const segCount = Math.max(0, samples.length - 1);
+  for (let start = 0; start < segCount; start += BLOCK_SIZE) {
+    const end = Math.min(segCount - 1, start + BLOCK_SIZE - 1);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = start; i <= end + 1; i++) {
+      const s = samples[i];
+      if (s.x < minX) minX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y > maxY) maxY = s.y;
+      if (s.w > maxW) maxW = s.w;
+    }
+    blocks.push({ start, end, minX, minY, maxX, maxY });
+    if (minX < gMinX) gMinX = minX;
+    if (minY < gMinY) gMinY = minY;
+    if (maxX > gMaxX) gMaxX = maxX;
+    if (maxY > gMaxY) gMaxY = maxY;
+  }
+  const pad = maxW * 0.5 + 32;
+  return {
+    blocks,
+    box: {
+      minX: gMinX - pad,
+      minY: gMinY - pad,
+      maxX: gMaxX + pad,
+      maxY: gMaxY + pad,
+    },
+  };
+}
+
+function pointBoxDist2(px: number, py: number, b: { minX: number; minY: number; maxX: number; maxY: number }): number {
+  const dx = px < b.minX ? b.minX - px : px > b.maxX ? px - b.maxX : 0;
+  const dy = py < b.minY ? b.minY - py : py > b.maxY ? py - b.maxY : 0;
+  return dx * dx + dy * dy;
+}
+
 /** Closest point on a sampled polyline, returning arc length, total length, width, and local tangent. */
 function nearestOnPolyline(
   samples: Array<{ x: number; y: number; w: number; tx: number; ty: number }>,
   cumS: number[],
   px: number,
   py: number,
+  blocks?: SampleBlock[],
 ): PolylineNearest | null {
   if (samples.length < 2) return null;
   const totalLen = cumS[cumS.length - 1];
   let bestDist = Infinity;
   let best: PolylineNearest | null = null;
-  for (let i = 0; i < samples.length - 1; i++) {
-    const a = samples[i];
-    const b = samples[i + 1];
-    const res = pointToSegment(px, py, a.x, a.y, b.x, b.y);
-    if (res.d < bestDist) {
-      bestDist = res.d;
-      const segLen = cumS[i + 1] - cumS[i];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const tangentAngle = (dx * dx + dy * dy) > 1e-6
-        ? Math.atan2(dy, dx)
-        : Math.atan2(a.ty, a.tx);
-      best = {
-        x: res.px,
-        y: res.py,
-        dist: res.d,
-        width: a.w + (b.w - a.w) * res.t,
-        s: cumS[i] + segLen * res.t,
-        totalLen,
-        tangentAngle,
-      };
+  const testRange = (start: number, end: number) => {
+    for (let i = start; i <= end; i++) {
+      const a = samples[i];
+      const b = samples[i + 1];
+      const res = pointToSegment(px, py, a.x, a.y, b.x, b.y);
+      if (res.d < bestDist) {
+        bestDist = res.d;
+        const segLen = cumS[i + 1] - cumS[i];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const tangentAngle = (dx * dx + dy * dy) > 1e-6
+          ? Math.atan2(dy, dx)
+          : Math.atan2(a.ty, a.tx);
+        best = {
+          x: res.px,
+          y: res.py,
+          dist: res.d,
+          width: a.w + (b.w - a.w) * res.t,
+          s: cumS[i] + segLen * res.t,
+          totalLen,
+          tangentAngle,
+        };
+      }
     }
+  };
+  if (blocks && blocks.length > 2) {
+    for (const blk of blocks) {
+      if (pointBoxDist2(px, py, blk) >= bestDist * bestDist) continue;
+      testRange(blk.start, blk.end);
+    }
+  } else {
+    testRange(0, samples.length - 2);
   }
   return best;
 }
@@ -370,17 +434,20 @@ export class IntersectionSystem {
       road: RoadData;
       samples: ReturnType<typeof RoadNetwork.sampleRoad>;
       cumS: number[];
+      blocks: SampleBlock[];
+      box: { minX: number; minY: number; maxX: number; maxY: number };
     }>();
     for (const road of roads) {
-      const samples = RoadNetwork.sampleRoad(road, 18);
-      sampledById.set(road.id, { road, samples, cumS: buildArcLengths(samples) });
+      const samples = roadNetwork.getRoadSamples(road, 18);
+      const { blocks, box } = buildSampleBlocks(samples);
+      sampledById.set(road.id, { road, samples, cumS: buildArcLengths(samples), blocks, box });
     }
 
     /** Push only the real physical arm(s) leaving `(wx, wy)` along `road` (1 for open endpoints, 2 for pass-throughs). */
     const emitArmsForRoad = (road: RoadData, wx: number, wy: number, layer: number) => {
       const entry = sampledById.get(road.id);
       if (!entry || entry.samples.length < 2) return;
-      const nearest = nearestOnPolyline(entry.samples, entry.cumS, wx, wy);
+      const nearest = nearestOnPolyline(entry.samples, entry.cumS, wx, wy, entry.blocks);
       if (!nearest) return;
       // Minimum road stub length (px) to count as a real arm rather than a dead-end tip
       const minArmStub = 36;
@@ -417,12 +484,19 @@ export class IntersectionSystem {
       const entryA = sampledById.get(roadA.id);
       if (!entryA || entryA.samples.length < 2) continue;
       const samplesA = entryA.samples;
+      const boxA = entryA.box;
 
       for (let j = i + 1; j < roads.length; j++) {
         const roadB = roads[j];
         const layerB = roadB.layer ?? 0;
         const entryB = sampledById.get(roadB.id);
         if (!entryB || entryB.samples.length < 2) continue;
+        const boxB = entryB.box;
+
+        // Fast road-level AABB rejection
+        if (boxA.maxX < boxB.minX || boxA.minX > boxB.maxX || boxA.maxY < boxB.minY || boxA.minY > boxB.maxY) {
+          continue;
+        }
 
         if (layerA !== layerB) {
           // Different levels never intersect mid-span, EXCEPT ground ramp portals
@@ -433,7 +507,15 @@ export class IntersectionSystem {
             const groundEntry = sampledById.get(groundRoad.id)!;
             const portals = [bridgeRoad.points[0], bridgeRoad.points[bridgeRoad.points.length - 1]];
             for (const p of portals) {
-              const nearest = nearestOnPolyline(groundEntry.samples, groundEntry.cumS, p.x, p.y);
+              if (
+                p.x < groundEntry.box.minX || p.x > groundEntry.box.maxX
+                || p.y < groundEntry.box.minY || p.y > groundEntry.box.maxY
+              ) {
+                continue;
+              }
+              const nearest = nearestOnPolyline(
+                groundEntry.samples, groundEntry.cumS, p.x, p.y, groundEntry.blocks,
+              );
               if (nearest && nearest.dist <= nearest.width / 2 + 8) {
                 emitArmsForRoad(bridgeRoad, p.x, p.y, 0);
                 emitArmsForRoad(groundRoad, nearest.x, nearest.y, 0);
@@ -445,33 +527,59 @@ export class IntersectionSystem {
 
         const samplesB = entryB.samples;
 
-        // a) Segment-segment crossings (X, Y, oblique, and multi-crossing loops)
+        // a) Segment-segment crossings (X, Y, oblique, and multi-crossing loops) via block AABB culling
         const foundHits: Array<{ x: number; y: number }> = [];
-        for (let si = 0; si < samplesA.length - 1; si++) {
-          const a1 = samplesA[si], a2 = samplesA[si + 1];
-          for (let sj = 0; sj < samplesB.length - 1; sj++) {
-            const b1 = samplesB[sj], b2 = samplesB[sj + 1];
-            const hit = segmentIntersection(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y);
-            if (!hit) continue;
-            // Skip duplicate hits within the same crossing cluster
-            if (foundHits.some((h) => dist2(h.x, h.y, hit.x, hit.y) < NODE_MERGE_DIST * NODE_MERGE_DIST)) {
+        for (const blkA of entryA.blocks) {
+          if (blkA.maxX < boxB.minX || blkA.minX > boxB.maxX || blkA.maxY < boxB.minY || blkA.minY > boxB.maxY) {
+            continue;
+          }
+          for (const blkB of entryB.blocks) {
+            if (blkA.maxX < blkB.minX || blkA.minX > blkB.maxX || blkA.maxY < blkB.minY || blkA.minY > blkB.maxY) {
               continue;
             }
-            const wa = (a1.w + a2.w) * 0.5;
-            const wb = (b1.w + b2.w) * 0.5;
-            const dToA = Math.abs((hit.x - a1.x) * (-a1.ty) + (hit.y - a1.y) * a1.tx);
-            const dToB = Math.abs((hit.x - b1.x) * (-b1.ty) + (hit.y - b1.y) * b1.tx);
-            if (dToA > wa / 2 + 6 || dToB > wb / 2 + 6) continue;
+            for (let si = blkA.start; si <= blkA.end; si++) {
+              const a1 = samplesA[si], a2 = samplesA[si + 1];
+              const aMinX = a1.x < a2.x ? a1.x : a2.x;
+              const aMaxX = a1.x > a2.x ? a1.x : a2.x;
+              const aMinY = a1.y < a2.y ? a1.y : a2.y;
+              const aMaxY = a1.y > a2.y ? a1.y : a2.y;
+              if (aMaxX < blkB.minX || aMinX > blkB.maxX || aMaxY < blkB.minY || aMinY > blkB.maxY) {
+                continue;
+              }
+              for (let sj = blkB.start; sj <= blkB.end; sj++) {
+                const b1 = samplesB[sj], b2 = samplesB[sj + 1];
+                if (
+                  aMaxX < (b1.x < b2.x ? b1.x : b2.x)
+                  || aMinX > (b1.x > b2.x ? b1.x : b2.x)
+                  || aMaxY < (b1.y < b2.y ? b1.y : b2.y)
+                  || aMinY > (b1.y > b2.y ? b1.y : b2.y)
+                ) {
+                  continue;
+                }
+                const hit = segmentIntersection(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y);
+                if (!hit) continue;
+                // Skip duplicate hits within the same crossing cluster
+                if (foundHits.some((h) => dist2(h.x, h.y, hit.x, hit.y) < NODE_MERGE_DIST * NODE_MERGE_DIST)) {
+                  continue;
+                }
+                const wa = (a1.w + a2.w) * 0.5;
+                const wb = (b1.w + b2.w) * 0.5;
+                const dToA = Math.abs((hit.x - a1.x) * (-a1.ty) + (hit.y - a1.y) * a1.tx);
+                const dToB = Math.abs((hit.x - b1.x) * (-b1.ty) + (hit.y - b1.y) * b1.tx);
+                if (dToA > wa / 2 + 6 || dToB > wb / 2 + 6) continue;
 
-            foundHits.push(hit);
-            emitArmsForRoad(roadA, hit.x, hit.y, layerA);
-            emitArmsForRoad(roadB, hit.x, hit.y, layerB);
+                foundHits.push(hit);
+                emitArmsForRoad(roadA, hit.x, hit.y, layerA);
+                emitArmsForRoad(roadB, hit.x, hit.y, layerB);
+              }
+            }
           }
         }
 
         // b) T-junctions & snapped joins: a control point of A lies within B's carriageway (or vice versa)
         for (const p of roadA.points) {
-          const nearest = nearestOnPolyline(samplesB, entryB.cumS, p.x, p.y);
+          if (p.x < boxB.minX || p.x > boxB.maxX || p.y < boxB.minY || p.y > boxB.maxY) continue;
+          const nearest = nearestOnPolyline(samplesB, entryB.cumS, p.x, p.y, entryB.blocks);
           if (!nearest) continue;
           if (nearest.dist <= nearest.width / 2 + 8) {
             emitArmsForRoad(roadA, p.x, p.y, layerA);
@@ -479,7 +587,8 @@ export class IntersectionSystem {
           }
         }
         for (const p of roadB.points) {
-          const nearest = nearestOnPolyline(samplesA, entryA.cumS, p.x, p.y);
+          if (p.x < boxA.minX || p.x > boxA.maxX || p.y < boxA.minY || p.y > boxA.maxY) continue;
+          const nearest = nearestOnPolyline(samplesA, entryA.cumS, p.x, p.y, entryA.blocks);
           if (!nearest) continue;
           if (nearest.dist <= nearest.width / 2 + 8) {
             emitArmsForRoad(roadB, p.x, p.y, layerB);
@@ -548,8 +657,16 @@ export class IntersectionSystem {
       score: number;
     } | null = null;
 
+    const searchPad = maxMarginFromEdge + 120;
     for (const road of roadNetwork.roads) {
-      const samples = RoadNetwork.sampleRoad(road, 12);
+      const rb = roadNetwork.getRoadBounds(road);
+      if (
+        x + searchPad < rb.minX || x - searchPad > rb.maxX
+        || y + searchPad < rb.minY || y - searchPad > rb.maxY
+      ) {
+        continue;
+      }
+      const samples = roadNetwork.getRoadSamples(road, 12);
       if (samples.length < 2) continue;
       const cumS = buildArcLengths(samples);
       const near = nearestOnPolyline(samples, cumS, x, y);
@@ -632,13 +749,23 @@ export class IntersectionSystem {
       road: RoadData;
       samples: ReturnType<typeof RoadNetwork.sampleRoad>;
       cumS: number[];
+      blocks: SampleBlock[];
     }>();
     if (net) {
+      const localPad = 760;
       for (const r of net.roads) {
         if ((r.layer ?? 0) !== node.layer) continue;
-        const samples = RoadNetwork.sampleRoad(r, 12);
+        const rb = net.getRoadBounds(r);
+        if (
+          rb.maxX < node.x - localPad || rb.minX > node.x + localPad
+          || rb.maxY < node.y - localPad || rb.minY > node.y + localPad
+        ) {
+          continue;
+        }
+        const samples = net.getRoadSamples(r, 12);
         if (samples.length >= 2) {
-          layerPolylines.set(r.id, { road: r, samples, cumS: buildArcLengths(samples) });
+          const { blocks } = buildSampleBlocks(samples);
+          layerPolylines.set(r.id, { road: r, samples, cumS: buildArcLengths(samples), blocks });
         }
       }
     }
@@ -648,7 +775,7 @@ export class IntersectionSystem {
       let worst = Infinity;
       for (const [rId, poly] of layerPolylines.entries()) {
         if (excludeRoadId && rId === excludeRoadId) continue;
-        const near = nearestOnPolyline(poly.samples, poly.cumS, px, py);
+        const near = nearestOnPolyline(poly.samples, poly.cumS, px, py, poly.blocks);
         if (!near) continue;
         const margin = near.dist - near.width / 2;
         if (margin < worst) worst = margin;

@@ -312,7 +312,18 @@ function cloneFleetTruck(t: FleetTruckState): FleetTruckState {
 }
 
 function createInitialReputation(): Record<HubId, number> {
-  return { harbor: 0, shipyard: 0, industrial: 0, historic: 0, serra: 0, arctic: 0, desert: 0 };
+  return {
+    harbor: 0,
+    shipyard: 0,
+    industrial: 0,
+    historic: 0,
+    serra: 0,
+    quarry: 0,
+    floresta: 0,
+    planalto: 0,
+    arctic: 0,
+    desert: 0,
+  };
 }
 
 function createInitialCertificates(): Record<CertificateId, CertificateState> {
@@ -403,6 +414,9 @@ export class ReputationSystem {
     industrial: 10000,
     historic: 10000,
     serra: 10000,
+    quarry: 10000,
+    floresta: 10000,
+    planalto: 10000,
     arctic: 10000,
     desert: 10000,
   };

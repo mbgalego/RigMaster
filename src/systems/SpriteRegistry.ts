@@ -662,6 +662,9 @@ export const HUB_BANNER_SPRITES: Record<string, string> = {
   industrial: '/assets/sprites/ui/hubs/hub_industrial.jpg',
   historic: '/assets/sprites/ui/hubs/hub_historic.jpg',
   serra: '/assets/sprites/ui/hubs/hub_serra.jpg',
+  quarry: '/assets/sprites/ui/hubs/hub_quarry.jpg',
+  floresta: '/assets/sprites/ui/hubs/hub_floresta.jpg',
+  planalto: '/assets/sprites/ui/hubs/hub_planalto.jpg',
   arctic: '/assets/sprites/buildings/arctic_outpost.webp',
   desert: '/assets/sprites/buildings/desert_outpost.webp',
   island_atlantic: '/assets/sprites/ui/hubs/hub_island_atlantic.jpg',
@@ -945,6 +948,12 @@ export class SpriteRegistry {
         return 'building_hub_hq_historic';
       case 'hub_hq_serra':
         return 'building_hub_hq_serra';
+      case 'hub_hq_quarry':
+        return 'building_warehouse_big';
+      case 'hub_hq_floresta':
+        return 'building_hub_hq_serra';
+      case 'hub_hq_planalto':
+        return 'building_hub_hq_industrial';
       case 'dealership_euro':
         return 'building_dealership_euro';
       case 'dealership_nordic':

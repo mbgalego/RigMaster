@@ -34,19 +34,19 @@
     "from": "arctic_fjord",
     "to": "frost_island",
     "name": "Expresso Ártico — Ilha Glacial",
-    "distanceNm": 38,
-    "crossingMinutes": 85,
-    "baseFareEur": 175,
-    "scenicNote": "Ligação polar entre a Base Ártica e as estradas geladas da Ilha Glacial."
+    "distanceNm": 56,
+    "crossingMinutes": 120,
+    "baseFareEur": 245,
+    "scenicNote": "Ligação polar entre o Fiorde Ártico (extremo norte) e as estradas geladas da Ilha Glacial."
   },
   {
     "id": "desert_dunes",
     "from": "desert_fjord",
     "to": "dunes_island",
     "name": "Linha Dourada — Ilha do Saara",
-    "distanceNm": 34,
-    "crossingMinutes": 75,
-    "baseFareEur": 160,
+    "distanceNm": 36,
+    "crossingMinutes": 80,
+    "baseFareEur": 170,
     "scenicNote": "Travessia oceânica até às dunas, cânions e oásis da Ilha do Saara."
   },
   {
@@ -94,30 +94,30 @@
     "from": "shipyard_north",
     "to": "arctic_fjord",
     "name": "Expresso Marítimo do Norte",
-    "distanceNm": 42,
-    "crossingMinutes": 95,
-    "baseFareEur": 195,
-    "scenicNote": "Atalho marítimo rápido evitando a longa estrada de montanha até ao Ártico."
+    "distanceNm": 64,
+    "crossingMinutes": 135,
+    "baseFareEur": 280,
+    "scenicNote": "Grande atalho marítimo norte evitando centenas de quilómetros por serra e mato até ao Ártico."
   },
   {
     "id": "downtown_desert",
     "from": "downtown_south",
     "to": "desert_fjord",
     "name": "Linha Costa Sul — Deserto",
-    "distanceNm": 48,
-    "crossingMinutes": 110,
-    "baseFareEur": 225,
-    "scenicNote": "Ligação rápida pelo oceano sul diretamente para o Fiorde do Deserto."
+    "distanceNm": 52,
+    "crossingMinutes": 115,
+    "baseFareEur": 235,
+    "scenicNote": "Ligação marítima direta pelo oceano sul para o Fiorde do Deserto."
   },
   {
     "id": "arctic_desert_fjord",
     "from": "arctic_fjord",
     "to": "desert_fjord",
-    "name": "Shuttle do Fiorde Leste",
-    "distanceNm": 14,
-    "crossingMinutes": 35,
-    "baseFareEur": 85,
-    "scenicNote": "Travessia curta sobre o Fiorde Leste ligando o Ártico ao Deserto."
+    "name": "Linha Oceânica Ártico ↔ Deserto",
+    "distanceNm": 86,
+    "crossingMinutes": 180,
+    "baseFareEur": 360,
+    "scenicNote": "Grande travessia oceânica norte–sul ao largo da costa continental, ligando o extremo Ártico ao Deserto."
   },
   {
     "id": "atlantic_emerald",

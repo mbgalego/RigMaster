@@ -529,6 +529,10 @@ export class WorldTerrain {
     return this.biomeSystem.regionAt(x, y);
   }
 
+  public shoreKindAt(x: number, y: number): 'snow' | 'desert' | 'rock' | 'sand' {
+    return this.biomeSystem.shoreKindAt(x, y);
+  }
+
   // ======================================================================
   // CHUNK VIEWPORT LIFECYCLE
   // ======================================================================

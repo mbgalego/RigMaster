@@ -746,6 +746,155 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     isOffroadRoute: true,
   },
 
+  // --- MATO, FLORESTA, PEDREIRA & PLANALTO (EXPANSÃO CONTINENTAL 100+ KM) ---
+  {
+    id: 'floresta_timber_harbor',
+    title: 'Toros do Alto do Pinhal — Porto (76 km)',
+    description: 'Transporte de madeira serrada desde os 265 m do Alto do Pinhal pelas descidas serpentinas do mato até ao Porto Comercial.',
+    originHub: 'floresta',
+    targetHub: 'harbor',
+    targetDockIndex: 2,
+    trailerType: 'timber',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 680,
+    targetTimeSec: 950,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'harbor_supply_floresta',
+    title: 'Abastecimento Florestal — Alto do Pinhal',
+    description: 'Longa subida continental atravessando o istmo e as curvas íngremes (15%) até ao planalto do Alto do Pinhal.',
+    originHub: 'harbor',
+    targetHub: 'floresta',
+    targetDockIndex: 0,
+    trailerType: 'standard',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 640,
+    targetTimeSec: 920,
+  },
+  {
+    id: 'quarry_pit_heavy_drill',
+    title: 'Perfuradora de Cava — Descida Espiral (6×4)',
+    description: 'Desça a rampa em espiral da Pedreira Vale da Rocha desde o despacho até aos 25 m do fundo da cava a céu aberto.',
+    originHub: 'quarry',
+    targetHub: 'quarry',
+    targetDockIndex: 2,
+    trailerType: 'flatbed_heavy',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 620,
+    targetTimeSec: 360,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'quarry_stone_industrial',
+    title: 'Calcário Britado — Pedreira à Zona Industrial',
+    description: 'Contentor pesado de rocha calcária da Pedreira Vale da Rocha rumo ao oeste através do grande corredor do mato.',
+    originHub: 'quarry',
+    targetHub: 'industrial',
+    targetDockIndex: 0,
+    trailerType: 'container',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 620,
+    targetTimeSec: 840,
+  },
+  {
+    id: 'industrial_fuel_quarry_bench',
+    title: 'Gasóleo Industrial — Patamar Sul da Pedreira',
+    description: 'Cisterna de gasóleo para as escavadoras do patamar intermédio da pedreira a céu aberto.',
+    originHub: 'industrial',
+    targetHub: 'quarry',
+    targetDockIndex: 1,
+    trailerType: 'tanker_fuel',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 690,
+    targetTimeSec: 860,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'quarry_to_planalto_heavy',
+    title: 'Fundações Eólicas — Pedreira ao Planalto (6×4)',
+    description: 'Carga indivisível da pedreira com subida final de 14% pelas serpentinas do Miradouro do Planalto (395 m).',
+    originHub: 'quarry',
+    targetHub: 'planalto',
+    targetDockIndex: 0,
+    trailerType: 'flatbed_heavy',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 740,
+    targetTimeSec: 760,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'shipyard_planalto_wind_blade',
+    title: 'Pá Eólica 62m — Expedição Planalto (112 km)',
+    description: 'Rota continental épica de 112 km do Estaleiro até aos 395 m do Miradouro do Planalto.',
+    originHub: 'shipyard',
+    targetHub: 'planalto',
+    targetDockIndex: 2,
+    trailerType: 'long_cargo',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 860,
+    targetTimeSec: 1280,
+  },
+  {
+    id: 'planalto_bitrem_harbor',
+    title: 'Bitrem Oriental — Planalto ao Porto (112 km)',
+    description: 'Comboio articulado duplo descendo o maciço oriental e cruzando todo o continente de mato até ao Porto.',
+    originHub: 'planalto',
+    targetHub: 'harbor',
+    targetDockIndex: 5,
+    trailerType: 'bitrem_lead',
+    requiredLicense: 'H',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 940,
+    targetTimeSec: 1320,
+  },
+  {
+    id: 'floresta_arctic_pass_timber',
+    title: 'Madeira de Construção — Passo Ártico (6×4)',
+    description: 'Travessia montanhosa do Alto do Pinhal até à Base Ártica subindo os 365 m do Passo Ártico nevado.',
+    originHub: 'floresta',
+    targetHub: 'arctic',
+    targetDockIndex: 1,
+    trailerType: 'timber',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 840,
+    targetTimeSec: 1120,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'transcontinental_arctic_desert_adr',
+    title: 'Comboio Transcontinental Ártico → Deserto (120 km)',
+    description: 'Expedição extrema de extremo a extremo: da neve polar ao cânion do deserto cruzando mato, garganta e calor extremo.',
+    originHub: 'arctic',
+    targetHub: 'desert',
+    targetDockIndex: 2,
+    trailerType: 'tanker_hazmat',
+    requiredLicense: 'X',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: ['ADR_Basic'],
+    baseReputation: 1150,
+    targetTimeSec: 1650,
+    isOffroadRoute: true,
+    nightRecommended: true,
+  },
+
   // =========================================================================
   // MISSÕES VOCACIONAIS PARA CAMIÕES RÍGIDOS (CARGA PRÓPRIA — SEM ATRELADO)
   // =========================================================================
@@ -978,6 +1127,96 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     targetTimeSec: 265,
     isOffroadRoute: true,
   },
+
+  // 6. Missões Vocacionais Continentais (Pedreira a Céu Aberto, Planalto & Expedição Ártica)
+  {
+    id: 'rigid_quarry_tipper_pit',
+    title: 'Extração da Cava — Subida Espiral (Volquete)',
+    description: 'Carregue 24t de calcário no fundo da cava (25 m), suba a rampa em espiral e bascule em marcha-atrás no cais superior.',
+    originHub: 'quarry',
+    targetHub: 'quarry',
+    targetDockIndex: 0,
+    pickupDockIndex: 2,
+    trailerType: 'timber',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tipper_6x4'],
+    rigidCargoKind: 'gravel',
+    rigidCargoLabel: 'Calcário Bruto da Cava (24t)',
+    rigidPayloadDrag: 1.4,
+    requireReverseUnload: true,
+    requiredLicense: TRUCK_CATALOG.tipper_6x4.requiredLicense,
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 640,
+    targetTimeSec: 360,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'rigid_quarry_mixer_bench',
+    title: 'Betonagem de Bancada — Patamar Sul da Pedreira',
+    description: 'Estabilização de talude na Pedreira Vale da Rocha: entregue betão fresco no patamar sul sem exceder forças G.',
+    originHub: 'quarry',
+    targetHub: 'quarry',
+    targetDockIndex: 1,
+    pickupDockIndex: 0,
+    trailerType: 'tanker_milk',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['concrete_mixer_8x4'],
+    rigidCargoKind: 'concrete',
+    rigidCargoLabel: 'Betão Projectado C35/45 (9 m³)',
+    rigidPayloadDrag: 1.38,
+    strictGForceLimit: 0.6,
+    requiredLicense: TRUCK_CATALOG.concrete_mixer_8x4.requiredLicense,
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 580,
+    targetTimeSec: 260,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'rigid_planalto_crane_wind',
+    title: 'Inversor Eólico — Subestação do Planalto',
+    description: 'Transporte técnico com grua articulada entre as plataformas de alta altitude do Miradouro do Planalto (395 m).',
+    originHub: 'planalto',
+    targetHub: 'planalto',
+    targetDockIndex: 2,
+    pickupDockIndex: 0,
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['flatbed_crane_6x2'],
+    rigidCargoKind: 'machinery',
+    rigidCargoLabel: 'Inversor Eólico 18t',
+    rigidPayloadDrag: 1.32,
+    strictGForceLimit: 0.64,
+    requiredLicense: TRUCK_CATALOG.flatbed_crane_6x2.requiredLicense,
+    requiredAxleConfig: '6x2',
+    requiredCertificates: [],
+    baseReputation: 560,
+    targetTimeSec: 240,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'rigid_floresta_tatra_arctic',
+    title: 'Expedição 8×8 — Alto do Pinhal à Base Ártica',
+    description: 'Comboio off-road pesado atravessando nevoeiro florestal e o Passo Ártico (365 m) rumo ao extremo norte.',
+    originHub: 'floresta',
+    targetHub: 'arctic',
+    targetDockIndex: 0,
+    pickupDockIndex: 0,
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tatra_phoenix_8x8'],
+    rigidCargoKind: 'expedition',
+    rigidCargoLabel: 'Equipamento Polar 8×8',
+    rigidPayloadDrag: 1.4,
+    requiredLicense: TRUCK_CATALOG.tatra_phoenix_8x8.requiredLicense,
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 880,
+    targetTimeSec: 1180,
+    isOffroadRoute: true,
+    weatherHazard: 'fog',
+  },
 ];
 
 interface IslandMetaInfo {
@@ -1134,7 +1373,7 @@ const ISLAND_MISSION_PROFILES: Record<IslandHubId, IslandMetaInfo> =
 function buildArchipelagoIslandMissions(): MissionTemplate[] {
   const generated: MissionTemplate[] = [];
 
-  // 1. Every mainland HUB (7) × Every island HUB (5) × 5 missions = 175 missions
+  // 1. Every mainland HUB (10) × Every island HUB (5) × 5 missions = 250 missions
   for (const originHub of MAINLAND_HUB_IDS) {
     const originName = HUB_SHORT_NAMES[originHub] ?? originHub;
     for (const targetIsland of ISLAND_HUB_IDS) {
@@ -1406,7 +1645,7 @@ export class MissionSystem {
         ? Math.max(50, Math.min(2500, Math.round(Number(r.baseReputation))))
         : 320;
       const targetTimeSec = Number.isFinite(Number(r.targetTimeSec))
-        ? Math.max(45, Math.min(1800, Math.round(Number(r.targetTimeSec))))
+        ? Math.max(45, Math.min(4200, Math.round(Number(r.targetTimeSec))))
         : 240;
 
       sanitized.push({
@@ -1479,7 +1718,7 @@ export class MissionSystem {
       targetDockId: input.targetDockId?.trim() || undefined,
       requiredCertificates: [...(input.requiredCertificates ?? [])],
       baseReputation: Math.max(50, Math.min(2500, Math.round(input.baseReputation || 300))),
-      targetTimeSec: Math.max(45, Math.min(1800, Math.round(input.targetTimeSec || 240))),
+      targetTimeSec: Math.max(45, Math.min(4200, Math.round(input.targetTimeSec || 240))),
       nightRecommended: Boolean(input.nightRecommended),
       isOffroadRoute: Boolean(input.isOffroadRoute),
       isCustom: true,
@@ -1539,10 +1778,10 @@ export class MissionSystem {
       ),
     );
     const cargoFactor = CARGO_RISK_WEIGHT[params.trailerType] ?? 1.0;
-    const rawRep = (220 + (distancePx / 1000) * 34) * cargoFactor + (params.isOffroadRoute ? 60 : 0) + (params.nightRecommended ? 45 : 0);
-    const suggestedBaseRep = Math.max(150, Math.min(1400, Math.round(rawRep / 10) * 10));
-    const speedPxPerSec = params.isOffroadRoute ? 32 : 42;
-    const suggestedTimeSec = Math.max(90, Math.min(900, Math.round((75 + distancePx / speedPxPerSec) / 10) * 10));
+    const rawRep = (220 + (distancePx / 1000) * 14) * cargoFactor + (params.isOffroadRoute ? 60 : 0) + (params.nightRecommended ? 45 : 0);
+    const suggestedBaseRep = Math.max(150, Math.min(2400, Math.round(rawRep / 10) * 10));
+    const speedPxPerSec = params.isOffroadRoute ? 48 : 65;
+    const suggestedTimeSec = Math.max(90, Math.min(3600, Math.round((75 + distancePx / speedPxPerSec) / 10) * 10));
 
     const previewTemplate: MissionTemplate = {
       id: '_preview',
@@ -1589,7 +1828,10 @@ export class MissionSystem {
     activeWeather: WeatherModifier,
   ): number {
     const cargoFactor = CARGO_RISK_WEIGHT[template.trailerType] ?? 1.0;
-    const distanceBonus = Math.min(0.35, Math.max(0, distancePx / 25000));
+    const distanceBonus =
+      distancePx <= 8750
+        ? Math.max(0, distancePx / 25000)
+        : Math.min(0.75, 0.35 + (distancePx - 8750) / 200000);
     const weather = template.weatherHazard ?? activeWeather;
     const weatherBonus =
       weather === 'storm'

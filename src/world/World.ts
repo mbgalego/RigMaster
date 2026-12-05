@@ -33,7 +33,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 16;
+  private static readonly OFFICIAL_VERSION = 17;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -266,6 +266,43 @@ export class World {
 
       let migrated = false;
       const draftVer = Number(parsed.version) || 0;
+      const hasQuarryContinental =
+        roads.some((r) => r?.id === 'rd_cont_mato_west') &&
+        objects.some((o) => o?.id === 'wo_quarry_sign');
+
+      // Migração v17 (expansão continental 5x Mato/Floresta + Pedreira + Ártico Norte + Deserto Sul):
+      // remove as antigas estradas/objetos do Leste próximo (rd_50..67, antigos arctic/desert/ferry)
+      // mantendo intactas as edições da ilha principal, Serra, Downtown e as 5 Ilhas Oceânicas.
+      let workingRoads = roads;
+      let workingObjects = objects;
+      if (draftVer < 17 || !hasQuarryContinental) {
+        const isLegacyEastRoadId = (id: unknown): boolean =>
+          typeof id === 'string' &&
+          (/^rd_(5\d|6\d)$/.test(id) ||
+            id === 'rd_ferry_arctic_fjord' ||
+            id === 'rd_ferry_desert_fjord');
+        const isOnDunesIsland = (x: number, y: number): boolean =>
+          x > 17600 && x < 29500 && y > 17400 && y < 27000;
+        const nextRoads = workingRoads.filter((r) => !isLegacyEastRoadId(r?.id));
+        const nextObjects = workingObjects.filter((o) => {
+          const oid = typeof o?.id === 'string' ? o.id : '';
+          if (oid.startsWith('wo_ferry_arctic_fjord_') || oid.startsWith('wo_ferry_desert_fjord_')) {
+            return false;
+          }
+          const ox = Number(o?.x);
+          const oy = Number(o?.y);
+          if (Number.isFinite(ox) && ox > 13600 && !isOnDunesIsland(ox, oy)) {
+            return false;
+          }
+          return true;
+        });
+        if (nextRoads.length !== workingRoads.length || nextObjects.length !== workingObjects.length) {
+          migrated = true;
+        }
+        workingRoads = nextRoads;
+        workingObjects = nextObjects;
+      }
+
       if (
         !hasNwRoads ||
         !hasNwObjects ||
@@ -274,14 +311,15 @@ export class World {
         !hasAllFerryBerths ||
         !hasIslandRoads ||
         !hasMegaIslandRoads ||
+        !hasQuarryContinental ||
         draftVer < World.OFFICIAL_VERSION
       ) {
         const official = worldData as RawDraftPayload;
-        const existingRoadIds = new Set(roads.map((r) => r?.id));
-        const existingObjIds = new Set(objects.map((o) => o?.id));
+        const existingRoadIds = new Set(workingRoads.map((r) => r?.id));
+        const existingObjIds = new Set(workingObjects.map((o) => o?.id));
 
         if (
-          (!hasNwRoads || !hasEastBiomeRoads || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || draftVer < World.OFFICIAL_VERSION) &&
+          (!hasNwRoads || !hasEastBiomeRoads || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || draftVer < World.OFFICIAL_VERSION) &&
           Array.isArray(official.roads)
         ) {
           for (const r of official.roads) {
@@ -289,38 +327,38 @@ export class World {
               Array.isArray(r?.points) &&
               r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0 || Number(p?.x) > 13400 || Number(p?.y) > 10300);
             const isFerryOrIslandRoad =
-              (draftVer < 16 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads) &&
+              (draftVer < 17 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads) &&
               typeof r?.id === 'string' &&
-              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_'));
+              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_'));
             if ((touchesExpansion || isFerryOrIslandRoad) && !existingRoadIds.has(r.id)) {
-              roads.push(r);
+              workingRoads.push(r);
               existingRoadIds.add(r.id);
               migrated = true;
             }
           }
         }
         if (
-          (!hasNwObjects || !hasEastBiomeObjects || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || draftVer < World.OFFICIAL_VERSION) &&
+          (!hasNwObjects || !hasEastBiomeObjects || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || draftVer < World.OFFICIAL_VERSION) &&
           Array.isArray(official.objects)
         ) {
           const existingHubIds = new Set<string>(
-            objects
+            workingObjects
               .filter(
                 (o): o is RawDraftObject & { params: { hubId: string } } =>
                   o?.type === 'hub_sign' && typeof o?.params?.hubId === 'string',
               )
               .map((o) => o.params.hubId),
           );
-          const hasDrivingSchool = objects.some(
+          const hasDrivingSchool = workingObjects.some(
             (o) => o?.type === 'building' && o?.variant === 'driving_school',
           );
-          const hasHubDispatchHq = objects.some(
+          const hasHubDispatchHq = workingObjects.some(
             (o) =>
               o?.type === 'building' &&
               typeof o?.variant === 'string' &&
               o.variant.startsWith('hub_hq_'),
           );
-          const hasDealerships = objects.some(
+          const hasDealerships = workingObjects.some(
             (o) =>
               o?.type === 'building' &&
               typeof o?.variant === 'string' &&
@@ -330,7 +368,7 @@ export class World {
             'wo_6', 'wo_17', 'wo_18', 'wo_19', 'wo_24', 'wo_25', 'wo_26', 'wo_31', 'wo_32', 'wo_33',
           ]);
           const objById = new Map<string, RawDraftObject>();
-          for (const existing of objects) {
+          for (const existing of workingObjects) {
             if (typeof existing?.id === 'string') objById.set(existing.id, existing);
           }
 
@@ -339,7 +377,16 @@ export class World {
             const inEastBiome =
               Number(o?.x) > 13400 ||
               Number(o?.y) > 10300 ||
-              (typeof o?.id === 'string' && (o.id.startsWith('wo_arctic_') || o.id.startsWith('wo_desert_')));
+              (typeof o?.id === 'string' &&
+                (o.id.startsWith('wo_arctic_') ||
+                  o.id.startsWith('wo_desert_') ||
+                  o.id.startsWith('wo_quarry_') ||
+                  o.id.startsWith('wo_floresta_') ||
+                  o.id.startsWith('wo_planalto_') ||
+                  o.id.startsWith('wo_mato_') ||
+                  o.id.startsWith('wo_cabo_leste_') ||
+                  o.id.startsWith('wo_passo_artico_') ||
+                  o.id.startsWith('wo_canyon_gate_')));
             const officialHubId = typeof o?.params?.hubId === 'string' ? o.params.hubId : null;
             const isMissingOfficialHubSign =
               o?.type === 'hub_sign' &&
@@ -354,7 +401,7 @@ export class World {
             const isDockPadAsset =
               draftVer < 10 && typeof o?.id === 'string' && o.id.startsWith('wo_dock_pad_');
             const isFerryOrIslandAsset =
-              (draftVer < 16 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads) &&
+              (draftVer < 17 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads) &&
               typeof o?.id === 'string' &&
               (o.id.startsWith('wo_ferry_') || o.id.startsWith('wo_island_') || o.id.startsWith('wo_isl_'));
             if (
@@ -362,7 +409,7 @@ export class World {
               typeof o?.id === 'string' &&
               !existingObjIds.has(o.id)
             ) {
-              objects.push(o);
+              workingObjects.push(o);
               existingObjIds.add(o.id);
               objById.set(o.id, o);
               if (isMissingOfficialHubSign && officialHubId !== null) existingHubIds.add(officialHubId);
@@ -391,8 +438,8 @@ export class World {
             }
           }
         }
-        parsed.roads = roads;
-        parsed.objects = objects;
+        parsed.roads = workingRoads;
+        parsed.objects = workingObjects;
         parsed.version = World.OFFICIAL_VERSION;
         parsed.worldMinX = World.WORLD_MIN_X;
         parsed.worldMinY = World.WORLD_MIN_Y;

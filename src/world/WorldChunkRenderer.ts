@@ -79,7 +79,7 @@ export class WorldChunkRenderer {
     const bounds = WORLD_GEOGRAPHY_CONFIG.bounds;
     const spanW = bounds.worldW - bounds.worldMinX;
     const spanH = bounds.worldH - bounds.worldMinY;
-    const step = 80;
+    const step = Math.max(80, Math.ceil(Math.max(spanW, spanH) / 1024));
     const ow = Math.ceil(spanW / step);
     const oh = Math.ceil(spanH / step);
     const tex = this.scene.textures.createCanvas('terrain_overview', ow, oh);
@@ -106,6 +106,8 @@ export class WorldChunkRenderer {
       [207, 158, 88],  // 14 golden desert dunes
       [165, 88, 58],   // 15 red sandstone mesa
       [58, 122, 56],   // 16 desert oasis
+      [52, 68, 33],    // 17 mato scrubland
+      [134, 125, 110], // 18 open-pit limestone quarry
     ];
 
     for (let y = 0; y < oh; y++) {
@@ -122,11 +124,12 @@ export class WorldChunkRenderer {
         } else if (m < 40) {
           r = 17; g = 53; b = 79;
         } else if (m < 130) {
-          if ((wx > 15200 && wy < 4850) || (wy < -6600 && wx > 3600 && wx < 14800)) {
+          const shore = this.biomeSystem.shoreKindAt(wx, wy);
+          if (shore === 'snow') {
             r = 169; g = 196; b = 214;
-          } else if ((wx > 15200 && wy >= 4850) || (wy > 17400 && wx > 17600)) {
+          } else if (shore === 'desert') {
             r = 204; g = 160; b = 93;
-          } else if (wx < -1200 && wy < 800) {
+          } else if (shore === 'rock') {
             r = 83; g = 91; b = 99;
           } else {
             r = 138; g = 116; b = 77;
@@ -137,7 +140,7 @@ export class WorldChunkRenderer {
           r = rgb[0];
           g = rgb[1];
           b = rgb[2];
-          if (region >= 7 && region !== 12 && region !== 16) {
+          if ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18) {
             const s = this.biomeSystem.slopeAt(wx, wy);
             if (s.slopePercent > 1.5) {
               const dot = (s.dhdx * 0.707 + s.dhdy * 0.707) * 16.2;
@@ -476,15 +479,16 @@ export class WorldChunkRenderer {
           color = '#123a56';
           tag = 2;
         } else if (m < 130) {
-          if (wx > 15200 && wy < 4850) {
+          const shore = this.biomeSystem.shoreKindAt(wx, wy);
+          if (shore === 'snow') {
             const g = this.biomeSystem.valueNoise(wx * 0.06, wy * 0.06);
             color = g > 0.5 ? '#bfd4e2' : '#a8c1d1';
             tag = 13;
-          } else if (wx > 15200 && wy >= 4850) {
+          } else if (shore === 'desert') {
             const g = this.biomeSystem.valueNoise(wx * 0.08, wy * 0.08);
             color = g > 0.5 ? '#d4a662' : '#c49654';
             tag = 16;
-          } else if (wx < -1200 || wy < -1200) {
+          } else if (shore === 'rock') {
             const g = this.biomeSystem.valueNoise(wx * 0.06, wy * 0.06);
             color = g > 0.5 ? '#596169' : '#4a5259';
             tag = 4;
@@ -510,6 +514,8 @@ export class WorldChunkRenderer {
           else if (region === 14) tag = 16;
           else if (region === 15) tag = 17;
           else if (region === 16) tag = 18;
+          else if (region === 17) tag = 19;
+          else if (region === 18) tag = 20;
         }
 
         tags[gy * gridN + gx] = tag;
@@ -605,6 +611,17 @@ export class WorldChunkRenderer {
       }
       if ((presentMask & (1 << 18)) !== 0 && this.grassTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.82, 18);
+      }
+      if ((presentMask & (1 << 19)) !== 0) {
+        if (this.grassTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.48, 19);
+        }
+        if (this.forestTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.36, 19);
+        }
+      }
+      if ((presentMask & (1 << 20)) !== 0 && this.alpineRockTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.alpineRockTilePattern, 0.46, 20);
       }
     }
 
@@ -706,7 +723,7 @@ export class WorldChunkRenderer {
         if (painted === null && (region === 14 || region === 15 || (region === 13 && rand(ix, iy, 41) < 0.65))) {
           const rockChance = region === 15 ? 0.14 : region === 14 ? 0.065 : 0.085;
           if (rand(ix, iy, 11) > rockChance) continue;
-          if (wx > 21800 && wx < 23400 && wy > 10100 && wy < 11650) continue;
+          if (wx > 73000 && wx < 75000 && wy > 43000 && wy < 45000) continue;
           const r = 6 + rand(ix, iy, 13) * 5.5;
           const worldPad = r * 1.45 * pxToWorld;
           if (this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
@@ -723,9 +740,12 @@ export class WorldChunkRenderer {
           continue;
         }
 
-        if (painted === null && region === 8) {
-          if (rand(ix, iy, 11) > 0.14) continue;
+        if (painted === null && (region === 8 || region === 18)) {
+          const rockChance = region === 18 ? 0.055 : 0.14;
+          if (rand(ix, iy, 11) > rockChance) continue;
           const r = 4 + rand(ix, iy, 13) * 5;
+          const worldPad = r * 1.45 * pxToWorld;
+          if (region === 18 && this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
           if (this.rockOutcropImg) {
             const rot = rand(ix, iy, 17) * Math.PI * 2;
             const rw = r * 2.85;
@@ -775,24 +795,26 @@ export class WorldChunkRenderer {
                         ? 0.03
                         : region === 16
                           ? 0.30
-                          : region === 11
+                          : region === 17
                             ? 0.22
-                            : region === 10
-                              ? 0.30
-                              : region === 13
-                                ? 0.04
-                                : region === 7
-                                  ? 0.38
-                                  : region === 1
-                                    ? 0.5
-                                    : 0.03;
+                            : region === 11
+                              ? 0.22
+                              : region === 10
+                                ? 0.30
+                                : region === 13
+                                  ? 0.04
+                                  : region === 7
+                                    ? 0.38
+                                    : region === 1
+                                      ? 0.5
+                                      : 0.03;
         if (rand(ix, iy, 11) > chance) continue;
 
         if (painted === null && region === 7 && wx > -2720 && wx < -1960 && wy > -920 && wy < -200) continue;
-        if (painted === null && (region === 11 || region === 10) && wx > 21800 && wx < 23400 && wy > -2150 && wy < -850) {
+        if (painted === null && (region === 11 || region === 10) && wx > 73000 && wx < 75000 && wy > -44000 && wy < -42000) {
           continue;
         }
-        if (painted === null && region === 16 && wx > 21950 && wx < 23250 && wy > 10250 && wy < 11550) continue;
+        if (painted === null && region === 16 && wx > 73000 && wx < 75000 && wy > 43000 && wy < 45000) continue;
 
         const r = isSnowTree
           ? 7.5 + rand(ix, iy, 13) * 5.5

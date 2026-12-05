@@ -47,8 +47,10 @@ export class MinimapScene extends Phaser.Scene {
     this.cameras.main.setZoom(1);
     this.cameras.main.setScroll(0, 0);
 
-    const mmW = Math.round((World.WORLD_SPAN_W / 128) * MinimapScene.BASE_PX_PER_TILE);
-    const mmH = Math.round((World.WORLD_SPAN_H / 128) * MinimapScene.BASE_PX_PER_TILE);
+    const maxSpan = Math.max(World.WORLD_SPAN_W, World.WORLD_SPAN_H);
+    const effScale = Math.min(MinimapScene.BASE_PX_PER_TILE / 128, 2048 / maxSpan);
+    const mmW = Math.max(256, Math.round(World.WORLD_SPAN_W * effScale));
+    const mmH = Math.max(256, Math.round(World.WORLD_SPAN_H * effScale));
 
     if (this.textures.exists('minimap_base')) this.textures.remove('minimap_base');
     const baseTex = this.textures.createCanvas('minimap_base', mmW, mmH);
@@ -180,7 +182,7 @@ export class MinimapScene extends Phaser.Scene {
     const texture = this.textures.get('minimap_base') as Phaser.Textures.CanvasTexture | null;
     if (!texture) return;
     const ctx = texture.getContext();
-    const px = MinimapScene.BASE_PX_PER_TILE;
+    const px = 2;
     const mmW = texture.width;
     const mmH = texture.height;
     const minX = World.WORLD_MIN_X;
@@ -201,13 +203,17 @@ export class MinimapScene extends Phaser.Scene {
         if (m < 40) {
           ctx.fillStyle = '#11344e';
         } else if (m < 130) {
-          if (wx > 15200 && wy < 4850) ctx.fillStyle = '#a8c2d4';
-          else if (wx > 15200 && wy >= 4850) ctx.fillStyle = '#c89b58';
-          else ctx.fillStyle = (wx < -1200 || wy < -1200) ? '#555e67' : '#8a744d';
+          const shore = terrain.shoreKindAt(wx, wy);
+          if (shore === 'snow') ctx.fillStyle = '#a8c2d4';
+          else if (shore === 'desert') ctx.fillStyle = '#c89b58';
+          else if (shore === 'rock') ctx.fillStyle = '#555e67';
+          else ctx.fillStyle = '#8a744d';
         } else {
           const region = terrain.regionAt(wx, wy);
           const alt = terrain.elevationAt(wx, wy);
-          if (region === 16) ctx.fillStyle = '#3a7a38';
+          if (region === 18) ctx.fillStyle = '#8c8272';
+          else if (region === 17) ctx.fillStyle = '#344620';
+          else if (region === 16) ctx.fillStyle = '#3a7a38';
           else if (region === 15) ctx.fillStyle = '#a5583a';
           else if (region === 14) ctx.fillStyle = '#cc9c56';
           else if (region === 13) ctx.fillStyle = '#8b7947';

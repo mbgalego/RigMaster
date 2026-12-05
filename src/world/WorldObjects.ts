@@ -220,6 +220,9 @@ export const HUB_HQ_VARIANTS = [
   'hub_hq_industrial',
   'hub_hq_historic',
   'hub_hq_serra',
+  'hub_hq_quarry',
+  'hub_hq_floresta',
+  'hub_hq_planalto',
   'hub_hq_arctic',
   'hub_hq_desert',
 ] as const;
@@ -233,6 +236,9 @@ export function isHubHqVariant(variant?: string): variant is HubHqVariant {
     variant === 'hub_hq_industrial' ||
     variant === 'hub_hq_historic' ||
     variant === 'hub_hq_serra' ||
+    variant === 'hub_hq_quarry' ||
+    variant === 'hub_hq_floresta' ||
+    variant === 'hub_hq_planalto' ||
     variant === 'hub_hq_arctic' ||
     variant === 'hub_hq_desert'
   );
@@ -247,6 +253,9 @@ const HUB_HQ_DEFAULTS: Record<
   hub_hq_industrial: { hubId: 'industrial', name: 'Zona Industrial Sul', color: '#facc15', colorHex: 0xfacc15 },
   hub_hq_historic: { hubId: 'historic', name: 'Centro Histórico', color: '#f472b6', colorHex: 0xf472b6 },
   hub_hq_serra: { hubId: 'serra', name: 'Serra dos Ventos', color: '#34d399', colorHex: 0x34d399 },
+  hub_hq_quarry: { hubId: 'quarry', name: 'Pedreira Vale da Rocha', color: '#f59e0b', colorHex: 0xf59e0b },
+  hub_hq_floresta: { hubId: 'floresta', name: 'Alto do Pinhal', color: '#22c55e', colorHex: 0x22c55e },
+  hub_hq_planalto: { hubId: 'planalto', name: 'Miradouro do Planalto', color: '#14b8a6', colorHex: 0x14b8a6 },
   hub_hq_arctic: { hubId: 'arctic', name: 'Base Ártica — Pico Branco', color: '#38bdf8', colorHex: 0x38bdf8 },
   hub_hq_desert: { hubId: 'desert', name: 'Oásis do Deserto', color: '#f59e0b', colorHex: 0xf59e0b },
 };

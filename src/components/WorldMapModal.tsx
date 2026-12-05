@@ -52,7 +52,7 @@ const WORLD_MIN_Y = World.WORLD_MIN_Y;
 const WORLD_SPAN_W = World.WORLD_SPAN_W;
 const WORLD_SPAN_H = World.WORLD_SPAN_H;
 const MIN_ZOOM = 1;
-const MAX_ZOOM = 5;
+const MAX_ZOOM = 28;
 
 interface MapCamera {
   zoom: number;
@@ -235,6 +235,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         shipyard_atlantic: -0.18,
         shipyard_arctic: -0.14,
         downtown_desert: 0.14,
+        arctic_desert_fjord: -0.22,
         shipyard_frost: -0.08,
         arctic_frost: -0.14,
         desert_dunes: 0.08,
@@ -328,21 +329,23 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         if (m >= -90 && m < 40) {
           r = 16; g = 45; b = 68; // shallow coastal water
         } else if (m >= 40 && m < 130) {
-          if ((wx > 15200 && wy < 4850) || wy < -7200) { r = 152; g = 180; b = 200; }
-          else if ((wx > 15200 && wy >= 4850) || (wx > 18200 && wy > 17500)) { r = 186; g = 144; b = 84; }
-          else if (wx < -6000) { r = 78; g = 98; b = 86; }
-          else if (wx < -1200 || wy < -1200) { r = 74; g = 84; b = 94; }
+          const shore = terrain.shoreKindAt(wx, wy);
+          if (shore === 'snow') { r = 152; g = 180; b = 200; }
+          else if (shore === 'desert') { r = 186; g = 144; b = 84; }
+          else if (shore === 'rock') { r = 74; g = 84; b = 94; }
           else { r = 116; g = 102; b = 74; }
         } else if (m >= 130) {
           const region = terrain.regionAt(wx, wy);
           const alt = terrain.elevationAt(wx, wy);
-          if (region === 16) { r = 46; g = 112; b = 52; }          // Desert Oasis
-          else if (region === 15) { r = 148; g = 78; b = 52; }     // Red Canyon Mesa
-          else if (region === 14) { r = 182; g = 138; b = 78; }    // Golden Desert Dunes
-          else if (region === 13) { r = 120; g = 104; b = 62; }    // Savanna transition
-          else if (region === 12) { r = 118; g = 192; b = 228; }   // Frozen Glacial Lake
-          else if (region === 11) { r = 186; g = 212; b = 230; }   // Snowfields
-          else if (region === 10) { r = 82; g = 112; b = 108; }    // Tundra transition
+          if (region === 18) { r = 134; g = 125; b = 110; }          // Pedreira Vale da Rocha (Open-Pit Quarry)
+          else if (region === 17) { r = 46; g = 68; b = 30; }       // Mato & Heath Scrubland
+          else if (region === 16) { r = 46; g = 112; b = 52; }      // Desert Oasis
+          else if (region === 15) { r = 148; g = 78; b = 52; }      // Red Canyon Mesa
+          else if (region === 14) { r = 182; g = 138; b = 78; }     // Golden Desert Dunes
+          else if (region === 13) { r = 120; g = 104; b = 62; }     // Savanna transition
+          else if (region === 12) { r = 118; g = 192; b = 228; }    // Frozen Glacial Lake
+          else if (region === 11) { r = 186; g = 212; b = 230; }    // Snowfields
+          else if (region === 10) { r = 82; g = 112; b = 108; }     // Tundra transition
           else if (region === 3 && wy >= 9950) { r = 38; g = 49; b = 64; } // Downtown Metropolitano
           else if (alt >= 500) { r = 84; g = 98; b = 112; }
           else if (alt >= 280) { r = 53; g = 67; b = 79; }
@@ -548,8 +551,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   if (!open) return null;
 
-  // Keep labels, icons, and target rings readable as zoom increases instead of ballooning
-  const s = 1 / Math.pow(camera.zoom, 0.65);
+  // Keep labels, icons, and target rings readable across the 147 km map and deep zooms
+  const s = (WORLD_SPAN_W / 47104) / Math.pow(camera.zoom, 0.8);
 
   const focusedTruck: FleetTruckState | null =
     fleet.find((f) => f.id === (selectedTruckId ?? initialFocusTruckId)) ?? null;
@@ -799,6 +802,18 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </text>
                 <text x={6300} y={28650} textAnchor="middle" fill="#c4b5fd" fontSize={285 * s} fontWeight="800" letterSpacing={18 * s} opacity={0.96}>
                   ILHA SUL (PORTO · FERRY)
+                </text>
+                <text x={76500} y={-53500} textAnchor="middle" fill="#bae6fd" fontSize={380 * s} fontWeight="800" letterSpacing={24 * s} opacity={0.95}>
+                  TERRAS GELADAS DO NORTE (NEVE)
+                </text>
+                <text x={74500} y={-11500} textAnchor="middle" fill="#86efac" fontSize={360 * s} fontWeight="800" letterSpacing={22 * s} opacity={0.92}>
+                  MATO &amp; FLORESTA CENTRAL
+                </text>
+                <text x={61500} y={12400} textAnchor="middle" fill="#fcd34d" fontSize={270 * s} fontWeight="800" letterSpacing={14 * s} opacity={0.92}>
+                  PEDREIRA A CÉU ABERTO
+                </text>
+                <text x={76500} y={54500} textAnchor="middle" fill="#fdba74" fontSize={380 * s} fontWeight="800" letterSpacing={24 * s} opacity={0.95}>
+                  DESERTO DO SUL &amp; CÂNIONS
                 </text>
               </g>
 
