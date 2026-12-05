@@ -203,6 +203,8 @@ export interface LaneConnection {
   arc: Array<{ x: number; y: number }>;
   arcLength: number;
   isMidRoad: boolean;
+  /** Last-resort U-turn onto the opposite carriageway (only taken when no legal forward exit exists). */
+  isUTurn?: boolean;
 }
 
 export type LaneControlKind =
@@ -1167,10 +1169,12 @@ export function buildTrafficLaneGraph(
     }
   }
 
-  // 2c. Dead-end turnaround fallback: if a lane has NO end connections, allow smooth U-turn to reverse lane
+  // 2c. Last-resort U-turn fallback: give every two-way lane a smooth U-turn connection onto the
+  // opposite carriageway. It is flagged `isUTurn` and only used when a vehicle has NO legal forward
+  // exit (e.g. all turns forbidden by signs, or a true dead-end), so it can turn back and keep moving
+  // instead of stopping forever.
   for (const lane of lanes) {
-    const hasEndConn = lane.connections.some((c) => !c.isMidRoad);
-    if (!hasEndConn && !mergedEndLanes.has(lane.id) && !lane.oneWay) {
+    if (lane.layer === 0 && !lane.oneWay && !mergedEndLanes.has(lane.id) && !lane.connections.some((c) => c.isUTurn)) {
       const oppId = `${lane.roadId}:${lane.dir > 0 ? 'rev' : 'fwd'}`;
       const opp = laneById.get(oppId);
       if (opp && opp.totalLength > 60) {
@@ -1188,6 +1192,7 @@ export function buildTrafficLaneGraph(
           arc,
           arcLength: length,
           isMidRoad: false,
+          isUTurn: true,
         });
       }
     }
@@ -2943,6 +2948,42 @@ export function filterJunctionForSigns(
 }
 
 /**
+ * Builds a U-turn connection anchored at the vehicle's CURRENT station `atS` on `lane`, curving
+ * back onto the opposite carriageway. Used as an immediate "turn back at the sign" maneuver so a
+ * vehicle blocked by a prohibitive sign (`no_entry` / `no_trucks` / `trucks_only`) never crosses it.
+ * Returns null when no valid opposite lane exists (e.g. isolated one-way).
+ */
+export function buildImmediateUTurnConnection(
+  lane: TrafficLane,
+  laneById: ReadonlyMap<string, TrafficLane>,
+  atS: number,
+): LaneConnection | null {
+  if (lane.oneWay) return null;
+  const oppId = `${lane.roadId}:${lane.dir > 0 ? 'rev' : 'fwd'}`;
+  const opp = laneById.get(oppId);
+  if (!opp || opp.totalLength <= 60) return null;
+  const fromS = clamp(atS, 6, lane.totalLength - 6);
+  // Mirror the station onto the opposite lane so the vehicle ends up heading back the way it came.
+  const toS = clamp(opp.totalLength - fromS, 12, opp.totalLength - 12);
+  const pFrom = sampleLaneAtS(lane, fromS);
+  const pTo = sampleLaneAtS(opp, toS);
+  const pivotX = (pFrom.x + pTo.x) * 0.5 + pFrom.tx * 34;
+  const pivotY = (pFrom.y + pTo.y) * 0.5 + pFrom.ty * 34;
+  const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+  return {
+    fromLaneId: lane.id,
+    fromS,
+    toLaneId: opp.id,
+    toS,
+    turn: 'left',
+    arc,
+    arcLength: length,
+    isMidRoad: false,
+    isUTurn: true,
+  };
+}
+
+/**
  * Decides ONCE per intersection which legal direction a vehicle will take
  * (straight, left, or right), respecting one-way streets, ALL road signs,
  * and lane topology with balanced weights.
@@ -2954,9 +2995,10 @@ export function chooseJunctionManeuver(
   const rng = input.rng ?? Math.random;
 
   const filtered = filterJunctionForSigns(junction, isHeavy, lane, laneById);
-  const straightConns = filtered.connections.filter((c) => c.turn === 'straight');
-  const leftConns = filtered.connections.filter((c) => c.turn === 'left');
-  const rightConns = filtered.connections.filter((c) => c.turn === 'right');
+  // U-turns are a last resort and never part of the normal weighted choice.
+  const straightConns = filtered.connections.filter((c) => c.turn === 'straight' && !c.isUTurn);
+  const leftConns = filtered.connections.filter((c) => c.turn === 'left' && !c.isUTurn);
+  const rightConns = filtered.connections.filter((c) => c.turn === 'right' && !c.isUTurn);
 
   const options: Array<{ dir: TurnDirection; weight: number; conns: Array<LaneConnection | null> }> = [];
 
@@ -2980,6 +3022,10 @@ export function chooseJunctionManeuver(
   }
 
   if (options.length === 0) {
+    // No legal forward exit (all forbidden by signs / dead-end): turn back via the opposite
+    // carriageway so the vehicle keeps circulating instead of stopping indefinitely.
+    const uturn = junction.connections.find((c) => c.isUTurn);
+    if (uturn) return { junctionId: junction.id, direction: 'left', connection: uturn };
     return { junctionId: junction.id, direction: 'straight', connection: null };
   }
 

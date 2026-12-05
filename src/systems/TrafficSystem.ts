@@ -36,6 +36,7 @@ import {
   TRAFFIC_VEHICLE_SPECS,
   angleDiff,
   buildPlayerWideTurnEnvelope,
+  buildImmediateUTurnConnection,
   buildTrafficLaneGraph,
   chooseEmergencyRoutingConnection,
   chooseJunctionManeuver,
@@ -1182,6 +1183,28 @@ export class TrafficSystem {
         v.targetLateralOffset = Math.max(v.targetLateralOffset, ctrl.keepRightOffsetPx);
       }
       if (ctrl.mustStopAtDistPx !== null) {
+        // Prohibitive access signs (`no_entry` / `no_trucks` / `trucks_only`) never "clear" like a
+        // STOP sign. Rather than stopping (and freezing) or crossing the sign, make an immediate
+        // U-turn back onto the opposite carriageway right here, before the sign.
+        const uturn =
+          ctrl.reason === 'forbidden_sign'
+            ? buildImmediateUTurnConnection(lane, this.graph.laneById, v.s)
+            : null;
+        if (uturn) {
+          v.activeArc = uturn;
+          v.plannedConn = null;
+          v.plannedJunction = null;
+          v.plannedTurnDir = 'straight';
+          v.arcDist = 0;
+          v.lateralOffset = 0;
+          v.targetLateralOffset = 0;
+          v.state = 'turning_arc';
+          v.clearedStopId = null;
+          v.stopSignId = null;
+          v.junctionWaitTimer = 0;
+          this.advanceAlongArc(v, 0.001);
+          return;
+        }
         waitingAtControl = true;
         const stopSpd = this.speedForStopDistance(ctrl.mustStopAtDistPx, v.spec.decel * 0.9);
         targetSpeed = Math.min(targetSpeed, stopSpd);
@@ -1358,9 +1381,14 @@ export class TrafficSystem {
       const endJunction = lane.junctions.find((j) => j.isEndOfLane);
       const rawEndConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
       let filteredEndConns = rawEndConns.filter(
-        (c) => !isConnectionForbiddenBySigns(c, this.graph.laneById, v.spec.heavy),
+        (c) => !c.isUTurn && !isConnectionForbiddenBySigns(c, this.graph.laneById, v.spec.heavy),
       );
-      if (filteredEndConns.length === 0) filteredEndConns = rawEndConns;
+      if (filteredEndConns.length === 0) {
+        // No legal way forward (every exit forbidden by signs, or a dead-end): turn back via the
+        // opposite carriageway (last-resort U-turn) and continue, rather than stopping or breaking signs.
+        const uturn = rawEndConns.find((c) => c.isUTurn);
+        if (uturn) filteredEndConns = [uturn];
+      }
 
       if (v.spec.emergencyCapable) {
         if (v.emergencyActive) {
