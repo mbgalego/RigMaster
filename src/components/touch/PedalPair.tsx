@@ -126,7 +126,7 @@ export const PedalPair: React.FC<PedalPairProps> = ({
         onLostPointerCapture={handleBrakeUp}
         onContextMenu={onSuppressContextMenu}
         onDragStart={onSuppressContextMenu}
-        className={`relative w-20 sm:w-24 h-20 sm:h-24 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
+        className={`relative w-[72px] sm:w-24 h-[72px] sm:h-24 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
           brakePressed
             ? 'bg-red-600/85 border-red-200 scale-95 shadow-[0_0_20px_rgba(239,68,68,0.8)] translate-y-1'
             : 'bg-red-950/60 border-red-500/45 shadow-lg hover:border-red-400'
@@ -156,7 +156,7 @@ export const PedalPair: React.FC<PedalPairProps> = ({
         onLostPointerCapture={handleThrottleUp}
         onContextMenu={onSuppressContextMenu}
         onDragStart={onSuppressContextMenu}
-        className={`relative w-20 sm:w-24 h-24 sm:h-28 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
+        className={`relative w-[72px] sm:w-24 h-[86px] sm:h-28 rounded-lg border flex flex-col items-center justify-between p-2 select-none touch-none transition-all ${
           throttlePressed
             ? 'bg-emerald-500/85 border-emerald-200 scale-95 shadow-[0_0_25px_rgba(16,185,129,0.8)] translate-y-1.5'
             : 'bg-emerald-950/60 border-emerald-500/45 shadow-lg hover:border-emerald-400'
