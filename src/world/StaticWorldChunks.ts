@@ -97,6 +97,7 @@ interface ChunkEntry {
   objCmds: number;
   hasContent: boolean;
   lastUsedFrame: number;
+  missingSolidKeys: Set<string>;
 }
 
 const CHUNK_SIZE = 1024;
@@ -335,41 +336,51 @@ export class StaticWorldChunks {
 
   /**
    * Picks up any newly loaded building/prop/static-truck textures streamed in the
-   * background (Tier 2) and invalidates cached chunks only if new textures arrived.
+   * background (Tier 2) and selectively invalidates ONLY cached chunks that had fallen
+   * back because one of those exact sprite keys was missing during bake.
    */
   public refreshLoadedTextures(): boolean {
-    let added = 0;
+    const newlyLoaded: string[] = [];
     for (const key of [...BUILDING_ASSET_KEYS, ...STATIC_PROP_SOLID_KEYS, ...STATIC_TRUCK_ASSET_KEYS]) {
       if (this.solidImages[key]) continue;
       const img = SpriteRegistry.getSourceImage(this.scene, key);
       if (img) {
         this.solidImages[key] = img;
-        added++;
+        newlyLoaded.push(key);
       }
     }
-    if (added > 0) {
-      if (!this.solidTex || !this.solidImg) {
-        if (this.scene.textures.exists(StaticWorldChunks.SOLID_SCRATCH_KEY)) {
-          this.scene.textures.remove(StaticWorldChunks.SOLID_SCRATCH_KEY);
-        }
-        const tex = this.scene.textures.createCanvas(StaticWorldChunks.SOLID_SCRATCH_KEY, CHUNK_SIZE, CHUNK_SIZE);
-        if (tex) {
-          this.solidTex = tex;
-          this.solidImg = new Phaser.GameObjects.Image(
-            this.scene,
-            0,
-            0,
-            StaticWorldChunks.SOLID_SCRATCH_KEY,
-          )
-            .setOrigin(0, 0)
-            .setLighting(false);
+    if (newlyLoaded.length === 0) return false;
+
+    if (!this.solidTex || !this.solidImg) {
+      if (this.scene.textures.exists(StaticWorldChunks.SOLID_SCRATCH_KEY)) {
+        this.scene.textures.remove(StaticWorldChunks.SOLID_SCRATCH_KEY);
+      }
+      const tex = this.scene.textures.createCanvas(StaticWorldChunks.SOLID_SCRATCH_KEY, CHUNK_SIZE, CHUNK_SIZE);
+      if (tex) {
+        this.solidTex = tex;
+        this.solidImg = new Phaser.GameObjects.Image(
+          this.scene,
+          0,
+          0,
+          StaticWorldChunks.SOLID_SCRATCH_KEY,
+        )
+          .setOrigin(0, 0)
+          .setLighting(false);
+      }
+    }
+    this.scratches.solidImages = this.solidImages;
+
+    for (const entry of this.chunks.values()) {
+      if (entry.missingSolidKeys.size === 0) continue;
+      for (const k of newlyLoaded) {
+        if (entry.missingSolidKeys.has(k)) {
+          entry.roadVersion = -1;
+          entry.objectsVersion = -1;
+          break;
         }
       }
-      this.scratches.solidImages = this.solidImages;
-      this.invalidateAll();
-      return true;
     }
-    return false;
+    return true;
   }
 
   /**
@@ -570,6 +581,7 @@ export class StaticWorldChunks {
       objCmds: 0,
       hasContent: false,
       lastUsedFrame: this.frameCounter,
+      missingSolidKeys: new Set<string>(),
     };
     this.chunks.set(entry.key, entry);
     this.bakeIntoEntry(entry, roadVersion, objectsVersion);
@@ -640,6 +652,19 @@ export class StaticWorldChunks {
       this.scratches.roadFlatPatterns = { concrete: null, asphalt: null, dirt: null };
     }
 
+    entry.missingSolidKeys.clear();
+    const missingSet = entry.missingSolidKeys;
+    const trackedSolidImages = new Proxy(this.solidImages, {
+      get(target, prop) {
+        if (typeof prop === 'string') {
+          const val = target[prop as keyof SolidSpriteImages];
+          if (!val) missingSet.add(prop);
+          return val;
+        }
+        return undefined;
+      },
+    });
+
     let sctx: CanvasRenderingContext2D | null = null;
     if (this.solidTex) {
       sctx = this.solidTex.getContext();
@@ -653,10 +678,10 @@ export class StaticWorldChunks {
       sctx.imageSmoothingEnabled = true;
       sctx.imageSmoothingQuality = 'medium';
       this.scratches.solidCtx = sctx;
-      this.scratches.solidImages = this.solidImages;
+      this.scratches.solidImages = trackedSolidImages;
     } else {
       this.scratches.solidCtx = null;
-      this.scratches.solidImages = {};
+      this.scratches.solidImages = trackedSolidImages;
     }
 
     const chunkRect = new Phaser.Geom.Rectangle(worldX, worldY, CHUNK_SIZE, CHUNK_SIZE);

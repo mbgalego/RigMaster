@@ -1091,7 +1091,11 @@ export class SpriteRegistry {
    * after the first gameplay frames are already visible, notifying `onBatchReady` periodically
    * and upon completion so cached world chunks refresh seamlessly.
    */
-  public static preloadDeferred(scene: Phaser.Scene, onBatchReady?: () => void): number {
+  public static preloadDeferred(
+    scene: Phaser.Scene,
+    onBatchReady?: () => void,
+    onAllComplete?: () => void,
+  ): number {
     if (!scene?.load || !scene?.textures) return 0;
     let queued = 0;
     for (const entry of AVAILABLE_SPRITES) {
@@ -1100,12 +1104,15 @@ export class SpriteRegistry {
         queued++;
       }
     }
-    if (queued === 0) return 0;
+    if (queued === 0) {
+      onAllComplete?.();
+      return 0;
+    }
 
     let completedSinceFlush = 0;
     const onFileComplete = () => {
       completedSinceFlush++;
-      if (completedSinceFlush >= 18) {
+      if (completedSinceFlush >= 28) {
         completedSinceFlush = 0;
         onBatchReady?.();
       }
@@ -1119,6 +1126,7 @@ export class SpriteRegistry {
     const onComplete = () => {
       cleanup();
       onBatchReady?.();
+      onAllComplete?.();
     };
 
     scene.load.on(Phaser.Loader.Events.FILE_COMPLETE, onFileComplete);

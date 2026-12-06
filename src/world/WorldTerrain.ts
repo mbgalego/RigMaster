@@ -26,6 +26,8 @@ import {
   WorldChunkRenderer,
 } from './WorldChunkRenderer';
 import { cancelWorldMapBackdropPrewarm } from './WorldMapBackdropCache';
+import { WorldOverviewCache } from './WorldOverviewCache';
+import type { LandPatchRect } from './worldOverviewMath';
 
 export {
   TERRAIN_PAINT_CATALOG,
@@ -73,6 +75,8 @@ export class WorldTerrain {
   private ambientTint = 0xffffff;
   private queue = new Set<string>();
   private dirtyChunks = new Set<string>();
+  private unsubOverview: (() => void) | null = null;
+  private destroyed = false;
 
   constructor(scene: Phaser.Scene, seed = 20260111) {
     this.scene = scene;
@@ -193,6 +197,14 @@ export class WorldTerrain {
 
   public setLandPatches(patches: Array<{ x0: number; y0: number; x1: number; y1: number }>): void {
     this.biomeSystem.setLandPatches(patches);
+  }
+
+  public getSeed(): number {
+    return this.biomeSystem.seed;
+  }
+
+  public getLandPatches(): ReadonlyArray<LandPatchRect> {
+    return this.biomeSystem.getLandPatches();
   }
 
   public setTreeClearanceFn(fn: ((wx: number, wy: number, pad: number) => boolean) | null): void {
@@ -592,13 +604,16 @@ export class WorldTerrain {
     }
 
     if (this.queue.size > 0) {
+      const maxBakesThisFrame = !this.overviewImg ? 8 : 1;
+      let bakedCount = 0;
       for (const key of this.queue) {
         this.queue.delete(key);
         if (!this.chunks.has(key)) {
           const [cx, cy] = key.split('_').map(Number);
           this.ensureChunk(cx, cy);
+          bakedCount++;
+          if (bakedCount >= maxBakesThisFrame) break;
         }
-        break;
       }
       allVisibleReady = true;
       outerReady: for (let cy = c0y; cy <= c1y; cy++) {
@@ -656,8 +671,49 @@ export class WorldTerrain {
   }
 
   public ensureOverview(): void {
-    const img = this.chunkRenderer.ensureOverviewImage(this.lightingEnabled && this.chunks.size < 2);
-    if (img) this.overviewImg = img;
+    if (this.overviewImg || this.destroyed || this.scene.textures.exists('terrain_overview')) return;
+    const patches = this.biomeSystem.getLandPatches();
+    const sig = WorldOverviewCache.prewarm(this.biomeSystem.seed, patches);
+
+    const attach = (source: CanvasImageSource, ow: number, oh: number) => {
+      if (this.destroyed || this.overviewImg || !this.scene?.textures || !this.scene?.add) return;
+      if (this.scene.textures.exists('terrain_overview')) return;
+      const img = this.chunkRenderer.attachOverviewSource(
+        source,
+        ow,
+        oh,
+        this.lightingEnabled && this.chunks.size < 2,
+      );
+      if (img) {
+        this.overviewImg = img;
+        if (
+          this.lastViewBoundsKey &&
+          this.lastViewBoundsKey !== 'overview' &&
+          this.queue.size === 0 &&
+          this.chunks.size > 0
+        ) {
+          img.setVisible(false);
+        }
+      }
+    };
+
+    const ready = WorldOverviewCache.getReady(sig);
+    if (ready) {
+      attach(ready.overviewSource, ready.ow, ready.oh);
+      return;
+    }
+
+    if (typeof Worker === 'undefined') {
+      const img = this.chunkRenderer.ensureOverviewImage(this.lightingEnabled && this.chunks.size < 2);
+      if (img) this.overviewImg = img;
+      return;
+    }
+
+    this.unsubOverview?.();
+    this.unsubOverview = WorldOverviewCache.subscribe(sig, (res) => {
+      this.unsubOverview = null;
+      attach(res.overviewSource, res.ow, res.oh);
+    });
   }
 
   private ensureChunk(cx: number, cy: number): void {
@@ -704,6 +760,9 @@ export class WorldTerrain {
   }
 
   public destroy(): void {
+    this.destroyed = true;
+    this.unsubOverview?.();
+    this.unsubOverview = null;
     this.queue.clear();
     this.dirtyChunks.clear();
     for (const [key, img] of Array.from(this.chunks.entries())) {

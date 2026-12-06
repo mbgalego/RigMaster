@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { World } from '../world/World';
+import { WorldOverviewCache } from '../world/WorldOverviewCache';
 import { TERRAIN_PAINT_MAP, isWaterPaintMaterial } from '../world/WorldTerrain';
 import { TrailerManager } from '../systems/TrailerManager';
 import { TRUCK_CATALOG } from '../systems/TruckCatalog';
@@ -38,6 +39,7 @@ export class MinimapScene extends Phaser.Scene {
   private lastViewCenterY: number = Number.NaN;
   private lastOverlayDrawAt: number = -1000;
   private currentDispSize: number = MinimapScene.DISPLAY_SIZE;
+  private unsubOverview: (() => void) | null = null;
   private staticBaseCache: {
     mmW: number;
     mmH: number;
@@ -91,6 +93,9 @@ export class MinimapScene extends Phaser.Scene {
     this.scale.on('resize', onScaleResize);
     this.events.once('shutdown', () => {
       this.scale.off('resize', onScaleResize);
+      this.unsubOverview?.();
+      this.unsubOverview = null;
+      this.staticBaseCache = null;
       this.minimapImage = null;
       this.minimapOverlay = null;
       if (this.textures.exists('minimap_base')) this.textures.remove('minimap_base');
@@ -216,55 +221,8 @@ export class MinimapScene extends Phaser.Scene {
 
     if (!baseCtx || !maskCtx) return null;
 
-    const px = 2;
-    const minX = World.WORLD_MIN_X;
-    const minY = World.WORLD_MIN_Y;
-    const scaleX = mmW / World.WORLD_SPAN_W;
-    const scaleY = mmH / World.WORLD_SPAN_H;
-
-    baseCtx.fillStyle = '#091f33';
-    baseCtx.fillRect(0, 0, mmW, mmH);
     const terrain = mainScene.world.terrain;
-    for (let my = 0; my < mmH; my += px) {
-      for (let mx = 0; mx < mmW; mx += px) {
-        const wx = minX + mx / scaleX;
-        const wy = minY + my / scaleY;
-        const m = terrain.coastMetric(wx, wy);
-        if (m >= 40) {
-          maskCtx.fillStyle = '#ffffff';
-          maskCtx.fillRect(mx, my, px, px);
-        }
-        if (m < -60) continue;
-        if (m < 40) {
-          baseCtx.fillStyle = '#11344e';
-        } else if (m < 130) {
-          const shore = terrain.shoreKindAt(wx, wy);
-          if (shore === 'snow') baseCtx.fillStyle = '#a8c2d4';
-          else if (shore === 'desert') baseCtx.fillStyle = '#c89b58';
-          else if (shore === 'rock') baseCtx.fillStyle = '#555e67';
-          else baseCtx.fillStyle = '#8a744d';
-        } else {
-          const alt = terrain.elevationAt(wx, wy, m);
-          const region = terrain.regionAt(wx, wy, m, alt);
-          if (region === 18) baseCtx.fillStyle = '#8c8272';
-          else if (region === 17) baseCtx.fillStyle = '#344620';
-          else if (region === 16) baseCtx.fillStyle = '#3a7a38';
-          else if (region === 15) baseCtx.fillStyle = '#a5583a';
-          else if (region === 14) baseCtx.fillStyle = '#cc9c56';
-          else if (region === 13) baseCtx.fillStyle = '#8b7947';
-          else if (region === 12) baseCtx.fillStyle = '#7ec9ea';
-          else if (region === 11) baseCtx.fillStyle = '#d3e5f2';
-          else if (region === 10) baseCtx.fillStyle = '#627d76';
-          else if (alt >= 460) baseCtx.fillStyle = '#8b99a8';
-          else if (alt >= 260) baseCtx.fillStyle = '#556370';
-          else if (alt >= 55) baseCtx.fillStyle = '#1c3b25';
-          else baseCtx.fillStyle = '#22381f';
-        }
-        baseCtx.fillRect(mx, my, px, px);
-      }
-    }
-
-    this.staticBaseCache = {
+    const cache = {
       mmW,
       mmH,
       baseCanvas,
@@ -272,7 +230,41 @@ export class MinimapScene extends Phaser.Scene {
       dynamicMaskCanvas,
       paintScratchCanvas,
     };
-    return this.staticBaseCache;
+    this.staticBaseCache = cache;
+
+    const applySources = (minimapSource: CanvasImageSource, maskSource: CanvasImageSource) => {
+      baseCtx.save();
+      baseCtx.imageSmoothingEnabled = false;
+      baseCtx.clearRect(0, 0, mmW, mmH);
+      baseCtx.drawImage(minimapSource, 0, 0, mmW, mmH);
+      baseCtx.restore();
+
+      maskCtx.save();
+      maskCtx.imageSmoothingEnabled = false;
+      maskCtx.clearRect(0, 0, mmW, mmH);
+      maskCtx.drawImage(maskSource, 0, 0, mmW, mmH);
+      maskCtx.restore();
+    };
+
+    const sig = WorldOverviewCache.prewarm(terrain.getSeed(), terrain.getLandPatches());
+    const ready = WorldOverviewCache.getReady(sig);
+    if (ready) {
+      applySources(ready.minimapSource, ready.maskSource);
+      return cache;
+    }
+
+    baseCtx.fillStyle = '#091f33';
+    baseCtx.fillRect(0, 0, mmW, mmH);
+
+    this.unsubOverview?.();
+    this.unsubOverview = WorldOverviewCache.subscribe(sig, (res) => {
+      this.unsubOverview = null;
+      if (this.staticBaseCache !== cache) return;
+      applySources(res.minimapSource, res.maskSource);
+      this.lastVersion = -1;
+    });
+
+    return cache;
   }
 
   private redrawBase(mainScene: MainScene) {

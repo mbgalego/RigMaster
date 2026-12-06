@@ -19,6 +19,11 @@ import {
   type TerrainPaintMaterial,
 } from './WorldPaintedSurface';
 
+import {
+  getOverviewDimensions,
+  renderTerrainOverviewRgbaInto,
+} from './worldOverviewMath';
+
 export const TERRAIN_CHUNK_WORLD_PX = 1024;
 export const TERRAIN_CHUNK_TEXEL_RES = 512;
 
@@ -78,91 +83,39 @@ export class WorldChunkRenderer {
     this.treeClearanceFn = fn;
   }
 
-  public ensureOverviewImage(lightingEnabled: boolean): Phaser.GameObjects.Image | null {
+  public attachOverviewSource(
+    source: CanvasImageSource,
+    ow: number,
+    oh: number,
+    lightingEnabled: boolean,
+  ): Phaser.GameObjects.Image | null {
     if (this.scene.textures.exists('terrain_overview')) return null;
     const bounds = WORLD_GEOGRAPHY_CONFIG.bounds;
     const spanW = bounds.worldW - bounds.worldMinX;
     const spanH = bounds.worldH - bounds.worldMinY;
-    const step = Math.max(80, Math.ceil(Math.max(spanW, spanH) / 1024));
-    const ow = Math.ceil(spanW / step);
-    const oh = Math.ceil(spanH / step);
+    const tex = this.scene.textures.createCanvas('terrain_overview', ow, oh);
+    if (!tex) return null;
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, ow, oh);
+    ctx.drawImage(source, 0, 0, ow, oh);
+    tex.refresh();
+    return this.scene.add
+      .image(bounds.worldMinX, bounds.worldMinY, 'terrain_overview')
+      .setOrigin(0, 0)
+      .setDisplaySize(spanW, spanH)
+      .setDepth(-1)
+      .setLighting(lightingEnabled);
+  }
+
+  public ensureOverviewImage(lightingEnabled: boolean): Phaser.GameObjects.Image | null {
+    if (this.scene.textures.exists('terrain_overview')) return null;
+    const bounds = WORLD_GEOGRAPHY_CONFIG.bounds;
+    const { spanW, spanH, ow, oh } = getOverviewDimensions();
     const tex = this.scene.textures.createCanvas('terrain_overview', ow, oh);
     if (!tex) return null;
     const ctx = tex.getContext();
     const imgData = ctx.createImageData(ow, oh);
-    const data = imgData.data;
-
-    const REGION_RGB: ReadonlyArray<readonly [number, number, number]> = [
-      [31, 54, 25],    // 0 grass
-      [31, 54, 25],    // 1 forest
-      [51, 48, 26],    // 2 farmland
-      [38, 43, 51],    // 3 urban
-      [38, 43, 51],    // 4 industrial
-      [56, 59, 65],    // 5 historic
-      [38, 43, 51],    // 6 port
-      [25, 53, 34],    // 7 alpine forest
-      [80, 90, 99],    // 8 alpine rock
-      [130, 144, 157], // 9 alpine summit
-      [103, 129, 122], // 10 frosted tundra
-      [215, 232, 244], // 11 deep snow
-      [142, 208, 236], // 12 frozen glacial lake
-      [140, 122, 72],  // 13 savanna
-      [207, 158, 88],  // 14 golden desert dunes
-      [165, 88, 58],   // 15 red sandstone mesa
-      [58, 122, 56],   // 16 desert oasis
-      [52, 68, 33],    // 17 mato scrubland
-      [134, 125, 110], // 18 open-pit limestone quarry
-    ];
-
-    for (let y = 0; y < oh; y++) {
-      const wy = bounds.worldMinY + (y + 0.5) * step;
-      const rowOff = y * ow * 4;
-      for (let x = 0; x < ow; x++) {
-        const wx = bounds.worldMinX + (x + 0.5) * step;
-        const m = this.biomeSystem.coastMetric(wx, wy);
-        let r: number;
-        let g: number;
-        let b: number;
-        if (m < -60) {
-          r = 10; g = 35; b = 56;
-        } else if (m < 40) {
-          r = 17; g = 53; b = 79;
-        } else if (m < 130) {
-          const shore = this.biomeSystem.shoreKindAt(wx, wy);
-          if (shore === 'snow') {
-            r = 169; g = 196; b = 214;
-          } else if (shore === 'desert') {
-            r = 204; g = 160; b = 93;
-          } else if (shore === 'rock') {
-            r = 83; g = 91; b = 99;
-          } else {
-            r = 138; g = 116; b = 77;
-          }
-        } else {
-          const region = this.biomeSystem.regionAt(wx, wy, m);
-          const rgb = REGION_RGB[region] ?? REGION_RGB[0];
-          r = rgb[0];
-          g = rgb[1];
-          b = rgb[2];
-          if ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18) {
-            const s = this.biomeSystem.slopeAt(wx, wy);
-            if (s.slopePercent > 1.5) {
-              const dot = (s.dhdx * 0.707 + s.dhdy * 0.707) * 16.2;
-              const shade = Math.max(-0.55, Math.min(0.55, dot * 3.8));
-              const f = 1 + shade;
-              r = Math.max(0, Math.min(255, Math.round(r * f)));
-              g = Math.max(0, Math.min(255, Math.round(g * f)));
-              b = Math.max(0, Math.min(255, Math.round(b * f)));
-            }
-          }
-        }
-        const o = rowOff + x * 4;
-        data[o] = r;
-        data[o + 1] = g;
-        data[o + 2] = b;
-        data[o + 3] = 255;
-      }
-    }
+    renderTerrainOverviewRgbaInto(this.biomeSystem, imgData.data);
     ctx.putImageData(imgData, 0, 0);
     tex.refresh();
     return this.scene.add

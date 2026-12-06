@@ -4,6 +4,8 @@ import { Trailer, TrailerType, isBitremLeadType } from '../entities/Trailer';
 import { Kingpin, ArticulationTelemetry } from '../physics/Kingpin';
 import { World } from '../world/World';
 import type { WorldBiome } from '../world/WorldTerrain';
+import { WorldOverviewCache } from '../world/WorldOverviewCache';
+import { DEFAULT_WORLD_LAND_PATCHES } from '../world/worldOverviewMath';
 import { WorldObjects, RepairBay } from '../world/WorldObjects';
 import { StaticWorldChunks, type StaticChunkStats, type RoadSurfacePatterns } from '../world/StaticWorldChunks';
 import { WorldLightPools, type HubGlowSpot, type LightPoolStats } from '../world/WorldLightPools';
@@ -670,6 +672,9 @@ export class MainScene extends Phaser.Scene {
     this.load.on(Phaser.Loader.Events.FILE_COMPLETE, onFileComplete);
     this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onFileError);
     this.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
+
+    // Launch IndexedDB lookup / Web Worker terrain overview + minimap bake in parallel with sprite downloads
+    WorldOverviewCache.prewarm(20260111, DEFAULT_WORLD_LAND_PATCHES);
 
     const activeTruckType = (() => {
       try {
@@ -5128,16 +5133,28 @@ export class MainScene extends Phaser.Scene {
         BootProgress.markReady();
         if (!this.deferredSpritesStarted) {
           this.deferredSpritesStarted = true;
-          SpriteRegistry.preloadDeferred(this, () => {
-            this.staticWorldChunks?.refreshLoadedTextures();
-            // Upgrade any vector fallbacks (trailers & parked fleet trucks) to sprites
-            // now that their deferred Tier-2 textures have finished streaming.
-            TrailerManager.getInstance().refreshTextures();
-            this.parkedTruckManager?.refreshTextures();
-            // Lazily pre-build the static lamp occlusion atlas while idle (only used at
-            // dusk/night in full shadow mode) so the first night frame doesn't hitch.
-            this.lightOcclusionSystem?.prewarmStaticCache(this.world.objects);
-          });
+          SpriteRegistry.preloadDeferred(
+            this,
+            () => {
+              this.staticWorldChunks?.refreshLoadedTextures();
+              // Upgrade any vector fallbacks (trailers & parked fleet trucks) to sprites
+              // now that their deferred Tier-2 textures have finished streaming.
+              TrailerManager.getInstance().refreshTextures();
+              this.parkedTruckManager?.refreshTextures();
+            },
+            () => {
+              // Lazily pre-build the static lamp occlusion atlas once after Tier-2 finishes while idle
+              const runPrewarm = () => {
+                if (!this.sys?.isActive() || !this.world) return;
+                this.lightOcclusionSystem?.prewarmStaticCache(this.world.objects);
+              };
+              if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(runPrewarm, { timeout: 1500 });
+              } else {
+                setTimeout(runPrewarm, 0);
+              }
+            },
+          );
         }
       }
     }

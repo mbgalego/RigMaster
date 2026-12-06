@@ -1432,6 +1432,18 @@ export class GpsSystem {
       const seg = this.graphSegments[i];
       const a = this.nodes[seg.aId];
       const b = this.nodes[seg.bId];
+      if (best.length >= limit) {
+        const minX = a.x < b.x ? a.x : b.x;
+        const maxX = a.x > b.x ? a.x : b.x;
+        const minY = a.y < b.y ? a.y : b.y;
+        const maxY = a.y > b.y ? a.y : b.y;
+        const bdx = x < minX ? minX - x : x > maxX ? x - maxX : 0;
+        const bdy = y < minY ? minY - y : y > maxY ? y - maxY : 0;
+        const layerPenalty = preferredLayer !== undefined && seg.layer !== preferredLayer ? 260 : 0;
+        const minPossibleScore = Math.hypot(bdx, bdy) + layerPenalty;
+        if (minPossibleScore >= best[best.length - 1].score) continue;
+      }
+
       const proj = projectPointToSeg(x, y, a.x, a.y, b.x, b.y);
       const layerPenalty =
         preferredLayer !== undefined && seg.layer !== preferredLayer ? 260 : 0;
@@ -1453,21 +1465,53 @@ export class GpsSystem {
     this.nodes = [];
     this.graphSegments = [];
 
+    const NODE_CELL = 128; // >= max mergeRadius (42) and grazing radius (85) -> 3x3 lookup is exact
+    const SEG_CELL = 256;
+    const gridKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + (cy + 32768);
+    const nodeGrid = new Map<number, number[]>();
+
     const addOrMergeNode = (x: number, y: number, layer: number, z: number, mergeRadius = MERGE_NODE_RADIUS_PX): number => {
-      for (let i = 0; i < this.nodes.length; i++) {
-        const n = this.nodes[i];
-        if (!layersCompatible(n.layer, n.z, layer, z)) continue;
-        if (Math.hypot(n.x - x, n.y - y) <= mergeRadius) {
-          // Keep lower layer / ground ramp elevation if one is ground
-          if (layer === 0 && n.layer > 0 && n.z <= 0.28) {
-            n.layer = 0;
-            n.z = 0;
+      const gx = Math.floor(x / NODE_CELL);
+      const gy = Math.floor(y / NODE_CELL);
+      const mergeR2 = mergeRadius * mergeRadius;
+      let matchId = -1;
+
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const bucket = nodeGrid.get(gridKey(gx + dx, gy + dy));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const id = bucket[bi];
+            if (matchId >= 0 && id >= matchId) continue;
+            const n = this.nodes[id];
+            const ddx = n.x - x;
+            const ddy = n.y - y;
+            if (ddx * ddx + ddy * ddy > mergeR2) continue;
+            if (!layersCompatible(n.layer, n.z, layer, z)) continue;
+            matchId = id;
           }
-          return n.id;
         }
       }
+
+      if (matchId >= 0) {
+        const n = this.nodes[matchId];
+        // Keep lower layer / ground ramp elevation if one is ground
+        if (layer === 0 && n.layer > 0 && n.z <= 0.28) {
+          n.layer = 0;
+          n.z = 0;
+        }
+        return n.id;
+      }
+
       const id = this.nodes.length;
       this.nodes.push({ id, x, y, layer, z, edges: [] });
+      const key = gridKey(gx, gy);
+      let list = nodeGrid.get(key);
+      if (!list) {
+        list = [];
+        nodeGrid.set(key, list);
+      }
+      list.push(id);
       return id;
     };
 
@@ -1498,6 +1542,7 @@ export class GpsSystem {
       segIndex: number;
       t: number;
     }> = [];
+    let maxSegWidth = 0;
 
     for (let rIdx = 0; rIdx < roadNetwork.roads.length; rIdx++) {
       const road = roadNetwork.roads[rIdx];
@@ -1511,6 +1556,8 @@ export class GpsSystem {
         const a = samples[i];
         const b = samples[(i + 1) % samples.length];
         if (Math.hypot(b.x - a.x, b.y - a.y) < 4) continue;
+        const avgW = (a.w + b.w) * 0.5;
+        if (avgW > maxSegWidth) maxSegWidth = avgW;
         const segIdx = rawSegments.length;
         rawSegments.push({
           roadIdx: rIdx,
@@ -1557,25 +1604,90 @@ export class GpsSystem {
       }
     }
 
-    // 2. Detect segment-segment crossings between different roads (compatible layers)
-    for (let i = 0; i < rawSegments.length; i++) {
-      const sA = rawSegments[i];
-      const minAx = Math.min(sA.ax, sA.bx) - 10;
-      const maxAx = Math.max(sA.ax, sA.bx) + 10;
-      const minAy = Math.min(sA.ay, sA.by) - 10;
-      const maxAy = Math.max(sA.ay, sA.by) + 10;
+    // Index rawSegments into a 256px spatial grid for O(N) intersection & endpoint snap queries
+    const segCount = rawSegments.length;
+    const segMinX = new Float64Array(segCount);
+    const segMaxX = new Float64Array(segCount);
+    const segMinY = new Float64Array(segCount);
+    const segMaxY = new Float64Array(segCount);
+    const segGrid = new Map<number, number[]>();
 
-      for (let j = i + 1; j < rawSegments.length; j++) {
-        const sB = rawSegments[j];
-        if (sA.roadIdx === sB.roadIdx) continue;
-        if (
-          Math.max(sB.ax, sB.bx) < minAx ||
-          Math.min(sB.ax, sB.bx) > maxAx ||
-          Math.max(sB.ay, sB.by) < minAy ||
-          Math.min(sB.ay, sB.by) > maxAy
-        ) {
-          continue;
+    for (let i = 0; i < segCount; i++) {
+      const s = rawSegments[i];
+      const minX = (s.ax < s.bx ? s.ax : s.bx) - 10;
+      const maxX = (s.ax > s.bx ? s.ax : s.bx) + 10;
+      const minY = (s.ay < s.by ? s.ay : s.by) - 10;
+      const maxY = (s.ay > s.by ? s.ay : s.by) + 10;
+      segMinX[i] = minX;
+      segMaxX[i] = maxX;
+      segMinY[i] = minY;
+      segMaxY[i] = maxY;
+
+      const c0x = Math.floor(minX / SEG_CELL);
+      const c1x = Math.floor(maxX / SEG_CELL);
+      const c0y = Math.floor(minY / SEG_CELL);
+      const c1y = Math.floor(maxY / SEG_CELL);
+      for (let cy = c0y; cy <= c1y; cy++) {
+        for (let cx = c0x; cx <= c1x; cx++) {
+          const key = gridKey(cx, cy);
+          let list = segGrid.get(key);
+          if (!list) {
+            list = [];
+            segGrid.set(key, list);
+          }
+          list.push(i);
         }
+      }
+    }
+
+    // 2. Detect segment-segment crossings between different roads (compatible layers)
+    const seenStamp = new Int32Array(segCount);
+    let stamp = 0;
+    const crossingCandidates: number[] = [];
+
+    for (let i = 0; i < segCount; i++) {
+      const sA = rawSegments[i];
+      const minAx = segMinX[i];
+      const maxAx = segMaxX[i];
+      const minAy = segMinY[i];
+      const maxAy = segMaxY[i];
+
+      stamp++;
+      crossingCandidates.length = 0;
+      const c0x = Math.floor(minAx / SEG_CELL);
+      const c1x = Math.floor(maxAx / SEG_CELL);
+      const c0y = Math.floor(minAy / SEG_CELL);
+      const c1y = Math.floor(maxAy / SEG_CELL);
+
+      for (let cy = c0y; cy <= c1y; cy++) {
+        for (let cx = c0x; cx <= c1x; cx++) {
+          const bucket = segGrid.get(gridKey(cx, cy));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const j = bucket[bi];
+            if (j <= i || seenStamp[j] === stamp) continue;
+            seenStamp[j] = stamp;
+            const sB = rawSegments[j];
+            if (sA.roadIdx === sB.roadIdx) continue;
+            if (
+              segMaxX[j] < minAx ||
+              segMinX[j] > maxAx ||
+              segMaxY[j] < minAy ||
+              segMinY[j] > maxAy
+            ) {
+              continue;
+            }
+            crossingCandidates.push(j);
+          }
+        }
+      }
+
+      if (crossingCandidates.length > 1) {
+        crossingCandidates.sort((a, b) => a - b);
+      }
+
+      for (let ci = 0; ci < crossingCandidates.length; ci++) {
+        const sB = rawSegments[crossingCandidates[ci]];
         const hit = segmentIntersection(sA.ax, sA.ay, sA.bx, sA.by, sB.ax, sB.ay, sB.bx, sB.by);
         if (!hit) continue;
 
@@ -1595,26 +1707,52 @@ export class GpsSystem {
     const extraConnectors: Array<{ aId: number; bId: number; dist: number }> = [];
     for (const ep of roadEndpoints) {
       let best: { segIdx: number; t: number; x: number; y: number; dist: number; layer: number; z: number } | null = null;
-      for (let j = 0; j < rawSegments.length; j++) {
-        const seg = rawSegments[j];
-        if (seg.roadIdx === ep.roadIdx) continue;
-        const proj = projectPointToSeg(ep.x, ep.y, seg.ax, seg.ay, seg.bx, seg.by);
-        const maxSnap = Math.max(ENDPOINT_SNAP_RADIUS_PX, (ep.w + (seg.aw + seg.bw) * 0.5) * 0.58 + 38);
-        if (proj.dist > maxSnap) continue;
-        const segZ = seg.az + (seg.bz - seg.az) * proj.t;
-        if (!layersCompatible(ep.layer, ep.z, seg.layer, segZ)) continue;
-        if (!best || proj.dist < best.dist) {
-          best = {
-            segIdx: j,
-            t: proj.t,
-            x: proj.x,
-            y: proj.y,
-            dist: proj.dist,
-            layer: seg.layer,
-            z: segZ,
-          };
+      const queryR = Math.max(ENDPOINT_SNAP_RADIUS_PX, (ep.w + maxSegWidth) * 0.58 + 38);
+      const c0x = Math.floor((ep.x - queryR) / SEG_CELL);
+      const c1x = Math.floor((ep.x + queryR) / SEG_CELL);
+      const c0y = Math.floor((ep.y - queryR) / SEG_CELL);
+      const c1y = Math.floor((ep.y + queryR) / SEG_CELL);
+      stamp++;
+
+      for (let cy = c0y; cy <= c1y; cy++) {
+        for (let cx = c0x; cx <= c1x; cx++) {
+          const bucket = segGrid.get(gridKey(cx, cy));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const j = bucket[bi];
+            if (seenStamp[j] === stamp) continue;
+            seenStamp[j] = stamp;
+
+            const seg = rawSegments[j];
+            if (seg.roadIdx === ep.roadIdx) continue;
+            const maxSnap = Math.max(ENDPOINT_SNAP_RADIUS_PX, (ep.w + (seg.aw + seg.bw) * 0.5) * 0.58 + 38);
+            if (
+              ep.x < segMinX[j] - maxSnap ||
+              ep.x > segMaxX[j] + maxSnap ||
+              ep.y < segMinY[j] - maxSnap ||
+              ep.y > segMaxY[j] + maxSnap
+            ) {
+              continue;
+            }
+            const proj = projectPointToSeg(ep.x, ep.y, seg.ax, seg.ay, seg.bx, seg.by);
+            if (proj.dist > maxSnap) continue;
+            const segZ = seg.az + (seg.bz - seg.az) * proj.t;
+            if (!layersCompatible(ep.layer, ep.z, seg.layer, segZ)) continue;
+            if (!best || proj.dist < best.dist || (proj.dist === best.dist && j < best.segIdx)) {
+              best = {
+                segIdx: j,
+                t: proj.t,
+                x: proj.x,
+                y: proj.y,
+                dist: proj.dist,
+                layer: seg.layer,
+                z: segZ,
+              };
+            }
+          }
         }
       }
+
       if (best) {
         if (best.dist <= MERGE_NODE_RADIUS_PX) {
           const jointLayer = ep.layer === 0 || best.layer === 0 ? 0 : ep.layer;
@@ -1683,15 +1821,29 @@ export class GpsSystem {
     }
 
     // 6. Stitch nearby grazing nodes on different roads (e.g., roundabout aprons / driveways)
+    const STITCH_RADIUS = 85;
+    const STITCH_R2 = STITCH_RADIUS * STITCH_RADIUS;
     for (let i = 0; i < this.nodes.length; i++) {
       const ni = this.nodes[i];
-      for (let j = i + 1; j < this.nodes.length; j++) {
-        const nj = this.nodes[j];
-        if (!layersCompatible(ni.layer, ni.z, nj.layer, nj.z)) continue;
-        const d = Math.hypot(nj.x - ni.x, nj.y - ni.y);
-        if (d <= 85) {
-          addDirectedEdge(i, j, d, d * 1.15);
-          addDirectedEdge(j, i, d, d * 1.15);
+      const gx = Math.floor(ni.x / NODE_CELL);
+      const gy = Math.floor(ni.y / NODE_CELL);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const bucket = nodeGrid.get(gridKey(gx + dx, gy + dy));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const j = bucket[bi];
+            if (j <= i) continue;
+            const nj = this.nodes[j];
+            const ddx = nj.x - ni.x;
+            const ddy = nj.y - ni.y;
+            const d2 = ddx * ddx + ddy * ddy;
+            if (d2 > STITCH_R2) continue;
+            if (!layersCompatible(ni.layer, ni.z, nj.layer, nj.z)) continue;
+            const d = Math.sqrt(d2);
+            addDirectedEdge(i, j, d, d * 1.15);
+            addDirectedEdge(j, i, d, d * 1.15);
+          }
         }
       }
     }

@@ -28,7 +28,15 @@ page.on('pageerror', (err) => pageErrors.push(err.message));
 
 await page.goto(URL, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.__rig, { timeout: 30000 });
-await page.waitForTimeout(2200);
+await page.waitForFunction(
+  () => {
+    const tex = window.__rig?.textures;
+    return tex && tex.exists('building_crop_wheat') && tex.exists('building_hypermarket');
+  },
+  null,
+  { timeout: 15000 },
+).catch(() => {});
+await page.waitForTimeout(400);
 
 // 1. Verify all 17 newly added textures are loaded cleanly in Phaser
 const textureReport = await page.evaluate(() => {

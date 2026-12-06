@@ -681,6 +681,7 @@ export class WorldObjects {
   private lastCX = NaN;
   private lastCY = NaN;
   private nextId = 1;
+  private deferIndexRebuild = false;
   private lightClock = 0;
   private cachedRepairBays: RepairBay[] = [];
   private cachedRepairBaysVersion = -1;
@@ -789,8 +790,10 @@ export class WorldObjects {
       temp: opts.temp,
     };
     this.objects.push(o);
-    this.rebuildIndex();
-    this.refreshSolidBodiesAround(o.x, o.y, o);
+    if (!this.deferIndexRebuild) {
+      this.rebuildIndex();
+      this.refreshSolidBodiesAround(o.x, o.y, o);
+    }
     return o;
   }
 
@@ -1747,28 +1750,34 @@ export class WorldObjects {
   public fromJSON(data: unknown) {
     this.clear();
     if (!Array.isArray(data)) return;
-    for (const entry of data) {
-      if (!entry || typeof entry !== 'object') continue;
-      const raw = entry as Record<string, unknown>;
-      if (typeof raw.type !== 'string') continue;
-      const type = raw.type as WObjType;
-      const x = typeof raw.x === 'number' ? raw.x : Number.NaN;
-      const y = typeof raw.y === 'number' ? raw.y : Number.NaN;
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      this.add(type, x, y, Number(raw.w) || 128, Number(raw.h) || 128, {
-        angle: Phaser.Math.DegToRad(Number(raw.angle) || 0),
-        variant: typeof raw.variant === 'string' ? raw.variant : undefined,
-        params:
-          raw.params && typeof raw.params === 'object'
-            ? (raw.params as Record<string, unknown>)
-            : undefined,
-      });
-      if (typeof raw.id === 'string') {
-        const o = this.objects[this.objects.length - 1];
-        o.id = raw.id;
-        const num = parseInt(raw.id.replace(/^wo_/, ''), 10);
-        if (Number.isFinite(num) && num >= this.nextId) this.nextId = num + 1;
+    this.deferIndexRebuild = true;
+    try {
+      for (const entry of data) {
+        if (!entry || typeof entry !== 'object') continue;
+        const raw = entry as Record<string, unknown>;
+        if (typeof raw.type !== 'string') continue;
+        const type = raw.type as WObjType;
+        const x = typeof raw.x === 'number' ? raw.x : Number.NaN;
+        const y = typeof raw.y === 'number' ? raw.y : Number.NaN;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        this.add(type, x, y, Number(raw.w) || 128, Number(raw.h) || 128, {
+          angle: Phaser.Math.DegToRad(Number(raw.angle) || 0),
+          variant: typeof raw.variant === 'string' ? raw.variant : undefined,
+          params:
+            raw.params && typeof raw.params === 'object'
+              ? (raw.params as Record<string, unknown>)
+              : undefined,
+        });
+        if (typeof raw.id === 'string') {
+          const o = this.objects[this.objects.length - 1];
+          o.id = raw.id;
+          const num = parseInt(raw.id.replace(/^wo_/, ''), 10);
+          if (Number.isFinite(num) && num >= this.nextId) this.nextId = num + 1;
+        }
       }
+    } finally {
+      this.deferIndexRebuild = false;
+      this.rebuildIndex();
     }
   }
 
@@ -1790,6 +1799,16 @@ export class WorldObjects {
    */
   public seedWorld(terrain: WorldTerrain) {
     this.clear();
+    this.deferIndexRebuild = true;
+    try {
+      this.seedWorldContents(terrain);
+    } finally {
+      this.deferIndexRebuild = false;
+      this.rebuildIndex();
+    }
+  }
+
+  private seedWorldContents(terrain: WorldTerrain) {
 
     // ---- Hub 1: Porto (NW coast) ----
     for (let i = 0; i < 5; i++) this.add('dock', 509 + i * 128, 798, 112, 304, { variant: 'port' });

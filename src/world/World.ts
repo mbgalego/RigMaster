@@ -4,6 +4,7 @@ import { WorldObjects } from './WorldObjects';
 import { RoadNetwork, RoadData } from '../systems/RoadNetwork';
 import { GarageSystem } from '../systems/GarageSystem';
 import { MissionSystem } from '../systems/MissionSystem';
+import { DEFAULT_WORLD_LAND_PATCHES } from './worldOverviewMath';
 // The authored world, versioned as data (edited in-game, exported, committed).
 import worldData from './rigworld.json';
 
@@ -43,12 +44,7 @@ export class World {
 
   constructor(private scene: Phaser.Scene) {
     this.terrain = new WorldTerrain(scene);
-    this.terrain.setLandPatches([
-      { x0: 0, y0: 0, x1: 1800, y1: 1000 },                                               // Porto (NW coast)
-      { x0: 7400, y0: 0, x1: 10600, y1: 900 },                                             // Estaleiro (NE coast)
-      { x0: 9200, y0: WorldTerrain.ORIG_H - 900, x1: WorldTerrain.ORIG_W, y1: WorldTerrain.ORIG_H }, // Industrial (SE coast)
-      { x0: 0, y0: WorldTerrain.ORIG_H - 800, x1: 2600, y1: WorldTerrain.ORIG_H },         // Histórico (SW coast)
-    ]);
+    this.terrain.setLandPatches(DEFAULT_WORLD_LAND_PATCHES.map((p) => ({ ...p })));
     this.terrain.ensureOverview();
     this.objects = new WorldObjects(scene);
     this.roads = RoadNetwork.getInstance();

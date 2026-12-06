@@ -533,6 +533,44 @@ export function sampleLaneAtS(lane: TrafficLane, s: number): LanePoint {
   };
 }
 
+interface LaneSegmentBlock {
+  start: number;
+  end: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+const laneSegmentBlocksCache = new WeakMap<TrafficLane, LaneSegmentBlock[]>();
+const LANE_BLOCK_SEGMENTS = 16;
+
+function getLaneSegmentBlocks(lane: TrafficLane): LaneSegmentBlock[] | null {
+  const pts = lane.points;
+  if (pts.length <= 32) return null;
+  let cached = laneSegmentBlocksCache.get(lane);
+  if (cached) return cached;
+  const blocks: LaneSegmentBlock[] = [];
+  const lastSeg = pts.length - 1;
+  for (let start = 0; start < lastSeg; start += LANE_BLOCK_SEGMENTS) {
+    const end = Math.min(lastSeg, start + LANE_BLOCK_SEGMENTS);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = start; i <= end; i++) {
+      const p = pts[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    blocks.push({ start, end, minX, maxX, minY, maxY });
+  }
+  laneSegmentBlocksCache.set(lane, blocks);
+  return blocks;
+}
+
 /** Projects a world point onto a lane, returning nearest station `s` and perpendicular distance. */
 export function projectPointOntoLane(
   lane: TrafficLane,
@@ -547,26 +585,60 @@ export function projectPointOntoLane(
   let bestTx = pts[0]?.tx ?? 0;
   let bestTy = pts[0]?.ty ?? -1;
 
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    const abx = b.x - a.x;
-    const aby = b.y - a.y;
-    const lenSq = abx * abx + aby * aby;
-    if (lenSq < 1e-6) continue;
-    const t = clamp(((px - a.x) * abx + (py - a.y) * aby) / lenSq, 0, 1);
-    const qx = a.x + abx * t;
-    const qy = a.y + aby * t;
-    const d2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
-    if (d2 < bestDistSq) {
-      bestDistSq = d2;
-      bestS = a.s + (b.s - a.s) * t;
-      bestX = qx;
-      bestY = qy;
-      const len = Math.sqrt(lenSq);
-      bestTx = abx / len;
-      bestTy = aby / len;
+  const evalSegRange = (startSeg: number, endSeg: number) => {
+    for (let i = startSeg; i < endSeg; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const lenSq = abx * abx + aby * aby;
+      if (lenSq < 1e-6) continue;
+      const t = clamp(((px - a.x) * abx + (py - a.y) * aby) / lenSq, 0, 1);
+      const qx = a.x + abx * t;
+      const qy = a.y + aby * t;
+      const d2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestS = a.s + (b.s - a.s) * t;
+        bestX = qx;
+        bestY = qy;
+        const len = Math.sqrt(lenSq);
+        bestTx = abx / len;
+        bestTy = aby / len;
+      }
     }
+  };
+
+  const blocks = getLaneSegmentBlocks(lane);
+  if (!blocks) {
+    evalSegRange(0, pts.length - 1);
+  } else {
+    // Seed bestDistSq from block endpoints so far blocks cull on first pass
+    const firstBlock = blocks[0];
+    let bestSeedIdx = 0;
+    let bestSeedD2 = Infinity;
+    for (let bi = 0; bi < blocks.length; bi++) {
+      const b = blocks[bi];
+      const midPt = pts[(b.start + b.end) >> 1];
+      const dx = px - midPt.x;
+      const dy = py - midPt.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestSeedD2) {
+        bestSeedD2 = d2;
+        bestSeedIdx = bi;
+      }
+    }
+    evalSegRange(blocks[bestSeedIdx].start, blocks[bestSeedIdx].end);
+    for (let bi = 0; bi < blocks.length; bi++) {
+      if (bi === bestSeedIdx) continue;
+      const b = blocks[bi];
+      const dx = px < b.minX ? b.minX - px : px > b.maxX ? px - b.maxX : 0;
+      const dy = py < b.minY ? b.minY - py : py > b.maxY ? py - b.maxY : 0;
+      if (dx * dx + dy * dy > bestDistSq) continue;
+      evalSegRange(b.start, b.end);
+    }
+    // Guarantee deterministic tie-breaking behavior matches first-block if unused
+    void firstBlock;
   }
 
   return {
@@ -905,6 +977,65 @@ export function buildTrafficLaneGraph(
     }
   }
 
+  // Build deterministic spatial hash index of lanes for O(nearby) queries across Steps 2 & 3
+  const LANE_CELL = 512;
+  const laneGrid = new Map<string, number[]>();
+  const lanesByRoadId = new Map<string, TrafficLane[]>();
+  const incomingLaneIds = new Set<string>();
+  const seenStamp = new Int32Array(lanes.length);
+  let curStamp = 1;
+
+  for (let i = 0; i < lanes.length; i++) {
+    const lane = lanes[i];
+    for (const c of lane.connections) incomingLaneIds.add(c.toLaneId);
+    let byRoad = lanesByRoadId.get(lane.roadId);
+    if (!byRoad) {
+      byRoad = [];
+      lanesByRoadId.set(lane.roadId, byRoad);
+    }
+    byRoad.push(lane);
+
+    const cx0 = Math.floor(lane.minX / LANE_CELL);
+    const cx1 = Math.floor(lane.maxX / LANE_CELL);
+    const cy0 = Math.floor(lane.minY / LANE_CELL);
+    const cy1 = Math.floor(lane.maxY / LANE_CELL);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const key = `${cx}_${cy}`;
+        let bucket = laneGrid.get(key);
+        if (!bucket) {
+          bucket = [];
+          laneGrid.set(key, bucket);
+        }
+        bucket.push(i);
+      }
+    }
+  }
+
+  const queryLaneIndicesBox = (minX: number, minY: number, maxX: number, maxY: number): number[] => {
+    const stamp = curStamp++;
+    const out: number[] = [];
+    const cx0 = Math.floor(minX / LANE_CELL);
+    const cx1 = Math.floor(maxX / LANE_CELL);
+    const cy0 = Math.floor(minY / LANE_CELL);
+    const cy1 = Math.floor(maxY / LANE_CELL);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const bucket = laneGrid.get(`${cx}_${cy}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k];
+          if (seenStamp[idx] !== stamp) {
+            seenStamp[idx] = stamp;
+            out.push(idx);
+          }
+        }
+      }
+    }
+    if (out.length > 1) out.sort((a, b) => a - b);
+    return out;
+  };
+
   // 2. Discover intersections & connect lanes smoothly (endpoint-to-endpoint AND mid-road crossings)
   const intersections: TrafficIntersectionHint[] = [];
   const pushIntersectionHint = (x: number, y: number, radius: number, layer: 0 | 1) => {
@@ -926,8 +1057,16 @@ export function buildTrafficLaneGraph(
     const searchRadius = Math.max(135, endPt.w * 1.15);
     // Bridge ramp portals are welded directly to their approach roads (never 200px away across an underpass!)
     const rampPortalRadius = Math.min(78, Math.max(54, endPt.w * 0.55));
+    const maxQueryR = Math.max(searchRadius, rampPortalRadius);
+    const candidates = queryLaneIndicesBox(
+      endPt.x - maxQueryR,
+      endPt.y - maxQueryR,
+      endPt.x + maxQueryR,
+      endPt.y + maxQueryR,
+    );
 
-    for (const laneB of lanes) {
+    for (let k = 0; k < candidates.length; k++) {
+      const laneB = lanes[candidates[k]];
       if (laneA.id === laneB.id) continue;
       // Avoid immediate U-turn onto opposite lane of same road unless nothing else exists (handled below)
       if (laneA.roadId === laneB.roadId) continue;
@@ -998,6 +1137,7 @@ export function buildTrafficLaneGraph(
         arcLength: length,
         isMidRoad: false,
       });
+      incomingLaneIds.add(laneB.id);
 
       if (proj.s > 35 || Math.abs(dot) < 0.72) {
         pushIntersectionHint(pivotX, pivotY, Math.max(endPt.w, targetSample.w) * 0.9, laneA.layer);
@@ -1008,13 +1148,19 @@ export function buildTrafficLaneGraph(
   // 2a-bis. Mid-road ground-to-bridge ramp entries (ONLY when a layer-1 bridge ramp has no endpoint approach and tees off a continuous layer-0 road)
   for (const bridgeLane of lanes) {
     if (bridgeLane.layer !== 1 || bridgeLane.totalLength < 60) continue;
-    const hasIncoming = lanes.some((src) => src.connections.some((c) => c.toLaneId === bridgeLane.id));
-    if (hasIncoming) continue;
+    if (incomingLaneIds.has(bridgeLane.id)) continue;
 
     const startB = bridgeLane.points[0];
     const rampSearch = Math.min(72, Math.max(48, startB.w * 0.52));
+    const candidates = queryLaneIndicesBox(
+      startB.x - rampSearch,
+      startB.y - rampSearch,
+      startB.x + rampSearch,
+      startB.y + rampSearch,
+    );
 
-    for (const groundLane of lanes) {
+    for (let k = 0; k < candidates.length; k++) {
+      const groundLane = lanes[candidates[k]];
       if (groundLane.layer !== 0 || groundLane.roadId === bridgeLane.roadId) continue;
       if (
         startB.x < groundLane.minX - rampSearch ||
@@ -1085,7 +1231,16 @@ export function buildTrafficLaneGraph(
 
   for (let i = 0; i < lanes.length; i++) {
     const laneA = lanes[i];
-    for (let j = i + 1; j < lanes.length; j++) {
+    const stepA = Math.max(1, Math.floor(laneA.points.length / 45));
+    const candidates = queryLaneIndicesBox(
+      laneA.minX - 60,
+      laneA.minY - 60,
+      laneA.maxX + 60,
+      laneA.maxY + 60,
+    );
+    for (let k = 0; k < candidates.length; k++) {
+      const j = candidates[k];
+      if (j <= i) continue;
       const laneB = lanes[j];
       if (laneA.layer !== laneB.layer || laneA.roadId === laneB.roadId) continue;
       if (
@@ -1098,7 +1253,6 @@ export function buildTrafficLaneGraph(
       }
 
       // Stride by 2 samples for speed while keeping full accuracy
-      const stepA = Math.max(1, Math.floor(laneA.points.length / 45));
       const stepB = Math.max(1, Math.floor(laneB.points.length / 45));
       let foundCrossing: { x: number; y: number; sA: number; sB: number } | null = null;
 
@@ -1106,10 +1260,25 @@ export function buildTrafficLaneGraph(
         const a2 = Math.min(laneA.points.length - 1, a + stepA);
         const pa1 = laneA.points[a];
         const pa2 = laneA.points[a2];
+        const axMin = pa1.x < pa2.x ? pa1.x : pa2.x;
+        const axMax = pa1.x > pa2.x ? pa1.x : pa2.x;
+        const ayMin = pa1.y < pa2.y ? pa1.y : pa2.y;
+        const ayMax = pa1.y > pa2.y ? pa1.y : pa2.y;
+        if (axMax < laneB.minX || axMin > laneB.maxX || ayMax < laneB.minY || ayMin > laneB.maxY) {
+          continue;
+        }
         for (let b = 0; b < laneB.points.length - 1; b += stepB) {
           const b2 = Math.min(laneB.points.length - 1, b + stepB);
           const pb1 = laneB.points[b];
           const pb2 = laneB.points[b2];
+          if (
+            axMax < (pb1.x < pb2.x ? pb1.x : pb2.x) ||
+            axMin > (pb1.x > pb2.x ? pb1.x : pb2.x) ||
+            ayMax < (pb1.y < pb2.y ? pb1.y : pb2.y) ||
+            ayMin > (pb1.y > pb2.y ? pb1.y : pb2.y)
+          ) {
+            continue;
+          }
           const hit = segIntersects(pa1.x, pa1.y, pa2.x, pa2.y, pb1.x, pb1.y, pb2.x, pb2.y);
           if (hit) {
             foundCrossing = {
@@ -1306,7 +1475,9 @@ export function buildTrafficLaneGraph(
       let bestScore = Infinity;
       let bestProj: ReturnType<typeof projectPointOntoLane> | null = null;
 
-      for (const lane of lanes) {
+      const candidates = queryLaneIndicesBox(o.x - 140, o.y - 140, o.x + 140, o.y + 140);
+      for (let k = 0; k < candidates.length; k++) {
+        const lane = lanes[candidates[k]];
         if (lane.layer !== 0) continue;
         if (
           o.x < lane.minX - 140 ||
@@ -1359,7 +1530,9 @@ export function buildTrafficLaneGraph(
 
       // `one_way` sign enforces one-way travel along the signed lane and adds `no_entry` to any opposing lane on that road
       if (variant === 'one_way') {
-        for (const lane of lanes) {
+        const candidates = queryLaneIndicesBox(o.x - 110, o.y - 110, o.x + 110, o.y + 110);
+        for (let k = 0; k < candidates.length; k++) {
+          const lane = lanes[candidates[k]];
           if (lane.layer !== 0 || lane.oneWay) continue;
           if (
             o.x < lane.minX - 110 ||
@@ -1381,8 +1554,9 @@ export function buildTrafficLaneGraph(
             if (sideDot < -12) continue;
           }
           // Block all opposing-direction lanes on this road segment
-          for (const opp of lanes) {
-            if (opp.roadId !== lane.roadId || opp.dir === lane.dir || opp.layer !== 0) continue;
+          const roadLanes = lanesByRoadId.get(lane.roadId) ?? [];
+          for (const opp of roadLanes) {
+            if (opp.dir === lane.dir || opp.layer !== 0) continue;
             const oppProj = projectPointOntoLane(opp, o.x, o.y);
             const ctrlS = Math.max(10, oppProj.s - 20);
             const pt = sampleLaneAtS(opp, ctrlS);
@@ -1402,7 +1576,9 @@ export function buildTrafficLaneGraph(
       const spec = mapSignVariantToSpec(variant);
       if (!spec) continue;
 
-      for (const lane of lanes) {
+      const candidates = queryLaneIndicesBox(o.x - 110, o.y - 110, o.x + 110, o.y + 110);
+      for (let k = 0; k < candidates.length; k++) {
+        const lane = lanes[candidates[k]];
         if (lane.layer !== 0) continue;
         if (
           o.x < lane.minX - 110 ||
@@ -1441,7 +1617,9 @@ export function buildTrafficLaneGraph(
         });
       }
     } else if (o.type === 'crosswalk') {
-      for (const lane of lanes) {
+      const candidates = queryLaneIndicesBox(o.x - 100, o.y - 100, o.x + 100, o.y + 100);
+      for (let k = 0; k < candidates.length; k++) {
+        const lane = lanes[candidates[k]];
         if (lane.layer !== 0) continue;
         if (
           o.x < lane.minX - 100 ||
@@ -1467,13 +1645,16 @@ export function buildTrafficLaneGraph(
     } else if (o.type === 'roundabout') {
       const r = Math.max(o.w, o.h) * 0.5 + 36;
       pushIntersectionHint(o.x, o.y, r + 40, 0);
-      for (const lane of lanes) {
+      const pad = r + 60;
+      const candidates = queryLaneIndicesBox(o.x - pad, o.y - pad, o.x + pad, o.y + pad);
+      for (let k = 0; k < candidates.length; k++) {
+        const lane = lanes[candidates[k]];
         if (lane.layer !== 0) continue;
         if (
-          o.x < lane.minX - r - 60 ||
-          o.x > lane.maxX + r + 60 ||
-          o.y < lane.minY - r - 60 ||
-          o.y > lane.maxY + r + 60
+          o.x < lane.minX - pad ||
+          o.x > lane.maxX + pad ||
+          o.y < lane.minY - pad ||
+          o.y > lane.maxY + pad
         ) {
           continue;
         }

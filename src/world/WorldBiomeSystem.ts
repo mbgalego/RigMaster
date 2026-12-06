@@ -46,6 +46,114 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+interface CoastBoundsRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+/**
+ * Conservative union bounding boxes covering every landmass, peninsula, rocky islet,
+ * and offshore archipelago island padded generously so `coastMetric(x, y)` outside all
+ * rects is guaranteed strictly `< -120` (deep open ocean).
+ */
+const COAST_ACTIVE_BOXES: readonly CoastBoundsRect[] = (() => {
+  const boxes: CoastBoundsRect[] = [];
+  const TARGET_MARGIN = 700;
+  const pushBox = (minX: number, maxX: number, minY: number, maxY: number) => {
+    boxes.push({ minX, maxX, minY, maxY });
+  };
+  const pushRectPad = (minX: number, maxX: number, minY: number, maxY: number, pad = TARGET_MARGIN) => {
+    pushBox(minX - pad, maxX + pad, minY - pad, maxY + pad);
+  };
+  const pushEllipse = (e: EllipseShape) => {
+    const minR = Math.min(e.rx, e.ry);
+    const padX = TARGET_MARGIN * (e.rx / minR);
+    const padY = TARGET_MARGIN * (e.ry / minR);
+    pushBox(e.cx - e.rx - padX, e.cx + e.rx + padX, e.cy - e.ry - padY, e.cy + e.ry + padY);
+  };
+  const pushCapsule = (c: CapsuleShape) => {
+    const r = c.radius + TARGET_MARGIN;
+    pushBox(
+      Math.min(c.ax, c.bx) - r,
+      Math.max(c.ax, c.bx) + r,
+      Math.min(c.ay, c.by) - r,
+      Math.max(c.ay, c.by) + r,
+    );
+  };
+
+  const cfg = WORLD_GEOGRAPHY_CONFIG.mainland;
+  const b = WORLD_GEOGRAPHY_CONFIG.bounds;
+  pushRectPad(0, b.origW, 0, b.origH);
+
+  // Macro cluster 1: Serra dos Ventos + foothills
+  pushEllipse(cfg.nwMassif.core);
+  pushEllipse(cfg.nwMassif.summitCape);
+  pushEllipse(cfg.nwMassif.serraria);
+  pushCapsule(cfg.northFoothills.ridgeW);
+  pushCapsule(cfg.northFoothills.ridgeE);
+  pushCapsule(cfg.northFoothills.neck);
+  pushCapsule(cfg.westFoothills.upper);
+  pushCapsule(cfg.westFoothills.neck);
+  pushCapsule(cfg.westFoothills.lower);
+  pushCapsule(cfg.westFoothills.join);
+
+  // Macro cluster 2: East connector bridge
+  pushCapsule(cfg.eastBridge.northCorridor);
+  pushCapsule(cfg.eastBridge.southCorridor);
+  pushCapsule(cfg.eastBridge.centerFill);
+
+  // Macro cluster 3: Forest / Mato continent + Snow + Desert
+  pushRectPad(cfg.forestContinent.minX, cfg.forestContinent.maxX, cfg.forestContinent.minY, cfg.forestContinent.maxY);
+  pushEllipse(cfg.forestContinent.nwCape);
+  pushEllipse(cfg.forestContinent.swCape);
+  pushEllipse(cfg.forestContinent.eastCapeNorth);
+  pushEllipse(cfg.forestContinent.eastCapeSouth);
+
+  pushEllipse(cfg.snowMass.core);
+  pushEllipse(cfg.snowMass.northCape);
+  pushEllipse(cfg.snowMass.westFjordHead);
+  pushCapsule(cfg.snowMass.southBridge);
+  pushCapsule(cfg.snowMass.quayNose);
+
+  pushEllipse(cfg.desertMass.core);
+  pushEllipse(cfg.desertMass.southCape);
+  pushEllipse(cfg.desertMass.westFjordHead);
+  pushCapsule(cfg.desertMass.northBridge);
+  pushCapsule(cfg.desertMass.quayNose);
+
+  // Macro cluster 4: Downtown peninsula
+  pushRectPad(cfg.downtown.minX, cfg.downtown.maxX, cfg.downtown.minY, cfg.downtown.maxY);
+  pushEllipse(cfg.downtown.batterySouth);
+  pushCapsule(cfg.downtown.neck);
+
+  for (const islet of cfg.islets) pushEllipse(islet);
+  for (const island of OFFSHORE_ISLAND_LIST) {
+    pushEllipse(island.core);
+    if (island.cape) pushEllipse(island.cape);
+    pushCapsule(island.quayNose);
+  }
+  return boxes;
+})();
+
+/**
+ * Guaranteed deep-inland rectangles where `coastMetric(x, y) >= 1300` (well above
+ * all shore, beach, and elevation coast-taper thresholds >= 720).
+ */
+const DEEP_LAND_BOXES: readonly CoastBoundsRect[] = (() => {
+  const b = WORLD_GEOGRAPHY_CONFIG.bounds;
+  const fc = WORLD_GEOGRAPHY_CONFIG.mainland.forestContinent;
+  const sc = WORLD_GEOGRAPHY_CONFIG.mainland.snowMass.core;
+  const dc = WORLD_GEOGRAPHY_CONFIG.mainland.desertMass.core;
+  return [
+    { minX: 1500, maxX: b.origW - 1500, minY: 1500, maxY: b.origH - 1500 },
+    { minX: fc.minX + 3200, maxX: fc.maxX - 3200, minY: fc.minY + 3200, maxY: fc.maxY - 3200 },
+    { minX: sc.cx - 18000, maxX: sc.cx + 18000, minY: sc.cy - 8800, maxY: sc.cy + 8800 },
+    { minX: dc.cx - 18000, maxX: dc.cx + 18000, minY: dc.cy - 8800, maxY: dc.cy + 8800 },
+  ];
+})();
+
 export class WorldBiomeSystem {
   public readonly seed: number;
   /** Rects of guaranteed land (coastal hubs: port, shipyard, mountain causeways…) */
@@ -314,6 +422,31 @@ export class WorldBiomeSystem {
     return combined + wiggle + (applyFine ? fineWiggle : 0);
   }
 
+  /**
+   * Fast coast-metric lookup for map/minimap/chunk classification: returns `-1000`
+   * immediately when `(x, y)` lies strictly in open ocean far outside all landmasses
+   * and islands, otherwise returns the exact `coastMetric(x, y)`.
+   */
+  public coastMetricFast(x: number, y: number): number {
+    for (let i = 0; i < DEEP_LAND_BOXES.length; i++) {
+      const box = DEEP_LAND_BOXES[i];
+      if (x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY) {
+        return 2000;
+      }
+    }
+    for (let i = 0; i < this.landPatches.length; i++) {
+      const p = this.landPatches[i];
+      if (x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1) return 1000;
+    }
+    for (let i = 0; i < COAST_ACTIVE_BOXES.length; i++) {
+      const box = COAST_ACTIVE_BOXES[i];
+      if (x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY) {
+        return this.coastMetric(x, y);
+      }
+    }
+    return -1000;
+  }
+
   public isWater(x: number, y: number): boolean {
     return this.coastMetric(x, y) < WORLD_GEOGRAPHY_CONFIG.shoreThresholds.waterBelow;
   }
@@ -416,33 +549,55 @@ export class WorldBiomeSystem {
       const snowWestAlt = this.peakAltitude(x, y, eastCfg.snowWestPeak);
       const quarryRimAlt = this.peakAltitude(x, y, eastCfg.quarryRim);
 
-      // Flat-topped Desert Canyon Mesas
-      const mcx = (x - eastCfg.mesaCentral.cx) / eastCfg.mesaCentral.rx;
-      const mcy = (y - eastCfg.mesaCentral.cy) / eastCfg.mesaCentral.ry;
-      const mesaCDist = Math.sqrt(mcx * mcx + mcy * mcy);
-      const mesaCAlt =
-        eastCfg.mesaCentral.heightM *
-        (1 - smoothstep(eastCfg.mesaCentral.innerEdge, eastCfg.mesaCentral.outerEdge, mesaCDist));
+      // Flat-topped Desert Canyon Mesas (bounded early-exit avoids sqrt/smoothstep outside mesa footprints)
+      let mesaCAlt = 0;
+      let mesaCDist = 2;
+      {
+        const m = eastCfg.mesaCentral;
+        const mcx = (x - m.cx) / m.rx;
+        const mcy = (y - m.cy) / m.ry;
+        if (mcx > -m.outerEdge && mcx < m.outerEdge && mcy > -m.outerEdge && mcy < m.outerEdge) {
+          mesaCDist = Math.sqrt(mcx * mcx + mcy * mcy);
+          if (mesaCDist < m.outerEdge) {
+            mesaCAlt = m.heightM * (1 - smoothstep(m.innerEdge, m.outerEdge, mesaCDist));
+          }
+        }
+      }
 
-      const mex = (x - eastCfg.mesaEast.cx) / eastCfg.mesaEast.rx;
-      const mey = (y - eastCfg.mesaEast.cy) / eastCfg.mesaEast.ry;
-      const mesaEDist = Math.sqrt(mex * mex + mey * mey);
-      const mesaEAlt =
-        eastCfg.mesaEast.heightM * (1 - smoothstep(eastCfg.mesaEast.innerEdge, eastCfg.mesaEast.outerEdge, mesaEDist));
+      let mesaEAlt = 0;
+      let mesaEDist = 2;
+      {
+        const m = eastCfg.mesaEast;
+        const mex = (x - m.cx) / m.rx;
+        const mey = (y - m.cy) / m.ry;
+        if (mex > -m.outerEdge && mex < m.outerEdge && mey > -m.outerEdge && mey < m.outerEdge) {
+          mesaEDist = Math.sqrt(mex * mex + mey * mey);
+          if (mesaEDist < m.outerEdge) {
+            mesaEAlt = m.heightM * (1 - smoothstep(m.innerEdge, m.outerEdge, mesaEDist));
+          }
+        }
+      }
 
-      const msx = (x - eastCfg.mesaSouth.cx) / eastCfg.mesaSouth.rx;
-      const msy = (y - eastCfg.mesaSouth.cy) / eastCfg.mesaSouth.ry;
-      const mesaSDist = Math.sqrt(msx * msx + msy * msy);
-      const mesaSAlt =
-        eastCfg.mesaSouth.heightM *
-        (1 - smoothstep(eastCfg.mesaSouth.innerEdge, eastCfg.mesaSouth.outerEdge, mesaSDist));
+      let mesaSAlt = 0;
+      let mesaSDist = 2;
+      {
+        const m = eastCfg.mesaSouth;
+        const msx = (x - m.cx) / m.rx;
+        const msy = (y - m.cy) / m.ry;
+        if (msx > -m.outerEdge && msx < m.outerEdge && msy > -m.outerEdge && msy < m.outerEdge) {
+          mesaSDist = Math.sqrt(msx * msx + msy * msy);
+          if (mesaSDist < m.outerEdge) {
+            mesaSAlt = m.heightM * (1 - smoothstep(m.innerEdge, m.outerEdge, mesaSDist));
+          }
+        }
+      }
 
       // Gentle rolling foothills across the Mato & Floresta plains (18..75m outside flat hubs/coast)
-      const rollingNoise = this.fbm(x * 0.00018 + 7, y * 0.00018 + 13, 3);
-      const matoHills =
-        y > -23500 && y < 24500 && x > 32000
-          ? Math.max(0, (rollingNoise - 0.38) * 145) * smoothstep(32000, 38000, x)
-          : 0;
+      let matoHills = 0;
+      if (y > -23500 && y < 24500 && x > 32000) {
+        const rollingNoise = this.fbm(x * 0.00018 + 7, y * 0.00018 + 13, 3);
+        matoHills = Math.max(0, (rollingNoise - 0.38) * 145) * smoothstep(32000, 38000, x);
+      }
 
       let eh = Math.max(matoHills, quarryRimAlt);
       eh = smoothMax(eh, florestaAlt, eastCfg.florestaSerra.smoothK);
@@ -459,56 +614,84 @@ export class WorldBiomeSystem {
       const qp = eastCfg.quarryPit;
       const qpx = (x - qp.cx) / qp.rx;
       const qpy = (y - qp.cy) / qp.ry;
-      const pitNorm = Math.sqrt(qpx * qpx + qpy * qpy);
-      if (pitNorm < 1.12) {
-        const pitBlend = 1 - smoothstep(0.84, 1.08, pitNorm);
-        // Smooth terraced steps + steady spiral ramp grade (~10-15%) from rim (300m) down to pit floor (25m)
-        const rampT = smoothstep(0.24, 0.94, pitNorm);
-        const stairWave = Math.sin(rampT * Math.PI * 5) * 1.8;
-        const pitTarget = linearInterp(qp.floorM, qp.rimM, rampT) + stairWave * smoothstep(0.26, 0.45, pitNorm) * (1 - smoothstep(0.82, 0.94, pitNorm));
-        eh = linearInterp(eh, pitTarget, pitBlend);
+      let pitNorm = 2;
+      if (qpx > -1.12 && qpx < 1.12 && qpy > -1.12 && qpy < 1.12) {
+        pitNorm = Math.sqrt(qpx * qpx + qpy * qpy);
+        if (pitNorm < 1.12) {
+          const pitBlend = 1 - smoothstep(0.84, 1.08, pitNorm);
+          // Smooth terraced steps + steady spiral ramp grade (~10-15%) from rim (300m) down to pit floor (25m)
+          const rampT = smoothstep(0.24, 0.94, pitNorm);
+          const stairWave = Math.sin(rampT * Math.PI * 5) * 1.8;
+          const pitTarget =
+            linearInterp(qp.floorM, qp.rimM, rampT) +
+            stairWave * smoothstep(0.26, 0.45, pitNorm) * (1 - smoothstep(0.82, 0.94, pitNorm));
+          eh = linearInterp(eh, pitTarget, pitBlend);
+        }
       }
 
       // Flatten HUB yards smoothly so docks, garages, and HQ buildings sit completely level
       const qYard = eastCfg.flatQuarryYard;
       const qyx = x - qYard.cx;
       const qyy = y - qYard.cy;
-      const qYardBlend =
-        1 - smoothstep(qYard.innerR, qYard.outerR, Math.sqrt(qyx * qyx + qyy * qyy));
-      if (qYardBlend > 0.001) {
-        eh = linearInterp(eh, qYard.targetAltM, qYardBlend);
+      let qYardBlend = 0;
+      if (qyx > -qYard.outerR && qyx < qYard.outerR && qyy > -qYard.outerR && qyy < qYard.outerR) {
+        qYardBlend = 1 - smoothstep(qYard.innerR, qYard.outerR, Math.sqrt(qyx * qyx + qyy * qyy));
+        if (qYardBlend > 0.001) {
+          eh = linearInterp(eh, qYard.targetAltM, qYardBlend);
+        }
       }
 
       const fHub = eastCfg.flatFlorestaHub;
       const fhx = x - fHub.cx;
       const fhy = y - fHub.cy;
-      const fHubBlend =
-        1 - smoothstep(fHub.innerR, fHub.outerR, Math.sqrt(fhx * fhx + fhy * fhy));
-      if (fHubBlend > 0.001) {
-        eh = linearInterp(eh, fHub.targetAltM, fHubBlend);
+      let fHubBlend = 0;
+      if (fhx > -fHub.outerR && fhx < fHub.outerR && fhy > -fHub.outerR && fhy < fHub.outerR) {
+        fHubBlend = 1 - smoothstep(fHub.innerR, fHub.outerR, Math.sqrt(fhx * fhx + fhy * fhy));
+        if (fHubBlend > 0.001) {
+          eh = linearInterp(eh, fHub.targetAltM, fHubBlend);
+        }
       }
 
       const pHub = eastCfg.flatPlanaltoHub;
       const phx = x - pHub.cx;
       const phy = y - pHub.cy;
-      const pHubBlend =
-        1 - smoothstep(pHub.innerR, pHub.outerR, Math.sqrt(phx * phx + phy * phy));
-      if (pHubBlend > 0.001) {
-        eh = linearInterp(eh, pHub.targetAltM, pHubBlend);
+      let pHubBlend = 0;
+      if (phx > -pHub.outerR && phx < pHub.outerR && phy > -pHub.outerR && phy < pHub.outerR) {
+        pHubBlend = 1 - smoothstep(pHub.innerR, pHub.outerR, Math.sqrt(phx * phx + phy * phy));
+        if (pHubBlend > 0.001) {
+          eh = linearInterp(eh, pHub.targetAltM, pHubBlend);
+        }
       }
 
-      const ax = x - eastCfg.flatArctic.cx;
-      const ay = y - eastCfg.flatArctic.cy;
-      const arcticFlat =
-        1 - smoothstep(eastCfg.flatArctic.innerR, eastCfg.flatArctic.outerR, Math.sqrt(ax * ax + ay * ay));
-      const lx = (x - eastCfg.flatLake.cx) / eastCfg.flatLake.rx;
-      const ly = (y - eastCfg.flatLake.cy) / eastCfg.flatLake.ry;
-      const lakeFlat =
-        1 - smoothstep(eastCfg.flatLake.innerEdge, eastCfg.flatLake.outerEdge, Math.sqrt(lx * lx + ly * ly));
-      const ox = x - eastCfg.flatOasis.cx;
-      const oy = y - eastCfg.flatOasis.cy;
-      const oasisFlat =
-        1 - smoothstep(eastCfg.flatOasis.innerR, eastCfg.flatOasis.outerR, Math.sqrt(ox * ox + oy * oy));
+      if (eh <= 0.2) return 0;
+
+      let arcticFlat = 0;
+      {
+        const fa = eastCfg.flatArctic;
+        const ax = x - fa.cx;
+        const ay = y - fa.cy;
+        if (ax > -fa.outerR && ax < fa.outerR && ay > -fa.outerR && ay < fa.outerR) {
+          arcticFlat = 1 - smoothstep(fa.innerR, fa.outerR, Math.sqrt(ax * ax + ay * ay));
+        }
+      }
+      let lakeFlat = 0;
+      {
+        const fl = eastCfg.flatLake;
+        const lx = (x - fl.cx) / fl.rx;
+        const ly = (y - fl.cy) / fl.ry;
+        if (lx > -fl.outerEdge && lx < fl.outerEdge && ly > -fl.outerEdge && ly < fl.outerEdge) {
+          lakeFlat = 1 - smoothstep(fl.innerEdge, fl.outerEdge, Math.sqrt(lx * lx + ly * ly));
+        }
+      }
+      let oasisFlat = 0;
+      {
+        const fo = eastCfg.flatOasis;
+        const ox = x - fo.cx;
+        const oy = y - fo.cy;
+        if (ox > -fo.outerR && ox < fo.outerR && oy > -fo.outerR && oy < fo.outerR) {
+          oasisFlat = 1 - smoothstep(fo.innerR, fo.outerR, Math.sqrt(ox * ox + oy * oy));
+        }
+      }
       eh *= 1 - Math.max(arcticFlat, lakeFlat, oasisFlat);
 
       if (eh <= 0.2) return 0;
@@ -578,16 +761,18 @@ export class WorldBiomeSystem {
     return Math.max(0, h * extMask);
   }
 
-  public slopeAt(x: number, y: number): TerrainSlopeSample {
-    const alt = this.elevationAt(x, y);
+  public slopeAt(x: number, y: number, knownCoastMetric?: number, knownAlt?: number): TerrainSlopeSample {
+    const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
     if (alt <= 0.1 && x > -200 && x < 13350 && y > -200 && y < 10190) {
       return { altitudeM: 0, dhdx: 0, dhdy: 0, slopePercent: 0 };
     }
+    const safeCoastHint =
+      knownCoastMetric !== undefined && knownCoastMetric >= 820 ? knownCoastMetric : undefined;
     const eps = 24;
-    const hx1 = this.elevationAt(x + eps, y);
-    const hx0 = this.elevationAt(x - eps, y);
-    const hy1 = this.elevationAt(x, y + eps);
-    const hy0 = this.elevationAt(x, y - eps);
+    const hx1 = this.elevationAt(x + eps, y, safeCoastHint);
+    const hx0 = this.elevationAt(x - eps, y, safeCoastHint);
+    const hy1 = this.elevationAt(x, y + eps, safeCoastHint);
+    const hy0 = this.elevationAt(x, y - eps, safeCoastHint);
     const dhdx = (hx1 - hx0) / (2 * eps);
     const dhdy = (hy1 - hy0) / (2 * eps);
     const gradeMag = Math.sqrt(dhdx * dhdx + dhdy * dhdy) * WORLD_GEOGRAPHY_CONFIG.alpineGradeScale;
