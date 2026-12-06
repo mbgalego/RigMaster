@@ -75,6 +75,19 @@ export class ParkedTruckManager {
     }
   }
 
+  /** Upgrades any vector-fallback parked fleet trucks once deferred truck sprites finish loading. */
+  public refreshTextures(): void {
+    for (const [id, entry] of Array.from(this.entries.entries())) {
+      const spriteKey = SpriteRegistry.getTruckKey(entry.fleet.type);
+      const hasImageChild = entry.container.list.some((child) => child instanceof Phaser.GameObjects.Image);
+      if (!hasImageChild && SpriteRegistry.hasTexture(this.scene, spriteKey)) {
+        const fleet = entry.fleet;
+        this.destroyEntry(entry);
+        this.entries.set(id, this.createEntry(fleet));
+      }
+    }
+  }
+
   /** Finds the nearest unlocked parked truck within `maxDist` on the same vertical layer. */
   public findNearby(
     x: number,

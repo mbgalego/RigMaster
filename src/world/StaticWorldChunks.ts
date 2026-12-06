@@ -651,7 +651,7 @@ export class StaticWorldChunks {
       sctx.save();
       sctx.translate(-worldX, -worldY);
       sctx.imageSmoothingEnabled = true;
-      sctx.imageSmoothingQuality = 'high';
+      sctx.imageSmoothingQuality = 'medium';
       this.scratches.solidCtx = sctx;
       this.scratches.solidImages = this.solidImages;
     } else {

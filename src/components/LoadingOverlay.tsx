@@ -35,7 +35,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = React.memo(({ state
     }
     const timer = window.setTimeout(() => {
       setUnmounted(true);
-    }, 260);
+    }, 100);
     return () => window.clearTimeout(timer);
   }, [state.ready]);
 
@@ -51,7 +51,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = React.memo(({ state
       role="status"
       aria-live="polite"
       aria-label="A carregar RigMaster"
-      className={`fixed inset-0 z-[90] bg-[#0c0f17] flex items-center justify-center p-4 transition-opacity duration-250 ease-out ${
+      className={`fixed inset-0 z-[90] bg-[#0c0f17] flex items-center justify-center p-4 transition-opacity duration-100 ease-out ${
         state.ready ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
       style={{

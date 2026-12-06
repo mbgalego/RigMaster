@@ -4745,6 +4745,62 @@ export class WorldObjects {
     return canvas;
   }
 
+  private drawFastShadowRect(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    totalAngle: number,
+    offsetX: number,
+    offsetY: number,
+    blur: number,
+    alpha: number,
+    rgb = '0, 0, 0',
+  ): void {
+    if (alpha <= 0.005) return;
+    const c = Math.cos(totalAngle);
+    const s = Math.sin(totalAngle);
+    const lx = offsetX * c + offsetY * s;
+    const ly = -offsetX * s + offsetY * c;
+    if (blur > 4) {
+      const pad = blur * 0.42;
+      ctx.fillStyle = `rgba(${rgb}, ${(alpha * 0.42).toFixed(3)})`;
+      ctx.fillRect(lx - w * 0.5 - pad, ly - h * 0.5 - pad, w + pad * 2, h + pad * 2);
+    }
+    const innerPad = Math.min(4, blur * 0.14);
+    ctx.fillStyle = `rgba(${rgb}, ${(alpha * (blur > 4 ? 0.62 : 0.85)).toFixed(3)})`;
+    ctx.fillRect(lx - w * 0.5 - innerPad, ly - h * 0.5 - innerPad, w + innerPad * 2, h + innerPad * 2);
+  }
+
+  private drawFastShadowEllipse(
+    ctx: CanvasRenderingContext2D,
+    rx: number,
+    ry: number,
+    totalAngle: number,
+    offsetX: number,
+    offsetY: number,
+    blur: number,
+    alpha: number,
+    centerOffsetX = 0,
+    centerOffsetY = 0,
+  ): void {
+    if (alpha <= 0.005) return;
+    const c = Math.cos(totalAngle);
+    const s = Math.sin(totalAngle);
+    const lx = centerOffsetX + offsetX * c + offsetY * s;
+    const ly = centerOffsetY - offsetX * s + offsetY * c;
+    if (blur > 4) {
+      const pad = blur * 0.36;
+      ctx.fillStyle = `rgba(0, 0, 0, ${(alpha * 0.38).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, rx + pad, ry + pad, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = `rgba(0, 0, 0, ${(alpha * (blur > 4 ? 0.58 : 0.82)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(lx, ly, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   private drawTexturedBuilding(
     solidTex: SolidSpriteTarget,
     o: WorldObject,
@@ -4758,12 +4814,14 @@ export class WorldObjects {
 
     ctx.save();
     ctx.translate(o.x, o.y);
+    let totalAngle = o.angle;
     if (o.angle !== 0) ctx.rotate(o.angle);
 
     let drawW = o.w;
     let drawH = o.h;
     if (autoRotateTall && o.h > o.w * 1.12) {
       ctx.rotate(Math.PI / 2);
+      totalAngle += Math.PI / 2;
       drawW = o.h;
       drawH = o.w;
     }
@@ -4771,47 +4829,29 @@ export class WorldObjects {
     // Consistent SE silhouette drop shadow scaled to architectural height (or user shadow override)
     if (style.shadow !== 'auto') {
       const sh = SPRITE_SHADOW_PRESETS[style.shadow];
-      ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
-      ctx.shadowBlur = sh.blur;
-      ctx.shadowOffsetX = sh.offsetX;
-      ctx.shadowOffsetY = sh.offsetY;
-    } else if (o.variant === 'crop_field' || o.variant === 'crop_wheat') {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0)';
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-    } else if (
-      o.variant === 'skyscraper_glass' ||
-      o.variant === 'skyscraper_artdeco' ||
-      o.variant === 'skyscraper_twin' ||
-      o.variant === 'skyscraper_helipad'
-    ) {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.56)';
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetX = 20;
-      ctx.shadowOffsetY = 24;
-    } else if (
-      o.variant === 'apartment_10f' ||
-      o.variant === 'downtown_office_midrise' ||
-      o.variant === 'downtown_commercial_block' ||
-      o.variant === 'downtown_apartments_2' ||
-      o.variant === 'downtown_office_modern' ||
-      o.variant === 'downtown_library'
-    ) {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.50)';
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetX = 14;
-      ctx.shadowOffsetY = 16;
-    } else if (o.variant === 'sea_pier') {
-      ctx.shadowColor = 'rgba(0, 14, 30, 0.45)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetX = 4;
-      ctx.shadowOffsetY = 6;
-    } else {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetX = 6;
-      ctx.shadowOffsetY = 8;
+      this.drawFastShadowRect(ctx, drawW, drawH, totalAngle, sh.offsetX, sh.offsetY, sh.blur, sh.alpha);
+    } else if (o.variant !== 'crop_field' && o.variant !== 'crop_wheat') {
+      if (
+        o.variant === 'skyscraper_glass' ||
+        o.variant === 'skyscraper_artdeco' ||
+        o.variant === 'skyscraper_twin' ||
+        o.variant === 'skyscraper_helipad'
+      ) {
+        this.drawFastShadowRect(ctx, drawW, drawH, totalAngle, 20, 24, 24, 0.56);
+      } else if (
+        o.variant === 'apartment_10f' ||
+        o.variant === 'downtown_office_midrise' ||
+        o.variant === 'downtown_commercial_block' ||
+        o.variant === 'downtown_apartments_2' ||
+        o.variant === 'downtown_office_modern' ||
+        o.variant === 'downtown_library'
+      ) {
+        this.drawFastShadowRect(ctx, drawW, drawH, totalAngle, 14, 16, 18, 0.50);
+      } else if (o.variant === 'sea_pier') {
+        this.drawFastShadowRect(ctx, drawW, drawH, totalAngle, 4, 6, 8, 0.45, '0, 14, 30');
+      } else {
+        this.drawFastShadowRect(ctx, drawW, drawH, totalAngle, 6, 8, 10, 0.42);
+      }
     }
 
     ctx.save();
@@ -4825,10 +4865,6 @@ export class WorldObjects {
     ctx.restore();
 
     if (style.roofDetail !== 'none') {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0)';
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
       this.drawRoofDetailOverlay(ctx, drawW, drawH, style.roofDetail, o.id);
     }
 
@@ -5052,20 +5088,11 @@ export class WorldObjects {
     if (o.angle !== 0) ctx.rotate(o.angle);
     if (style.shadow !== 'auto') {
       const sh = SPRITE_SHADOW_PRESETS[style.shadow];
-      ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
-      ctx.shadowBlur = sh.blur;
-      ctx.shadowOffsetX = sh.offsetX;
-      ctx.shadowOffsetY = sh.offsetY;
+      this.drawFastShadowEllipse(ctx, drawW * 0.44, drawH * 0.44, o.angle, sh.offsetX, sh.offsetY, sh.blur, sh.alpha);
     } else if (shadow === 'medium') {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetX = 4;
-      ctx.shadowOffsetY = 5;
+      this.drawFastShadowEllipse(ctx, drawW * 0.44, drawH * 0.44, o.angle, 4, 5, 8, 0.38);
     } else if (shadow === 'low') {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.30)';
-      ctx.shadowBlur = 5;
-      ctx.shadowOffsetX = 2.5;
-      ctx.shadowOffsetY = 3.5;
+      this.drawFastShadowEllipse(ctx, drawW * 0.44, drawH * 0.44, o.angle, 2.5, 3.5, 5, 0.30);
     }
     if (tonePreset.canvasFilter !== 'none') {
       ctx.filter = tonePreset.canvasFilter;
@@ -6856,15 +6883,9 @@ export class WorldObjects {
             if (o.angle !== 0) ctx.rotate(o.angle);
             if (style.shadow !== 'auto') {
               const sh = SPRITE_SHADOW_PRESETS[style.shadow];
-              ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
-              ctx.shadowBlur = sh.blur;
-              ctx.shadowOffsetX = sh.offsetX;
-              ctx.shadowOffsetY = sh.offsetY;
+              this.drawFastShadowRect(ctx, o.w, o.h, o.angle, sh.offsetX, sh.offsetY, sh.blur, sh.alpha);
             } else {
-              ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
-              ctx.shadowBlur = 7;
-              ctx.shadowOffsetX = 5;
-              ctx.shadowOffsetY = 6;
+              this.drawFastShadowRect(ctx, o.w, o.h, o.angle, 5, 6, 7, 0.38);
             }
             if (tonePreset.canvasFilter !== 'none') {
               ctx.filter = tonePreset.canvasFilter;
@@ -7149,15 +7170,9 @@ export class WorldObjects {
             if (o.angle !== 0) ctx.rotate(o.angle);
             if (style.shadow !== 'auto') {
               const sh = SPRITE_SHADOW_PRESETS[style.shadow];
-              ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
-              ctx.shadowBlur = sh.blur;
-              ctx.shadowOffsetX = sh.offsetX;
-              ctx.shadowOffsetY = sh.offsetY;
+              this.drawFastShadowEllipse(ctx, o.w * 0.46, o.h * 0.46, o.angle, sh.offsetX, sh.offsetY, sh.blur, sh.alpha);
             } else {
-              ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-              ctx.shadowBlur = 8;
-              ctx.shadowOffsetX = 6;
-              ctx.shadowOffsetY = 8;
+              this.drawFastShadowEllipse(ctx, o.w * 0.46, o.h * 0.46, o.angle, 6, 8, 8, 0.42);
             }
             if (tonePreset.canvasFilter !== 'none') {
               ctx.filter = tonePreset.canvasFilter;
@@ -8620,15 +8635,9 @@ export class WorldObjects {
             if (o.angle !== 0) ctx.rotate(o.angle);
             if (style.shadow !== 'auto') {
               const sh = SPRITE_SHADOW_PRESETS[style.shadow];
-              ctx.shadowColor = `rgba(0, 0, 0, ${sh.alpha})`;
-              ctx.shadowBlur = sh.blur;
-              ctx.shadowOffsetX = sh.offsetX;
-              ctx.shadowOffsetY = sh.offsetY;
+              this.drawFastShadowEllipse(ctx, drawW * 0.46, drawH * 0.42, o.angle, sh.offsetX, sh.offsetY, sh.blur, sh.alpha, sternEdgeX + drawW * 0.5, 0);
             } else {
-              ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
-              ctx.shadowBlur = 10;
-              ctx.shadowOffsetX = 4;
-              ctx.shadowOffsetY = 6;
+              this.drawFastShadowEllipse(ctx, drawW * 0.46, drawH * 0.42, o.angle, 4, 6, 10, 0.38, sternEdgeX + drawW * 0.5, 0);
             }
             if (tonePreset.canvasFilter !== 'none') {
               ctx.filter = tonePreset.canvasFilter;

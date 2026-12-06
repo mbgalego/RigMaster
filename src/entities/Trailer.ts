@@ -342,6 +342,15 @@ export class Trailer {
     this.bodySprite?.setLighting(enabled);
   }
 
+  /** Upgrades vector fallback to 2D sprite once deferred trailer textures finish loading. */
+  public refreshTexture(): boolean {
+    if (this.usingBodySprite) return false;
+    const spriteKey = SpriteRegistry.getTrailerKey(this.type);
+    if (!SpriteRegistry.hasTexture(this.scene, spriteKey)) return false;
+    this.drawTrailer();
+    return true;
+  }
+
   private tailProbes: Array<{ x: number; y: number }> = [
     { x: 0, y: 0 },
     { x: 0, y: 0 },

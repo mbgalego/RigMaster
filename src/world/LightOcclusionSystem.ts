@@ -489,6 +489,12 @@ export class LightOcclusionSystem {
     }
   }
 
+  /** Lazily builds the static lamp occlusion atlas when idle (only needed at dusk/night in full shadow mode). */
+  public prewarmStaticCache(objects: WorldObjects): void {
+    if (this.mode !== 'full' || this.hasStaticAtlas) return;
+    this.ensureStaticCache(objects);
+  }
+
   public updateStaticLamps(
     objects: WorldObjects,
     view: Phaser.Geom.Rectangle,
@@ -496,9 +502,13 @@ export class LightOcclusionSystem {
     lampFactor: number,
     isEditorMode: boolean,
   ): void {
-    this.ensureStaticCache(objects);
+    if (isEditorMode || camZoom < 0.12 || this.mode !== 'full' || lampFactor <= 0.025) {
+      if (this.activeLampSpriteCount > 0) this.hideStaticLamps();
+      return;
+    }
 
-    if (isEditorMode || camZoom < 0.12 || this.mode !== 'full' || !this.hasStaticAtlas || lampFactor <= 0.025) {
+    this.ensureStaticCache(objects);
+    if (!this.hasStaticAtlas) {
       if (this.activeLampSpriteCount > 0) this.hideStaticLamps();
       return;
     }

@@ -640,14 +640,17 @@ export default function App() {
     };
   }, [isEditorMode]);
 
-  // Preload WorldMapModal JS chunk and pre-warm its terrain backdrop during idle slices after boot
+  // Preload WorldMapModal JS chunk and pre-warm its terrain backdrop slightly after boot overlay clears
   useEffect(() => {
     if (!bootState.ready) return;
-    void import('./components/WorldMapModal');
-    const terrain = getMainScene()?.world?.terrain;
-    if (terrain) {
-      prewarmWorldMapBackdrop(terrain);
-    }
+    const timer = window.setTimeout(() => {
+      void import('./components/WorldMapModal');
+      const terrain = getMainScene()?.world?.terrain;
+      if (terrain) {
+        prewarmWorldMapBackdrop(terrain);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [bootState.ready]);
 
   // Keep the Phaser canvas & keyboard plugins from stealing pointer or keyboard events

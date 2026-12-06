@@ -266,6 +266,10 @@ export class TrailerManager {
     trailer.destroy();
   }
 
+  public refreshTextures(): void {
+    for (const t of this.loose) t.refreshTexture();
+  }
+
   public destroyAll() {
     for (const t of this.loose) t.destroy();
     this.loose = [];
