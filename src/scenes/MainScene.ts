@@ -5130,6 +5130,10 @@ export class MainScene extends Phaser.Scene {
           this.deferredSpritesStarted = true;
           SpriteRegistry.preloadDeferred(this, () => {
             this.staticWorldChunks?.refreshLoadedTextures();
+            // Upgrade any vector fallbacks (trailers & parked fleet trucks) to sprites
+            // now that their deferred Tier-2 textures have finished streaming.
+            TrailerManager.getInstance().refreshTextures();
+            this.parkedTruckManager?.refreshTextures();
           });
         }
       }
