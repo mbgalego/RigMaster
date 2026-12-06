@@ -795,7 +795,7 @@ export class WeatherSystem {
         windVy: stormVy,
         windSpeedKmh: Math.round(baseKmh * (1 + windGustIntensity * 0.42)),
         windGustIntensity,
-        surfaceGrip: 0.40,
+        surfaceGrip: 0.68,
         dominantCondition: 'storm',
         isForcedOverride: true,
         dynamicEnabled: this.dynamicEnabled,
@@ -823,7 +823,7 @@ export class WeatherSystem {
         windVy: rainVy,
         windSpeedKmh: Math.round(baseKmh * (1 + windGustIntensity * 0.35)),
         windGustIntensity,
-        surfaceGrip: 0.45,
+        surfaceGrip: 0.82,
         dominantCondition: 'rain',
         isForcedOverride: true,
         dynamicEnabled: this.dynamicEnabled,
@@ -946,7 +946,7 @@ export class WeatherSystem {
 
     let surfaceGrip = 1.0;
     if (wetness >= 0.01 || fogDensity >= 0.04 || stormIntensity >= 0.04) {
-      surfaceGrip = Math.max(0.40, Math.min(1.0, 1.0 - wetness * 0.46 - stormIntensity * 0.08 - fogDensity * 0.08));
+      surfaceGrip = Math.max(0.55, Math.min(1.0, 1.0 - wetness * 0.14 - stormIntensity * 0.10 - fogDensity * 0.06));
     }
     if (forcedModifier === 'night') {
       surfaceGrip = Math.min(0.95, surfaceGrip);
