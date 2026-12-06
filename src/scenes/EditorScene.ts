@@ -344,6 +344,7 @@ export class EditorScene extends Phaser.Scene {
   private overlappingRoads: RoadData[] = [];
   private weldCache: { version: number; roadId: string; result: { hasWeldTarget: boolean; hasMergeTarget: boolean } } | null = null;
   private keyShift: Phaser.Input.Keyboard.Key | null = null;
+  private keyCtrl: Phaser.Input.Keyboard.Key | null = null;
 
   // ---- Intersection tool state ----
   public selectedIntersectionNode: IntersectionNode | null = null;
@@ -354,6 +355,8 @@ export class EditorScene extends Phaser.Scene {
 
   // ---- Object tool state ----
   public selectedObject: WorldObject | null = null;
+  /** Multi-selection (CTRL+click): ids of all selected objects. `selectedObject` is the primary. */
+  private selectedObjects: Set<string> = new Set();
   private objectDrag: {
     obj: WorldObject; grabX: number; grabY: number;
     mode: 'move' | 'rotate' | 'resize';
@@ -446,6 +449,7 @@ export class EditorScene extends Phaser.Scene {
     this.mainScene.world.importJSON(snap.json);
     this.mainScene.world.version = snap.version + 1;
     this.selectedObject = null;
+    this.selectedObjects.clear();
     this.objectDrag = null;
     this.selectedRoad = null;
     this.selectedPointIndex = null;
@@ -467,6 +471,7 @@ export class EditorScene extends Phaser.Scene {
     this.mainScene.world.endEditorSession(false);
     this.clearUndoStack();
     this.selectedObject = null;
+    this.selectedObjects.clear();
     this.objectDrag = null;
     this.compoundDrag = null;
     this.terrainDrag = null;
@@ -806,6 +811,7 @@ export class EditorScene extends Phaser.Scene {
 
     this.keySpace = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE, false);
     this.keyShift = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT, false);
+    this.keyCtrl = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.CTRL, false);
     this.editorCursors = {
       up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP, false),
       down: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN, false),
@@ -837,8 +843,10 @@ export class EditorScene extends Phaser.Scene {
         this.lastSnapResult = null;
       } else if (this.editorTool === 'object') {
         this.selectedObject = null;
+        this.selectedObjects.clear();
       } else if (this.editorTool === 'compound') {
         this.selectedObject = null;
+        this.selectedObjects.clear();
       } else if (this.editorTool === 'terrain') {
         if (this.terrainDrag) this.terrainDrag = null;
         else if (this.terrainBrushMode === 'erase') this.terrainBrushMode = 'paint';
@@ -954,6 +962,7 @@ export class EditorScene extends Phaser.Scene {
     }
     if (tool !== 'object') {
       this.selectedObject = null;
+      this.selectedObjects.clear();
       this.objectDrag = null;
     }
     if (tool !== 'compound') this.compoundDrag = null;
@@ -2109,10 +2118,31 @@ export class EditorScene extends Phaser.Scene {
     return { x: o.x + c * lx - s * ly, y: o.y + s * lx + c * ly };
   }
 
-  /** Tap action: select the object under the pointer, or deselect. */
+  /** Tap action: select the object under the pointer, or deselect.
+   *  With CTRL held, toggles the object in/out of the multi-selection (like the
+   *  Composto marquee, but without grouping). */
   private objectTap(x: number, y: number) {
     const tol = 10 / this.cameras.main.zoom;
-    this.selectedObject = this.mainScene.world.objects.hitTest(x, y, tol);
+    const hit = this.mainScene.world.objects.hitTest(x, y, tol);
+    const multi = !!this.keyCtrl?.isDown;
+    if (multi) {
+      if (hit) {
+        if (this.selectedObjects.has(hit.id)) {
+          this.selectedObjects.delete(hit.id);
+          if (this.selectedObject?.id === hit.id) {
+            const nextId = this.selectedObjects.values().next().value;
+            this.selectedObject = nextId ? this.mainScene.world.objects.get(nextId) : null;
+          }
+        } else {
+          this.selectedObjects.add(hit.id);
+          this.selectedObject = hit;
+        }
+      }
+      // CTRL+click on empty space keeps the current multi-selection
+    } else {
+      this.selectedObjects = new Set(hit ? [hit.id] : []);
+      this.selectedObject = hit;
+    }
     this.objectDrag = null;
   }
 
@@ -2248,14 +2278,25 @@ export class EditorScene extends Phaser.Scene {
   }
 
   public deleteSelectedObject() {
-    if (!this.selectedObject) return;
+    const ids = this.selectedObjects.size > 0
+      ? Array.from(this.selectedObjects)
+      : this.selectedObject
+        ? [this.selectedObject.id]
+        : [];
+    if (ids.length === 0) return;
     this.pushUndo();
-    const deletedType = this.selectedObject.type;
-    // Editor-placed trailer: kill the live entity backing the data object
-    if (deletedType === 'trailer') {
-      TrailerManager.getInstance(this.mainScene).removeForObject(this.selectedObject.id);
+    let deletedType: string | null = null;
+    for (const id of ids) {
+      const o = this.mainScene.world.objects.get(id);
+      if (!o) continue;
+      deletedType = o.type;
+      // Editor-placed trailer: kill the live entity backing the data object
+      if (o.type === 'trailer') {
+        TrailerManager.getInstance(this.mainScene).removeForObject(o.id);
+      }
+      this.mainScene.world.objects.remove(o.id);
     }
-    this.mainScene.world.objects.remove(this.selectedObject.id);
+    this.selectedObjects.clear();
     this.selectedObject = null;
     this.objectDrag = null;
     if (deletedType === 'hub_sign' || deletedType === 'dock' || deletedType === 'building') {
@@ -2532,6 +2573,7 @@ export class EditorScene extends Phaser.Scene {
     this.mainScene.world.objects.remove(compound.id);
     this.mainScene.world.version++;
     this.selectedObject = null;
+    this.selectedObjects.clear();
     this.objectDrag = null;
     this.roadDirtySinceRelease = true;
   }
@@ -2993,6 +3035,17 @@ export class EditorScene extends Phaser.Scene {
     g.lineStyle(2, 0x00f0ff, 0.8);
     g.lineBetween(sp.x, sp.y - 40, sp.x, sp.y + 40);
     g.lineBetween(sp.x - 40, sp.y, sp.x + 40, sp.y);
+
+    // Multi-selection outlines (CTRL+click) — highlight every selected object
+    if (this.editorTool === 'object' && this.selectedObjects.size > 0) {
+      for (const id of this.selectedObjects) {
+        const o = this.mainScene.world.objects.get(id);
+        if (!o || o.id === this.selectedObject?.id) continue; // primary gets full handles below
+        this.rotatedRectPath(g, o, 2.5 / z);
+        g.lineStyle(2 / z, 0x38bdf8, 0.9);
+        g.strokePath();
+      }
+    }
 
     // Selected object outline + editing handles
     if (this.selectedObject && this.editorTool === 'object') {

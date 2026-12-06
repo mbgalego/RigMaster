@@ -3070,7 +3070,7 @@ export default function App() {
                 ) : (
                   <>
                     <span className="ed-fs-lg font-bold text-amber-300 whitespace-nowrap shrink-0">OBJECTOS</span>
-                    <span className="ed-fs text-slate-400 shrink-0 hidden lg:inline">clica num objecto para selecionar</span>
+                    <span className="ed-fs text-slate-400 shrink-0 hidden lg:inline">clica num objecto para selecionar · Ctrl+click seleciona vários</span>
                   </>
                 )}
                 <div className="ed-fs-sm text-slate-500 px-1 pt-0.5 shrink-0">Del apaga · Ctrl+D duplica · Ctrl+C/V copia e cola · G snap grelha · Shift livre · Shift+S rotação 45°</div>
