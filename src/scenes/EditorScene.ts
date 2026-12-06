@@ -365,6 +365,8 @@ export class EditorScene extends Phaser.Scene {
     startW?: number; startH?: number;
     /** Resize anchor: the OPPOSITE corner's world position at drag start (stays pinned). */
     pinX?: number; pinY?: number;
+    /** Group move: starting positions of every selected object (multi-selection). */
+    groupStart?: Array<{ id: string; x: number; y: number }>;
   } | null = null;
 
   // ---- Add tool (place new objects from the catalog) ----
@@ -2182,8 +2184,19 @@ export class EditorScene extends Phaser.Scene {
     const hit = this.mainScene.world.objects.hitTest(x, y, 10 / this.cameras.main.zoom);
     if (!hit) return false;
     this.pushUndo();
-    this.selectedObject = hit;
-    this.objectDrag = { obj: hit, grabX: x, grabY: y, startX: hit.x, startY: hit.y, mode: 'move' };
+    // Group move when dragging a body that is part of an active multi-selection.
+    let groupStart: Array<{ id: string; x: number; y: number }> | undefined;
+    if (this.selectedObjects.size > 1 && this.selectedObjects.has(hit.id)) {
+      groupStart = Array.from(this.selectedObjects).map((id) => {
+        const so = this.mainScene.world.objects.get(id);
+        return { id, x: so?.x ?? 0, y: so?.y ?? 0 };
+      });
+      this.selectedObject = hit; // primary = the one grabbed
+    } else {
+      this.selectedObjects = new Set([hit.id]);
+      this.selectedObject = hit;
+    }
+    this.objectDrag = { obj: hit, grabX: x, grabY: y, startX: hit.x, startY: hit.y, mode: 'move', groupStart };
     return true;
   }
 
@@ -2250,12 +2263,28 @@ export class EditorScene extends Phaser.Scene {
       : { x: Math.round(rawX), y: Math.round(rawY) };
     this.gridSnapIndicator = snapActive ? target : null;
     if (target.x !== o.x || target.y !== o.y) {
-      this.mainScene.world.objects.moveObject(o.id, target.x, target.y);
-      o.x = target.x;
-      o.y = target.y;
-      this.attachRoadMarkingForObject(o, false);
-      if (o.type === 'trailer') TrailerManager.getInstance(this.mainScene).syncForObject(o);
-      if (o.type === 'hub_sign') this.garageSystem.syncFromWorld(this.mainScene.world.objects);
+      if (d.groupStart && d.groupStart.length > 1) {
+        // Move the whole selection by the same delta (primary stays snapped to grid).
+        const dx = target.x - (d.startX ?? o.x);
+        const dy = target.y - (d.startY ?? o.y);
+        for (const gs of d.groupStart) {
+          const so = this.mainScene.world.objects.get(gs.id);
+          if (!so) continue;
+          this.mainScene.world.objects.moveObject(gs.id, Math.round(gs.x + dx), Math.round(gs.y + dy));
+          const moved = this.mainScene.world.objects.get(gs.id);
+          if (moved) { so.x = moved.x; so.y = moved.y; }
+          this.attachRoadMarkingForObject(so, false);
+          if (so.type === 'trailer') TrailerManager.getInstance(this.mainScene).syncForObject(so);
+        }
+        if (o.type === 'hub_sign') this.garageSystem.syncFromWorld(this.mainScene.world.objects);
+      } else {
+        this.mainScene.world.objects.moveObject(o.id, target.x, target.y);
+        o.x = target.x;
+        o.y = target.y;
+        this.attachRoadMarkingForObject(o, false);
+        if (o.type === 'trailer') TrailerManager.getInstance(this.mainScene).syncForObject(o);
+        if (o.type === 'hub_sign') this.garageSystem.syncFromWorld(this.mainScene.world.objects);
+      }
       this.roadDirtySinceRelease = true; // minimap refresh on release
     }
   }
