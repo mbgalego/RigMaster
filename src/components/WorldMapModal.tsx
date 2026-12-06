@@ -111,6 +111,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const [sidebarTab, setSidebarTab] = useState<'destinations' | 'legend'>('destinations');
   const [poiFilter, setPoiFilter] = useState<'all' | GpsPoiCategory>('all');
   const [gpsTick, setGpsTick] = useState(0);
+  // Track viewport width so map label typography can be enlarged on small (mobile) screens.
+  const [viewportW, setViewportW] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -553,7 +567,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   // Keep geometry markers proportional and typography razor-sharp (~1 ls = ~1 screen px at 100% zoom)
   const s = (WORLD_SPAN_W / 47104) / Math.pow(camera.zoom, 0.82);
-  const ls = (WORLD_SPAN_H / 650) / Math.pow(camera.zoom, 0.88);
+  // Enlarge label fonts on smaller viewports: the full map is squeezed into fewer screen pixels on
+  // phones, so the same world-unit font renders tiny. Boost `ls` progressively as width shrinks.
+  const labelBoost =
+    viewportW >= 1280 ? 1 : viewportW >= 1024 ? 1.12 : viewportW >= 768 ? 1.32 : viewportW >= 480 ? 1.55 : 1.8;
+  const ls = ((WORLD_SPAN_H / 650) / Math.pow(camera.zoom, 0.88)) * labelBoost;
   const showDetailLabels = camera.zoom >= 1.45;
 
   return (
