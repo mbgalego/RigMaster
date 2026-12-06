@@ -5134,6 +5134,9 @@ export class MainScene extends Phaser.Scene {
             // now that their deferred Tier-2 textures have finished streaming.
             TrailerManager.getInstance().refreshTextures();
             this.parkedTruckManager?.refreshTextures();
+            // Lazily pre-build the static lamp occlusion atlas while idle (only used at
+            // dusk/night in full shadow mode) so the first night frame doesn't hitch.
+            this.lightOcclusionSystem?.prewarmStaticCache(this.world.objects);
           });
         }
       }
