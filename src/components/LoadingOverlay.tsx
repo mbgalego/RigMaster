@@ -72,7 +72,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = React.memo(({ state
                 RIGMASTER
               </div>
               <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                Paint &amp; Drive Simulator
+                Simulador de transporte de mercadorias
               </div>
             </div>
           </div>
