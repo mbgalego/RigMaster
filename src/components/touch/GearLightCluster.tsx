@@ -219,9 +219,11 @@ export const GearLightCluster: React.FC<GearLightClusterProps> = ({
               }`}
               style={{ width: `${Math.max(0, Math.min(100, fuelPercent))}%` }}
             />
-            <span className="absolute inset-0 flex items-center justify-center gap-1 text-[9px] font-black font-mono leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
-              <Fuel className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-              <span>{Math.round(fuelPercent)}%</span>
+            <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <span className="flex items-center gap-1 text-[9px] font-black font-mono leading-none text-white bg-slate-950/60 rounded px-1 py-[1px]">
+                <Fuel className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                <span>{Math.round(fuelPercent)}%</span>
+              </span>
             </span>
           </div>
         )}
