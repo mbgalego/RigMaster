@@ -37,7 +37,7 @@ export type WeatherModifier = 'clear' | 'rain' | 'fog' | 'storm' | 'night';
 const OFFICIAL_HUB_SET = new Set<string>(OFFICIAL_HUB_IDS);
 const ISLAND_HUB_SET = new Set<string>(ISLAND_HUB_IDS);
 
-export const HUB_DOMINANCE_REP_TARGET = 1000;
+export const HUB_DOMINANCE_REP_TARGET = 10000;
 export const HUB_DOMINANCE_FREIGHT_BONUS = 0.15;
 export const HUB_DOMINANCE_REPAIR_DISCOUNT = 0.25;
 export const HUB_DOMINANCE_FUEL_DISCOUNT = 0.20;
@@ -1091,7 +1091,7 @@ export class GarageSystem {
     const modifiers: WeatherModifier[] = ['clear'];
     const repSys = ReputationSystem.getInstance();
     for (const hub of Object.values(this.hubs)) {
-      const dominantByRep = repSys.getHubReputation(hub.id) >= 1000;
+      const dominantByRep = repSys.getHubReputation(hub.id) >= HUB_DOMINANCE_REP_TARGET;
       if ((hub.isDominant || dominantByRep) && hub.unlockedModifier !== 'clear') {
         if (!modifiers.includes(hub.unlockedModifier)) {
           modifiers.push(hub.unlockedModifier);

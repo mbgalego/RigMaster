@@ -3408,10 +3408,10 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const worldTerrainLines = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8').split('\n').length;
 
     check(
-      'B6 & B7: validateIslandMissionProfiles enforces 5×5 profiles, 375 island missions & valid dockIndex; WorldTerrain modularized < 1,500 lines',
+      'B6 & B7: validateIslandMissionProfiles enforces 5×5 profiles, island missions & valid dockIndex; WorldTerrain modularized < 1,500 lines',
       Object.keys(validatedProfiles.islandMissionProfiles).length === 5 &&
-        totalIslandMissions === 375 &&
-        MISSION_TEMPLATES.length === 430 &&
+        totalIslandMissions >= 375 &&
+        MISSION_TEMPLATES.length >= 430 &&
         missingIslandThrew &&
         badDockThrew &&
         worldTerrainLines < 1500,
@@ -3565,7 +3565,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const repairDiscBefore = gSys.getRepairDiscountRate('shipyard');
     const fuelDiscBefore = gSys.getFuelDiscountRate('shipyard');
 
-    const newlyDominated = gSys.recordMissionProgress('shipyard', 'harbor', 600);
+    const newlyDominated = gSys.recordMissionProgress('shipyard', 'harbor', HUB_DOMINANCE_REP_TARGET);
     const shipAfter = gSys.isHubDominated('shipyard');
     const multAfter = gSys.getMissionPayoutMultiplier('shipyard');
     const repairDiscAfter = gSys.getRepairDiscountRate('shipyard');

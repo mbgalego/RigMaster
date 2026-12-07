@@ -23,6 +23,16 @@ import { SpriteRegistry } from '../systems/SpriteRegistry';
 import { formatEur } from '../systems/EconomyMath';
 import { TimeOfDaySystem } from '../systems/TimeOfDaySystem';
 
+type MissionSortKey = 'none' | 'distance-asc' | 'distance-desc' | 'payout-asc' | 'payout-desc';
+
+const SORT_OPTIONS: Array<[MissionSortKey, string]> = [
+  ['none', 'Sem ordenação'],
+  ['distance-asc', 'Distância crescente'],
+  ['distance-desc', 'Distância descrescente'],
+  ['payout-asc', 'Recompensa crescente'],
+  ['payout-desc', 'Recompensa descrescente'],
+];
+
 interface MissionsModalProps {
   open: boolean;
   onClose: () => void;
@@ -63,6 +73,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   const [selectedHub, setSelectedHub] = useState<HubId>(dispatchHubId ?? currentHubId);
   const [showLocked, setShowLocked] = useState<boolean>(false);
   const [routeScope, setRouteScope] = useState<'all' | 'mainland' | 'ferry'>('all');
+  const [missionSort, setMissionSort] = useState<MissionSortKey>('none');
 
   // M6: Always open on the physical dispatch HUB (if present) or player's current hub
   useEffect(() => {
@@ -130,12 +141,41 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   const baseDisplayedMissions: MissionOffer[] = showLocked ? allHubMissions : availableMissions;
   const ferryMissionCount = baseDisplayedMissions.filter((m) => requiresFerryCrossing(m)).length;
   const mainlandMissionCount = baseDisplayedMissions.length - ferryMissionCount;
-  const displayedMissions: MissionOffer[] =
+  const routeFilteredMissions: MissionOffer[] =
     routeScope === 'ferry'
       ? baseDisplayedMissions.filter((m) => requiresFerryCrossing(m))
       : routeScope === 'mainland'
         ? baseDisplayedMissions.filter((m) => !requiresFerryCrossing(m))
         : baseDisplayedMissions;
+
+  const displayedMissions: MissionOffer[] = useMemo(() => {
+    const sorted = [...routeFilteredMissions];
+    switch (missionSort) {
+      case 'distance-asc':
+        sorted.sort((a, b) => a.distancePx - b.distancePx);
+        break;
+      case 'distance-desc':
+        sorted.sort((a, b) => b.distancePx - a.distancePx);
+        break;
+      case 'payout-asc':
+        sorted.sort(
+          (a, b) =>
+            a.estimatedPayoutByRating.S - b.estimatedPayoutByRating.S,
+        );
+        break;
+      case 'payout-desc':
+        sorted.sort(
+          (a, b) =>
+            b.estimatedPayoutByRating.S - a.estimatedPayoutByRating.S,
+        );
+        break;
+      case 'none':
+      default:
+        break;
+    }
+    return sorted;
+  }, [routeFilteredMissions, missionSort]);
+
   const lockedCount = Math.max(0, allHubMissions.length - availableMissions.length);
 
   const getLockReasons = (offer: MissionOffer): string[] => {
@@ -316,7 +356,30 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     );
                   })}
                 </div>
-              )}
+)}
+
+              {/* Mission Sort — by distance or reward */}
+              <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <span className="text-[10px] text-slate-500 shrink-0 whitespace-nowrap">Ordenar por:</span>
+                {SORT_OPTIONS.map((sortItem) => {
+                  const [value, label] = sortItem;
+                  const active = missionSort === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setMissionSort(active ? 'none' : (value as typeof missionSort))}
+                      className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
+                        active
+                          ? 'bg-cyan-600 text-white'
+                          : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
 
               {lockedCount > 0 && (
                 <button

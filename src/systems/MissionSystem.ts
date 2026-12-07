@@ -1527,6 +1527,90 @@ function buildArchipelagoIslandMissions(): MissionTemplate[] {
 
 MISSION_TEMPLATES.push(...buildArchipelagoIslandMissions());
 
+/**
+ * Guarantees a minimum of 2 missions between every ordered pair of HUBs (A→B, A≠B).
+ * Missions already present are preserved; only missing pairs are filled in.
+ * This ensures the player can always find work between any two hubs, mainland or island.
+ */
+function buildCompleteHubMatrixMissions(): MissionTemplate[] {
+  const generated: MissionTemplate[] = [];
+  const allHubs = [...MAINLAND_HUB_IDS, ...ISLAND_HUB_IDS];
+
+  // Count existing missions per ordered origin→target pair
+  const pairCount = new Map<string, number>();
+  for (const t of MISSION_TEMPLATES) {
+    if (t.originHub === t.targetHub) continue;
+    const key = `${t.originHub}->${t.targetHub}`;
+    pairCount.set(key, (pairCount.get(key) ?? 0) + 1);
+  }
+
+  const trailerPool: TrailerType[] = [
+    'standard', 'container', 'reefer', 'tanker_fuel', 'flatbed_heavy',
+    'timber', 'long_cargo', 'bitrem_lead', 'fragile_glass', 'tanker_milk',
+  ];
+  const licensePool: LicenseId[] = ['C', 'C', 'C', 'CE', 'CE', 'H', 'X'];
+  const axlePool: AxleConfig[] = ['4x2', '4x2', '4x2', '6x4', '6x4', '8x4'];
+
+  let added = 0;
+  for (const originHub of allHubs) {
+    const originName = HUB_SHORT_NAMES[originHub] ?? originHub;
+    for (const targetHub of allHubs) {
+      if (originHub === targetHub) continue;
+      const key = `${originHub}->${targetHub}`;
+      const existing = pairCount.get(key) ?? 0;
+      const need = Math.max(0, 2 - existing);
+      const targetName = HUB_SHORT_NAMES[targetHub] ?? targetHub;
+
+      for (let i = 0; i < need; i++) {
+        const trailer = trailerPool[(added + i) % trailerPool.length];
+        const license = licensePool[(added + i) % licensePool.length];
+        const axle = axlePool[(added + i) % axlePool.length];
+        const isLongHaul =
+          (isIslandHub(originHub) && !isIslandHub(targetHub)) ||
+          (!isIslandHub(originHub) && isIslandHub(targetHub));
+        const baseRep = isLongHaul ? 700 + (added % 4) * 80 : 400 + (added % 4) * 60;
+        const timeSec = isLongHaul ? 900 + (added % 3) * 300 : 300 + (added % 3) * 120;
+
+        generated.push({
+          id: `hubmatrix_${originHub}_to_${targetHub}_${i + 1}`,
+          title: `Rota ${originName} → ${targetName}`,
+          description: `Transporte comercial de ${originName} para ${targetName}. Ligação direta entre ${originName} e ${targetName}.`,
+          originHub,
+          targetHub,
+          targetDockIndex: i % 3,
+          trailerType: trailer,
+          requiredLicense: license,
+          requiredAxleConfig: axle,
+          requiredCertificates: license === 'X' ? ['ADR_Basic'] : [],
+          baseReputation: baseRep,
+          targetTimeSec: timeSec,
+          isOffroadRoute:
+            originHub === 'arctic' ||
+            targetHub === 'arctic' ||
+            originHub === 'desert' ||
+            targetHub === 'desert' ||
+            originHub === 'quarry' ||
+            targetHub === 'quarry'
+              ? true
+              : undefined,
+          nightRecommended: license === 'X' || axle === '8x4',
+        });
+        added++;
+      }
+    }
+  }
+
+  if (added > 0) {
+    console.info(
+      `[MissionSystem] buildCompleteHubMatrixMissions: added ${added} missions to guarantee 2+ per hub pair.`,
+    );
+  }
+
+  return generated;
+}
+
+MISSION_TEMPLATES.push(...buildCompleteHubMatrixMissions());
+
 export class MissionSystem {
   private static instance: MissionSystem | null = null;
   private static readonly DOCK_HOLD_REQUIRED_SEC = 1.5;
