@@ -17,6 +17,23 @@ export class AppErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorB
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('[RigMaster] Uncaught UI error:', error, info);
+    const msg = error?.message || '';
+    const isStaleReactPrebundle =
+      /Invalid hook call|reading '(useRef|useState|useEffect|useContext|useMemo|useCallback|useReducer)'/i.test(
+        msg,
+      );
+    if (isStaleReactPrebundle) {
+      try {
+        const now = Date.now();
+        const prev = Number(sessionStorage.getItem('rigmaster_hook_reload') || 0);
+        if (!Number.isFinite(prev) || now - prev > 15_000) {
+          sessionStorage.setItem('rigmaster_hook_reload', String(now));
+          window.location.replace(`${window.location.pathname}?_r=${now}`);
+        }
+      } catch {
+        // Ignore storage access errors in restricted frames
+      }
+    }
   }
 
   private handleRetry = () => {
@@ -42,7 +59,7 @@ export class AppErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorB
               </button>
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => window.location.replace(`${window.location.pathname}?_r=${Date.now()}`)}
                 className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400"
               >
                 Recarregar
@@ -55,7 +72,7 @@ export class AppErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorB
                   } catch {
                     // ignore
                   }
-                  window.location.reload();
+                  window.location.replace(`${window.location.pathname}?_r=${Date.now()}`);
                 }}
                 className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
               >

@@ -83,7 +83,24 @@ function rigmasterDevStabilityPlugin(): Plugin {
           const relFile = path.basename(pathname);
           const fullPath = path.join(viteDepsDir, relFile);
           if (fullPath.startsWith(viteDepsDir + path.sep) && fs.existsSync(fullPath)) {
-            sendCachedFile(fullPath, 'no-cache', acceptsGzip, res);
+            const qIdx = rawUrl.indexOf('?');
+            const reqVer = qIdx >= 0 ? new URLSearchParams(rawUrl.slice(qIdx + 1)).get('v') : null;
+            const metaPath = path.join(viteDepsDir, '_metadata.json');
+            if (reqVer && fs.existsSync(metaPath)) {
+              try {
+                const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {browserHash?: string};
+                if (meta.browserHash && meta.browserHash !== reqVer) {
+                  res.statusCode = 302;
+                  res.setHeader('Location', `${pathname}?v=${meta.browserHash}`);
+                  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+                  res.end();
+                  return;
+                }
+              } catch {
+                // Ignore partial _metadata.json writes during re-optimization
+              }
+            }
+            sendCachedFile(fullPath, 'no-store, no-cache, must-revalidate', acceptsGzip, res);
             return;
           }
         }
@@ -173,12 +190,14 @@ export default defineConfig(() => {
   return {
     plugins: [rigmasterDevStabilityPlugin(), react(), tailwindcss()],
     resolve: {
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': rootDir,
         phaser: phaserMinPath,
       },
     },
     optimizeDeps: {
+      holdUntilCrawlEnd: true,
       exclude: ['phaser'],
       include: [
         'react',
