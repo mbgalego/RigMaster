@@ -1467,8 +1467,8 @@ export class GpsSystem {
 
     const NODE_CELL = 128; // >= max mergeRadius (42) and grazing radius (85) -> 3x3 lookup is exact
     const SEG_CELL = 256;
-    const gridKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + (cy + 32768);
-    const nodeGrid = new Map<number, number[]>();
+    const gridKey = (cx: number, cy: number): string => `${cx}_${cy}`;
+    const nodeGrid = new Map<string, number[]>();
 
     const addOrMergeNode = (x: number, y: number, layer: number, z: number, mergeRadius = MERGE_NODE_RADIUS_PX): number => {
       const gx = Math.floor(x / NODE_CELL);
@@ -1610,7 +1610,7 @@ export class GpsSystem {
     const segMaxX = new Float64Array(segCount);
     const segMinY = new Float64Array(segCount);
     const segMaxY = new Float64Array(segCount);
-    const segGrid = new Map<number, number[]>();
+    const segGrid = new Map<string, number[]>();
 
     for (let i = 0; i < segCount; i++) {
       const s = rawSegments[i];

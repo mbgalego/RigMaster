@@ -351,7 +351,8 @@ export class StaticWorldChunks {
     }
     if (newlyLoaded.length === 0) return false;
 
-    if (!this.solidTex || !this.solidImg) {
+    const hadSolidTex = Boolean(this.solidTex && this.solidImg);
+    if (!hadSolidTex) {
       if (this.scene.textures.exists(StaticWorldChunks.SOLID_SCRATCH_KEY)) {
         this.scene.textures.remove(StaticWorldChunks.SOLID_SCRATCH_KEY);
       }
@@ -369,8 +370,15 @@ export class StaticWorldChunks {
       }
     }
     this.scratches.solidImages = this.solidImages;
+    const createdSolidTexNow = !hadSolidTex && Boolean(this.solidTex && this.solidImg);
 
     for (const entry of this.chunks.values()) {
+      if (createdSolidTexNow) {
+        entry.roadVersion = -1;
+        entry.objectsVersion = -1;
+        entry.missingSolidKeys.clear();
+        continue;
+      }
       if (entry.missingSolidKeys.size === 0) continue;
       for (const k of newlyLoaded) {
         if (entry.missingSolidKeys.has(k)) {

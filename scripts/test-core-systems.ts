@@ -133,9 +133,18 @@ import {
   isSparseTrafficBiome,
   isSparseTrafficSurface,
   isWithinEmergencyPatrolZone,
+  projectPointOntoLane,
   type JunctionGroup,
   type TrafficWorldObjectLike,
 } from '../src/systems/TrafficMath';
+import {
+  DEFAULT_WORLD_LAND_PATCHES,
+  computeWorldOverviewSignature,
+  getMinimapBaseDimensions,
+  getOverviewDimensions,
+  renderOverviewAndMinimapRgba,
+} from '../src/world/worldOverviewMath';
+import { WorldOverviewCache } from '../src/world/WorldOverviewCache';
 import {
   computeFuelBurn,
   computeMissionPayoutEur,
@@ -4694,6 +4703,579 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     `sprite=${fireSpriteOnDisk}, stations=${fireStations.length}, bays=${fireBays.length}, lanes=${nearestFireCity?.distToStationByLane.size}, city=${fireInCity}, dt=${fireInDowntown}, harbor=${fireInHarbor}, quarry=${fireInQuarry}, routed=${fireRouted?.direction}`,
   );
 }
+
+// ============================================================================
+// 28. worldOverviewMath & WorldBiomeSystem coastMetricFast (N-04)
+// ============================================================================
+{
+  const sigA = computeWorldOverviewSignature(20260111, DEFAULT_WORLD_LAND_PATCHES);
+  const sigSame = computeWorldOverviewSignature(20260111, DEFAULT_WORLD_LAND_PATCHES);
+  const sigSeed = computeWorldOverviewSignature(20260112, DEFAULT_WORLD_LAND_PATCHES);
+  const sigPatch = computeWorldOverviewSignature(20260111, [
+    ...DEFAULT_WORLD_LAND_PATCHES,
+    { x0: 100, y0: 100, x1: 300, y1: 300 },
+  ]);
+
+  const ovDims = getOverviewDimensions();
+  const mmDims = getMinimapBaseDimensions();
+  const biome1 = new WorldBiomeSystem(20260111);
+  biome1.setLandPatches(DEFAULT_WORLD_LAND_PATCHES.map((p) => ({ ...p })));
+  const raster1 = renderOverviewAndMinimapRgba(biome1);
+  const raster2 = renderOverviewAndMinimapRgba(biome1);
+
+  const dimsOk =
+    raster1.ow === ovDims.ow &&
+    raster1.oh === ovDims.oh &&
+    raster1.mw === mmDims.mw &&
+    raster1.mh === mmDims.mh &&
+    raster1.overviewRgba.length === ovDims.ow * ovDims.oh * 4 &&
+    raster1.baseRgba.length === mmDims.mw * mmDims.mh * 4 &&
+    raster1.maskRgba.length === mmDims.mw * mmDims.mh * 4;
+
+  const deterministic =
+    raster1.overviewRgba[40000] === raster2.overviewRgba[40000] &&
+    raster1.baseRgba[40000] === raster2.baseRgba[40000] &&
+    raster1.maskRgba[40000] === raster2.maskRgba[40000];
+
+  const worldMinX = WORLD_GEOGRAPHY_CONFIG.bounds.worldMinX;
+  const worldMinY = WORLD_GEOGRAPHY_CONFIG.bounds.worldMinY;
+  const toMmOff = (wx: number, wy: number) => {
+    const gx = Math.max(0, Math.min(raster1.mw - 1, Math.floor(((wx - worldMinX) / mmDims.spanW) * (raster1.mw - 1))));
+    const gy = Math.max(0, Math.min(raster1.mh - 1, Math.floor(((wy - worldMinY) / mmDims.spanH) * (raster1.mh - 1))));
+    return (gy * raster1.mw + gx) * 4;
+  };
+  const landOff = toMmOff(5000, 5000);
+  const oceanOff = toMmOff(-14500, -14500);
+  const island0 = OFFSHORE_ISLAND_LIST[0];
+  const islandOff = toMmOff(island0.core.cx, island0.core.cy);
+
+  const landPixelOk = raster1.maskRgba[landOff + 3] === 255 && raster1.maskRgba[landOff] === 255;
+  const islandPixelOk = raster1.maskRgba[islandOff + 3] === 255;
+  const oceanPixelOk =
+    raster1.maskRgba[oceanOff + 3] === 0 &&
+    raster1.baseRgba[oceanOff] === 9 &&
+    raster1.baseRgba[oceanOff + 1] === 31 &&
+    raster1.baseRgba[oceanOff + 2] === 51;
+
+  // Edge consistency: coastMetricFast should preserve land/ocean classification across key anchors
+  const fastAnchors: Array<[number, number]> = [
+    [5000, 5000],
+    [-14500, -14500],
+    ...OFFSHORE_ISLAND_LIST.map((isl): [number, number] => [isl.core.cx, isl.core.cy]),
+  ];
+  const fastMatchesSign = fastAnchors.every(([x, y]) => {
+    const exact = biome1.coastMetric(x, y);
+    const fast = biome1.coastMetricFast(x, y);
+    return (exact >= 0) === (fast >= 0);
+  });
+
+  check(
+    'worldOverviewMath & WorldBiomeSystem: signature versioning, deterministic RGBA raster, land/ocean mask & coastMetricFast consistency',
+    sigA === sigSame &&
+      sigA !== sigSeed &&
+      sigA !== sigPatch &&
+      dimsOk &&
+      deterministic &&
+      landPixelOk &&
+      islandPixelOk &&
+      oceanPixelOk &&
+      fastMatchesSign,
+    `sigA=${sigA}, ow=${raster1.ow}, mh=${raster1.mh}, landOk=${landPixelOk}, oceanOk=${oceanPixelOk}`,
+  );
+}
+
+// ============================================================================
+// 29. TrafficMath.projectPointOntoLane tie-breaking (N-06)
+// ============================================================================
+{
+  // Build a 36-segment lane (> 16 segments so segment AABB blocks engage) with a 90 deg corner
+  // right at vertex 16 (block 0 / block 1 boundary). Block 1's midpoint is closer to the corner
+  // than block 0's midpoint, testing that exact vertex ties pick segment 15 (lowest index).
+  const pts: Array<{ x: number; y: number; s: number; tx: number; ty: number; angle: number; w: number }> = [];
+  for (let i = 0; i <= 16; i++) {
+    pts.push({ x: 1000, y: i * 100, s: i * 100, tx: 0, ty: 1, angle: Math.PI, w: 100 });
+  }
+  for (let j = 1; j <= 20; j++) {
+    pts.push({ x: 1000 + j * 100, y: 1600, s: 1600 + j * 100, tx: 1, ty: 0, angle: Math.PI / 2, w: 100 });
+  }
+  const cornerLane = {
+    id: 'tie:fwd',
+    roadId: 'tie',
+    dir: 1 as const,
+    layer: 0 as const,
+    oneWay: false,
+    surface: 'asphalt' as const,
+    speedLimitPxS: 140,
+    points: pts,
+    totalLength: 3600,
+    controls: [],
+    connections: [],
+    junctions: [],
+    minX: 950,
+    minY: 0,
+    maxX: 3000,
+    maxY: 1650,
+  };
+  const proj = projectPointOntoLane(cornerLane, 1000, 1600);
+  check(
+    'TrafficMath.projectPointOntoLane (N-06): exact shared block-boundary vertex breaks ties by lowest segment index',
+    Math.abs(proj.s - 1600) < 1e-3 && Math.abs(proj.tx) < 1e-6 && Math.abs(proj.ty - 1) < 1e-6,
+    `s=${proj.s}, tx=${proj.tx}, ty=${proj.ty}`,
+  );
+}
+
+// ============================================================================
+// 30. GpsSystem large-coordinate spatial hash isolation (N-07)
+// ============================================================================
+{
+  const rnGps = RoadNetwork.getInstance();
+  // Offset by (-1 * 128, 65536 * 128) px so legacy (cx+32768)*65536+(cy+32768) would hash identically
+  const bigOffsetY = 65536 * 128;
+  rnGps.fromJSON([
+    {
+      id: 'gps_a',
+      surface: 'asphalt',
+      width: 100,
+      points: [
+        { x: 0, y: 0 },
+        { x: 400, y: 0 },
+      ],
+    },
+    {
+      id: 'gps_b',
+      surface: 'asphalt',
+      width: 100,
+      points: [
+        { x: -128, y: bigOffsetY },
+        { x: 272, y: bigOffsetY },
+      ],
+    },
+  ]);
+  const gps = new GpsSystem();
+  gps.ensureGraph(rnGps);
+  const fallbackRoute = gps.computeRoute(50, 0, 0, 220, bigOffsetY);
+  const nodes = (gps as unknown as { nodes: Array<{ y: number; edges: Array<{ to: number }> }> }).nodes;
+  const crossEdges = nodes.some((n) =>
+    n.edges.some((e) => Math.abs(nodes[e.to].y - n.y) > 10000),
+  );
+  check(
+    'GpsSystem (N-07): coordinates beyond +-32768 grid cells never collide or bridge disconnected roads',
+    fallbackRoute.length === 2 && !crossEdges && nodes.length >= 4,
+    `routePts=${fallbackRoute.length}, crossEdges=${crossEdges}, nodes=${nodes.length}`,
+  );
+}
+
+// ============================================================================
+// 31. TrafficMath Roundabouts — CCW ring routing, yielding, clipping & 4-way
+// ============================================================================
+{
+  const rawWorldRb = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+    roads: any[];
+    objects: Array<{ id: string; type: string; variant?: string; x: number; y: number; w: number; h: number; angle: number; params?: Record<string, unknown> }>;
+  };
+  const rnRb = RoadNetwork.getInstance();
+  rnRb.fromJSON(rawWorldRb.roads);
+  const gRb = buildTrafficLaneGraph(
+    rnRb.roads,
+    rawWorldRb.objects.map((o) => ({ ...o, angle: ((Number(o.angle) || 0) * Math.PI) / 180 })),
+  );
+  const wo60Ring = gRb.laneById.get('__roundabout_wo_60');
+  const wo60In = gRb.lanes.flatMap((l) => l.connections.filter((c) => c.toLaneId === '__roundabout_wo_60'));
+  const wo60Out = wo60Ring ? wo60Ring.connections : [];
+
+  const minArcDist = (c: (typeof wo60Out)[number]) =>
+    wo60Ring?.roundabout
+      ? Math.min(...c.arc.map((p) => Math.hypot(p.x - wo60Ring.roundabout!.cx, p.y - wo60Ring.roundabout!.cy)))
+      : 0;
+  const allArcsClearIsland =
+    wo60In.every((c) => minArcDist(c) >= 145) && wo60Out.every((c) => minArcDist(c) >= 145);
+
+  // Entry yielding test on wo_60
+  const firstInConn = wo60In[0];
+  const fromLane = firstInConn ? gRb.laneById.get(firstInConn.fromLaneId) : undefined;
+  const rbJ = fromLane?.junctions.find((j) => j.roundabout?.id === 'wo_60');
+  let yieldLeftOk = false;
+  let clearDownOk = false;
+  if (rbJ && fromLane) {
+    const entryPt = fromLane.points[fromLane.points.length - 1];
+    const entryTheta = Math.atan2(entryPt.y - rbJ.roundabout!.cy, entryPt.x - rbJ.roundabout!.cx);
+    const ringR = rbJ.roundabout!.ringR;
+    const placeOnRing = (theta: number) => ({
+      x: rbJ.roundabout!.cx + Math.cos(theta) * ringR,
+      y: rbJ.roundabout!.cy + Math.sin(theta) * ringR,
+      angle: Math.atan2(Math.sin(theta), Math.cos(theta)),
+    });
+    const resLeft = evaluateIntersectionRightOfWay({
+      x: entryPt.x,
+      y: entryPt.y,
+      laneAngle: entryPt.angle,
+      halfLength: 27,
+      currentS: fromLane.totalLength - 42,
+      junction: rbJ,
+      chosenTurn: 'right',
+      plannedConn: firstInConn,
+      emergencyActive: false,
+      lightState: null,
+      waitTimerSec: 0,
+      others: [{ id: 'leftUp', ...placeOnRing(entryTheta + 0.55), speed: 60, width: 26, length: 54 }],
+    });
+    const resDown = evaluateIntersectionRightOfWay({
+      x: entryPt.x,
+      y: entryPt.y,
+      laneAngle: entryPt.angle,
+      halfLength: 27,
+      currentS: fromLane.totalLength - 42,
+      junction: rbJ,
+      chosenTurn: 'right',
+      plannedConn: firstInConn,
+      emergencyActive: false,
+      lightState: null,
+      waitTimerSec: 0,
+      others: [{ id: 'downRight', ...placeOnRing(entryTheta - 1.1), speed: 60, width: 26, length: 54 }],
+    });
+    yieldLeftOk = resLeft.shouldYield && resLeft.reason === 'yield_cross_traffic';
+    clearDownOk = !resDown.shouldYield && resDown.reason === 'clear';
+  }
+
+  // Emergency routing wraparound across ring seam:
+  // Past exit junction (near ring end) wanting firstExit across seam stays straight, then exits at firstExit
+  let ringEmergencyWrapOk = false;
+  if (wo60Ring && wo60Out.length >= 2) {
+    const firstExit = wo60Out.reduce((best, c) => (c.fromS < best.fromS ? c : best), wo60Out[0]);
+    const lastExit = wo60Out.reduce((best, c) => (c.fromS > best.fromS ? c : best), wo60Out[0]);
+    const destLane = gRb.laneById.get(firstExit.toLaneId);
+    const station = destLane
+      ? {
+          id: 'st_wrap',
+          kind: 'hospital' as const,
+          x: destLane.points[destLane.points.length - 1].x,
+          y: destLane.points[destLane.points.length - 1].y,
+          distToStationByLane: new Map([[destLane.id, 1]]),
+        }
+      : null;
+    if (station && lastExit.fromS > firstExit.fromS) {
+      const stayInLoop = chooseEmergencyRoutingConnection({
+        junction: {
+          id: `${wo60Ring.id}:wrapStay`,
+          isEndOfLane: false,
+          entryS: lastExit.fromS,
+          centerX: wo60Ring.roundabout!.cx,
+          centerY: wo60Ring.roundabout!.cy,
+          radius: wo60Ring.roundabout!.outerR,
+          canContinueStraight: true,
+          controlKind: 'priority_road',
+          yieldLineS: lastExit.fromS - 20,
+          connections: [lastExit],
+        },
+        lane: wo60Ring,
+        laneById: gRb.laneById,
+        targetStation: station,
+        isHeavy: true,
+      });
+      const takeTargetExit = chooseEmergencyRoutingConnection({
+        junction: {
+          id: `${wo60Ring.id}:wrapExit`,
+          isEndOfLane: false,
+          entryS: firstExit.fromS,
+          centerX: wo60Ring.roundabout!.cx,
+          centerY: wo60Ring.roundabout!.cy,
+          radius: wo60Ring.roundabout!.outerR,
+          canContinueStraight: true,
+          controlKind: 'priority_road',
+          yieldLineS: firstExit.fromS - 20,
+          connections: [firstExit],
+        },
+        lane: wo60Ring,
+        laneById: gRb.laneById,
+        targetStation: station,
+        isHeavy: true,
+      });
+      ringEmergencyWrapOk =
+        stayInLoop.direction === 'straight' &&
+        stayInLoop.connection === null &&
+        takeTargetExit.connection?.toLaneId === firstExit.toLaneId;
+    }
+  }
+
+  // Synthetic 4-way through-road roundabout clipping
+  const rnRb4 = RoadNetwork.getInstance();
+  rnRb4.fromJSON([
+    {
+      id: 'rb4_ns',
+      surface: 'asphalt',
+      width: 120,
+      points: [
+        { x: 1000, y: 400 },
+        { x: 1000, y: 1600 },
+      ],
+    },
+    {
+      id: 'rb4_ew',
+      surface: 'asphalt',
+      width: 120,
+      points: [
+        { x: 400, y: 1000 },
+        { x: 1600, y: 1000 },
+      ],
+    },
+  ]);
+  const gRb4 = buildTrafficLaneGraph(rnRb4.roads, [
+    { id: 'rb_syn', type: 'roundabout', x: 1000, y: 1000, w: 230, h: 230, angle: 0 },
+  ]);
+  const ring4 = gRb4.lanes.find((l) => l.roundabout);
+  const in4 = gRb4.lanes.flatMap((l) => l.connections.filter((c) => c.toLaneId === ring4?.id));
+  const out4 = ring4 ? ring4.connections : [];
+
+  check(
+    'TrafficMath Roundabouts: CCW ring on wo_60 + 4-way clipping, arc clearance, left-yield ROW & seam wraparound routing',
+    Boolean(
+      wo60Ring?.roundabout &&
+        wo60In.length === 3 &&
+        wo60Out.length === 3 &&
+        allArcsClearIsland &&
+        yieldLeftOk &&
+        clearDownOk &&
+        ringEmergencyWrapOk &&
+        in4.length === 4 &&
+        out4.length === 4,
+    ),
+    `wo60In=${wo60In.length}, wo60Out=${wo60Out.length}, arcsOk=${allArcsClearIsland}, yieldLeft=${yieldLeftOk}, clearDown=${clearDownOk}, wrap=${ringEmergencyWrapOk}, syn4=${in4.length}/${out4.length}`,
+  );
+}
+
+// ============================================================================
+// 32-33. Async Regression Tests (WorldOverviewCache N-01/N-02 & StaticWorldChunks N-03)
+// ============================================================================
+async function runAsyncRegressionTests(): Promise<void> {
+  // 32. WorldOverviewCache Worker-unavailable / Worker-error fallback (N-01 & N-02)
+  const g = globalThis as unknown as Record<string, unknown>;
+  const origWindow = g.window;
+  const origDoc = g.document;
+  const origWorker = g.Worker;
+  try {
+    const fakeCtx = () => ({
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+      putImageData: () => {},
+      getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 0]) }),
+      fillRect: () => {},
+      clearRect: () => {},
+      drawImage: () => {},
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      setTransform: () => {},
+      createPattern: () => ({ setTransform: () => {} }),
+    });
+    const makeCanvas = () => ({
+      width: 0,
+      height: 0,
+      style: {},
+      getContext: fakeCtx,
+      addEventListener: () => {},
+      toBlob: (cb: (b: Blob | null) => void) => cb(null),
+    });
+    g.window = g;
+    g.document = {
+      documentElement: { style: {} },
+      createElement: () => makeCanvas(),
+      addEventListener: () => {},
+    };
+
+    // Case A: Worker === undefined
+    g.Worker = undefined;
+    WorldOverviewCache.resetForTests();
+    let gotSubNoWorker = false;
+    const sigA = WorldOverviewCache.prewarm(20260111, DEFAULT_WORLD_LAND_PATCHES);
+    WorldOverviewCache.subscribe(sigA, (res) => {
+      gotSubNoWorker = Boolean(res.overviewSource && res.minimapSource && res.maskSource);
+    });
+    const pendingA = WorldOverviewCache.getPending(sigA);
+    if (pendingA) await pendingA;
+    const readyA = WorldOverviewCache.getReady(sigA);
+    const pendingCleanedA = WorldOverviewCache.getPending(sigA) === null;
+
+    // Case B: Worker posts { ok: false, error: 'boom' }
+    g.Worker = class MockFailingWorker {
+      public onmessage: ((ev: { data: unknown }) => void) | null = null;
+      public onerror: (() => void) | null = null;
+      public postMessage(msg: { sig: string }) {
+        queueMicrotask(() => {
+          this.onmessage?.({ data: { ok: false, sig: msg.sig, error: 'boom' } });
+        });
+      }
+      public terminate() {}
+    };
+    WorldOverviewCache.resetForTests();
+    let gotSubWorkerErr = false;
+    const sigB = WorldOverviewCache.prewarm(20260113, DEFAULT_WORLD_LAND_PATCHES);
+    WorldOverviewCache.subscribe(sigB, (res) => {
+      gotSubWorkerErr = Boolean(res.overviewSource && res.minimapSource && res.maskSource);
+    });
+    const pendingB = WorldOverviewCache.getPending(sigB);
+    if (pendingB) await pendingB;
+    const readyB = WorldOverviewCache.getReady(sigB);
+    const pendingCleanedB = WorldOverviewCache.getPending(sigB) === null;
+
+    check(
+      'WorldOverviewCache (N-01/N-02): main-thread fallback notifies subscribers with all 3 canvases when Worker is missing or errors',
+      Boolean(
+        gotSubNoWorker &&
+          readyA?.minimapSource &&
+          readyA?.maskSource &&
+          pendingCleanedA &&
+          gotSubWorkerErr &&
+          readyB?.minimapSource &&
+          readyB?.maskSource &&
+          pendingCleanedB,
+      ),
+      `noWorker=${gotSubNoWorker}/${pendingCleanedA}, workerErr=${gotSubWorkerErr}/${pendingCleanedB}`,
+    );
+
+    // 33. StaticWorldChunks late solidTex creation & selective Tier-2 invalidation (N-03)
+    const origHtmlCanvas = g.HTMLCanvasElement;
+    const origHtmlImg = g.HTMLImageElement;
+    const origHtmlVid = g.HTMLVideoElement;
+    const origImage = g.Image;
+    const origDOMMatrix = g.DOMMatrix;
+    try {
+      g.HTMLCanvasElement = g.HTMLCanvasElement ?? class {};
+      g.HTMLImageElement = g.HTMLImageElement ?? class {};
+      g.HTMLVideoElement = g.HTMLVideoElement ?? class {};
+      g.Image = g.Image ?? class {};
+      g.DOMMatrix = g.DOMMatrix ?? class { scale() { return this; } };
+
+      const { StaticWorldChunks } = await import('../src/world/StaticWorldChunks');
+      const Phaser = (await import('phaser')).default;
+      const texMap = new Map<string, any>();
+      const texturesApi = {
+        exists: (k: string) => texMap.has(k),
+        remove: (k: string) => texMap.delete(k),
+        get: (k: string) => texMap.get(k),
+        getFrame: () => ({ width: 1024, height: 1024, source: { resolution: 1 }, realWidth: 1024, realHeight: 1024 }),
+        setTexture: () => {},
+        createCanvas: (k: string, w: number, h: number) => {
+          const frame = {
+            width: w,
+            height: h,
+            cutWidth: w,
+            cutHeight: h,
+            x: 0,
+            y: 0,
+            cutX: 0,
+            cutY: 0,
+            realWidth: w,
+            realHeight: h,
+            halfWidth: w / 2,
+            halfHeight: h / 2,
+            centerX: w / 2,
+            centerY: h / 2,
+            source: { resolution: 1, width: w, height: h },
+            customData: {},
+            data: { cut: {} },
+            u0: 0,
+            v0: 0,
+            u1: 1,
+            v1: 1,
+          };
+          const ct = { getContext: fakeCtx, refresh() {}, width: w, height: h, get: () => frame, frames: { __BASE: frame } };
+          texMap.set(k, ct);
+          return ct;
+        },
+      };
+      const makeGraphics = () => {
+        const gfx: any = {
+          commandBuffer: [],
+          setLighting() { return gfx; },
+          clear() { gfx.commandBuffer = []; return gfx; },
+          destroy() {},
+        };
+        return gfx;
+      };
+      const makeRt = () => {
+        const rt: any = {
+          visible: false,
+          setOrigin() { return rt; },
+          setDepth() { return rt; },
+          setLighting() { return rt; },
+          setPosition() { return rt; },
+          setVisible(v: boolean) { rt.visible = v; return rt; },
+          clear() { return rt; },
+          draw() { return rt; },
+          render() { return rt; },
+          destroy() {},
+        };
+        return rt;
+      };
+      const mockScene: any = {
+        make: { graphics: makeGraphics },
+        add: { renderTexture: makeRt },
+        sys: {
+          textures: texturesApi,
+          queueDepthSort: () => {},
+          events: { once: () => {}, on: () => {}, off: () => {} },
+          displayList: { queueDepthSort: () => {}, add: (x: any) => x, exists: () => false, remove: () => {} },
+          updateList: { add: (x: any) => x, exists: () => false, remove: () => {} },
+        },
+        textures: texturesApi,
+      };
+      let bakes = 0;
+      const swc = new StaticWorldChunks(mockScene, (rect, scratches) => {
+        bakes++;
+        if (scratches.solidCtx) {
+          if (rect.x === 0 && rect.y === 0) void scratches.solidImages.building_warehouse;
+          else void scratches.solidImages.building_warehouse_big;
+        }
+        return { roadCmds: 1, objCmds: 1, hasRoadTex: false, hasSolidTex: Boolean(scratches.solidCtx) };
+      });
+      const view = new Phaser.Geom.Rectangle(0, 0, 1500, 500);
+      swc.update(view, 1, 1, { immediate: true });
+      const bakesInitial = bakes; // 6 chunks with solidTex === null
+
+      const ImgCtor = g.HTMLImageElement as new () => object;
+      const fakeImg = () => Object.assign(new ImgCtor(), { width: 64, height: 64 });
+      texMap.set('building_warehouse', { getSourceImage: fakeImg });
+      const refreshed1 = swc.refreshLoadedTextures();
+      swc.update(view, 1, 1, { immediate: true });
+      const bakesAfterFirstSolidTex = bakes; // Must invalidate all 6 chunks -> 12
+
+      texMap.set('prop_tree_deciduous_1', { getSourceImage: fakeImg });
+      const refreshed2 = swc.refreshLoadedTextures();
+      swc.update(view, 1, 1, { immediate: true });
+      const bakesAfterUnrelated = bakes; // Selective skip -> still 12
+
+      texMap.set('building_warehouse_big', { getSourceImage: fakeImg });
+      const refreshed3 = swc.refreshLoadedTextures();
+      swc.update(view, 1, 1, { immediate: true });
+      const bakesAfterMissing = bakes; // Only the 5 non-(0,0) chunks re-bake -> 17
+      swc.destroy();
+
+      check(
+        'StaticWorldChunks (N-03): late first solidTex invalidates existing fallback chunks while subsequent Tier-2 refreshes stay selective',
+        bakesInitial === 6 &&
+          refreshed1 &&
+          bakesAfterFirstSolidTex === 12 &&
+          refreshed2 &&
+          bakesAfterUnrelated === 12 &&
+          refreshed3 &&
+          bakesAfterMissing === 17,
+        `bakes=${bakesInitial}->${bakesAfterFirstSolidTex}->${bakesAfterUnrelated}->${bakesAfterMissing}`,
+      );
+    } finally {
+      g.HTMLCanvasElement = origHtmlCanvas;
+      g.HTMLImageElement = origHtmlImg;
+      g.HTMLVideoElement = origHtmlVid;
+      g.Image = origImage;
+      g.DOMMatrix = origDOMMatrix;
+    }
+  } finally {
+    WorldOverviewCache.resetForTests();
+    g.window = origWindow;
+    g.document = origDoc;
+    g.Worker = origWorker;
+  }
+}
+
+await runAsyncRegressionTests();
 
 console.log(`\nCore systems suite finished: ${passed} passed, ${failures} failed.`);
 if (failures > 0) {

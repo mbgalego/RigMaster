@@ -1,5 +1,7 @@
+import { WorldBiomeSystem } from './WorldBiomeSystem';
 import {
   computeWorldOverviewSignature,
+  renderOverviewAndMinimapRgba,
   type LandPatchRect,
 } from './worldOverviewMath';
 
@@ -183,19 +185,36 @@ async function decodeBlobToSource(blob: Blob): Promise<CanvasImageSource | null>
   });
 }
 
-function rgbaBufferToCanvas(buf: ArrayBuffer, w: number, h: number): HTMLCanvasElement | null {
+function rgbaArrayToCanvas(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  if (!ctx) return null;
-  const imgData = new ImageData(new Uint8ClampedArray(buf), w, h);
-  ctx.putImageData(imgData, 0, 0);
-  return c;
+  try {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    if (typeof ImageData === 'function') {
+      const imgData = new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, w, h);
+      ctx.putImageData(imgData, 0, 0);
+    } else if (typeof ctx.createImageData === 'function') {
+      const imgData = ctx.createImageData(w, h);
+      imgData.data.set(rgba);
+      ctx.putImageData(imgData, 0, 0);
+    } else {
+      return null;
+    }
+    return c;
+  } catch {
+    return null;
+  }
 }
 
 function encodeCanvasPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  if (typeof canvas.toBlob !== 'function') return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
       canvas.toBlob((blob) => resolve(blob), 'image/png');
@@ -203,6 +222,38 @@ function encodeCanvasPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
       resolve(null);
     }
   });
+}
+
+function persistCanvasResult(
+  res: WorldOverviewReadyResult,
+  ovCanvas: HTMLCanvasElement,
+  mmCanvas: HTMLCanvasElement,
+  maskCanvas: HTMLCanvasElement,
+): void {
+  void Promise.all([
+    encodeCanvasPngBlob(ovCanvas),
+    encodeCanvasPngBlob(mmCanvas),
+    encodeCanvasPngBlob(maskCanvas),
+  ])
+    .then(([overviewBlob, minimapBlob, maskBlob]) => {
+      if (overviewBlob && minimapBlob && maskBlob) {
+        return writeStoredRecord({
+          sig: res.sig,
+          ow: res.ow,
+          oh: res.oh,
+          mw: res.mw,
+          mh: res.mh,
+          mmW: res.mmW,
+          mmH: res.mmH,
+          overviewBlob,
+          minimapBlob,
+          maskBlob,
+          updatedAt: Date.now(),
+        });
+      }
+      return undefined;
+    })
+    .catch(() => undefined);
 }
 
 function runWorkerCompute(
@@ -257,6 +308,42 @@ function notifyListeners(res: WorldOverviewReadyResult): void {
   }
 }
 
+function buildMainThreadFallback(
+  sig: string,
+  seed: number,
+  landPatches: ReadonlyArray<LandPatchRect>,
+): WorldOverviewReadyResult | null {
+  try {
+    const biomeSystem = new WorldBiomeSystem(seed);
+    biomeSystem.setLandPatches(landPatches.map((p) => ({ ...p })));
+    const raster = renderOverviewAndMinimapRgba(biomeSystem);
+
+    const ovCanvas = rgbaArrayToCanvas(raster.overviewRgba, raster.ow, raster.oh);
+    const mmCanvas = rgbaArrayToCanvas(raster.baseRgba, raster.mw, raster.mh);
+    const maskCanvas = rgbaArrayToCanvas(raster.maskRgba, raster.mw, raster.mh);
+    if (!ovCanvas || !mmCanvas || !maskCanvas) return null;
+
+    const res: WorldOverviewReadyResult = {
+      sig,
+      ow: raster.ow,
+      oh: raster.oh,
+      mw: raster.mw,
+      mh: raster.mh,
+      mmW: raster.mmW,
+      mmH: raster.mmH,
+      overviewSource: ovCanvas,
+      minimapSource: mmCanvas,
+      maskSource: maskCanvas,
+    };
+    readyBySig.set(sig, res);
+    notifyListeners(res);
+    persistCanvasResult(res, ovCanvas, mmCanvas, maskCanvas);
+    return res;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveOverviewPipeline(
   sig: string,
   seed: number,
@@ -292,95 +379,90 @@ async function resolveOverviewPipeline(
 
     // 2. Compute off the main thread in Web Worker (zero main-thread freeze on 1st load)
     const workerRes = await runWorkerCompute(sig, seed, landPatches);
-    if (!workerRes || !workerRes.ok) return null;
+    if (workerRes && workerRes.ok) {
+      if (workerRes.format === 'blob') {
+        const [overviewSource, minimapSource, maskSource] = await Promise.all([
+          decodeBlobToSource(workerRes.overviewBlob),
+          decodeBlobToSource(workerRes.minimapBlob),
+          decodeBlobToSource(workerRes.maskBlob),
+        ]);
+        if (overviewSource && minimapSource && maskSource) {
+          const res: WorldOverviewReadyResult = {
+            sig,
+            ow: workerRes.ow,
+            oh: workerRes.oh,
+            mw: workerRes.mw,
+            mh: workerRes.mh,
+            mmW: workerRes.mmW,
+            mmH: workerRes.mmH,
+            overviewSource,
+            minimapSource,
+            maskSource,
+          };
+          readyBySig.set(sig, res);
+          notifyListeners(res);
 
-    if (workerRes.format === 'blob') {
-      const [overviewSource, minimapSource, maskSource] = await Promise.all([
-        decodeBlobToSource(workerRes.overviewBlob),
-        decodeBlobToSource(workerRes.minimapBlob),
-        decodeBlobToSource(workerRes.maskBlob),
-      ]);
-      if (!overviewSource || !minimapSource || !maskSource) return null;
-
-      const res: WorldOverviewReadyResult = {
-        sig,
-        ow: workerRes.ow,
-        oh: workerRes.oh,
-        mw: workerRes.mw,
-        mh: workerRes.mh,
-        mmW: workerRes.mmW,
-        mmH: workerRes.mmH,
-        overviewSource,
-        minimapSource,
-        maskSource,
-      };
-      readyBySig.set(sig, res);
-      notifyListeners(res);
-
-      // Persist asynchronously in background
-      void writeStoredRecord({
-        sig,
-        ow: workerRes.ow,
-        oh: workerRes.oh,
-        mw: workerRes.mw,
-        mh: workerRes.mh,
-        mmW: workerRes.mmW,
-        mmH: workerRes.mmH,
-        overviewBlob: workerRes.overviewBlob,
-        minimapBlob: workerRes.minimapBlob,
-        maskBlob: workerRes.maskBlob,
-        updatedAt: Date.now(),
-      });
-      return res;
+          // Persist asynchronously in background
+          void writeStoredRecord({
+            sig,
+            ow: workerRes.ow,
+            oh: workerRes.oh,
+            mw: workerRes.mw,
+            mh: workerRes.mh,
+            mmW: workerRes.mmW,
+            mmH: workerRes.mmH,
+            overviewBlob: workerRes.overviewBlob,
+            minimapBlob: workerRes.minimapBlob,
+            maskBlob: workerRes.maskBlob,
+            updatedAt: Date.now(),
+          });
+          return res;
+        }
+      } else {
+        const ovCanvas = rgbaArrayToCanvas(
+          new Uint8ClampedArray(workerRes.overviewBuffer),
+          workerRes.ow,
+          workerRes.oh,
+        );
+        const mmCanvas = rgbaArrayToCanvas(
+          new Uint8ClampedArray(workerRes.minimapBuffer),
+          workerRes.mw,
+          workerRes.mh,
+        );
+        const maskCanvas = rgbaArrayToCanvas(
+          new Uint8ClampedArray(workerRes.maskBuffer),
+          workerRes.mw,
+          workerRes.mh,
+        );
+        if (ovCanvas && mmCanvas && maskCanvas) {
+          const res: WorldOverviewReadyResult = {
+            sig,
+            ow: workerRes.ow,
+            oh: workerRes.oh,
+            mw: workerRes.mw,
+            mh: workerRes.mh,
+            mmW: workerRes.mmW,
+            mmH: workerRes.mmH,
+            overviewSource: ovCanvas,
+            minimapSource: mmCanvas,
+            maskSource: maskCanvas,
+          };
+          readyBySig.set(sig, res);
+          notifyListeners(res);
+          persistCanvasResult(res, ovCanvas, mmCanvas, maskCanvas);
+          return res;
+        }
+      }
     }
 
-    // Fallback RGBA transfer path
-    const ovCanvas = rgbaBufferToCanvas(workerRes.overviewBuffer, workerRes.ow, workerRes.oh);
-    const mmCanvas = rgbaBufferToCanvas(workerRes.minimapBuffer, workerRes.mw, workerRes.mh);
-    const maskCanvas = rgbaBufferToCanvas(workerRes.maskBuffer, workerRes.mw, workerRes.mh);
-    if (!ovCanvas || !mmCanvas || !maskCanvas) return null;
-
-    const res: WorldOverviewReadyResult = {
-      sig,
-      ow: workerRes.ow,
-      oh: workerRes.oh,
-      mw: workerRes.mw,
-      mh: workerRes.mh,
-      mmW: workerRes.mmW,
-      mmH: workerRes.mmH,
-      overviewSource: ovCanvas,
-      minimapSource: mmCanvas,
-      maskSource: maskCanvas,
-    };
-    readyBySig.set(sig, res);
-    notifyListeners(res);
-
-    void Promise.all([
-      encodeCanvasPngBlob(ovCanvas),
-      encodeCanvasPngBlob(mmCanvas),
-      encodeCanvasPngBlob(maskCanvas),
-    ]).then(([overviewBlob, minimapBlob, maskBlob]) => {
-      if (overviewBlob && minimapBlob && maskBlob) {
-        return writeStoredRecord({
-          sig,
-          ow: workerRes.ow,
-          oh: workerRes.oh,
-          mw: workerRes.mw,
-          mh: workerRes.mh,
-          mmW: workerRes.mmW,
-          mmH: workerRes.mmH,
-          overviewBlob,
-          minimapBlob,
-          maskBlob,
-          updatedAt: Date.now(),
-        });
-      }
-      return undefined;
-    });
-
-    return res;
+    // 3. Synchronous main-thread fallback whenever Worker is unavailable, fails, or decode fails
+    return buildMainThreadFallback(sig, seed, landPatches);
+  } catch {
+    return buildMainThreadFallback(sig, seed, landPatches);
   } finally {
     pendingBySig.delete(sig);
+    // Drop any unfulfilled listeners if fallback itself cannot allocate canvases (e.g. DOM-less runtime)
+    listenersBySig.delete(sig);
   }
 }
 
@@ -391,10 +473,15 @@ export const WorldOverviewCache = {
 
   prewarm(seed: number, landPatches: ReadonlyArray<LandPatchRect>): string {
     const sig = computeWorldOverviewSignature(seed, landPatches);
-    if (typeof window === 'undefined') return sig;
+    if (typeof window === 'undefined' && typeof document === 'undefined') return sig;
     if (readyBySig.has(sig) || pendingBySig.has(sig)) return sig;
-    pendingBySig.set(sig, resolveOverviewPipeline(sig, seed, landPatches));
+    const task = resolveOverviewPipeline(sig, seed, landPatches).catch(() => null);
+    pendingBySig.set(sig, task);
     return sig;
+  },
+
+  getPending(sig: string): Promise<WorldOverviewReadyResult | null> | null {
+    return pendingBySig.get(sig) ?? null;
   },
 
   getReady(sig: string): WorldOverviewReadyResult | null {
@@ -420,5 +507,11 @@ export const WorldOverviewCache = {
         if (cur.size === 0) listenersBySig.delete(sig);
       }
     };
+  },
+
+  resetForTests(): void {
+    readyBySig.clear();
+    pendingBySig.clear();
+    listenersBySig.clear();
   },
 };

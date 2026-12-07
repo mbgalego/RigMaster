@@ -57,6 +57,8 @@ const TRUNK_CELL = 256; // 4×4 sub-cells per terrain chunk for local Matter tru
 const TRUNK_SUBS_PER_CHUNK = CHUNK / TRUNK_CELL; // 4
 
 export class WorldTerrain {
+  public static readonly DEFAULT_SEED = 20260111;
+
   private scene: Phaser.Scene;
   private readonly biomeSystem: WorldBiomeSystem;
   private readonly paintedSurface: WorldPaintedSurface;
@@ -78,7 +80,7 @@ export class WorldTerrain {
   private unsubOverview: (() => void) | null = null;
   private destroyed = false;
 
-  constructor(scene: Phaser.Scene, seed = 20260111) {
+  constructor(scene: Phaser.Scene, seed = WorldTerrain.DEFAULT_SEED) {
     this.scene = scene;
     this.biomeSystem = new WorldBiomeSystem(seed);
     this.paintedSurface = new WorldPaintedSurface(CHUNK);
@@ -700,12 +702,6 @@ export class WorldTerrain {
     const ready = WorldOverviewCache.getReady(sig);
     if (ready) {
       attach(ready.overviewSource, ready.ow, ready.oh);
-      return;
-    }
-
-    if (typeof Worker === 'undefined') {
-      const img = this.chunkRenderer.ensureOverviewImage(this.lightingEnabled && this.chunks.size < 2);
-      if (img) this.overviewImg = img;
       return;
     }
 

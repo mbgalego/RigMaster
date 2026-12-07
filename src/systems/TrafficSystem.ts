@@ -120,6 +120,8 @@ interface ActiveTrafficVehicle {
   decidedJunctionId: string | null;
   activeArc: LaneConnection | null;
   arcDist: number;
+  roundaboutEntryRoadId: string | null;
+  roundaboutTraveled: number;
 
   // Traffic rules
   stopSignId: string | null;
@@ -749,7 +751,7 @@ export class TrafficSystem {
 
     for (let i = 0; i < this.graph.lanes.length; i++) {
       const lane = this.graph.lanes[i];
-      if (lane.totalLength < 110) continue;
+      if (lane.totalLength < 110 || lane.roundabout) continue;
       if (
         px < lane.minX - SPAWN_MAX_DIST ||
         px > lane.maxX + SPAWN_MAX_DIST ||
@@ -945,6 +947,8 @@ export class TrafficSystem {
       decidedJunctionId: null,
       activeArc: null,
       arcDist: 0,
+      roundaboutEntryRoadId: null,
+      roundaboutTraveled: 0,
       stopSignId: null,
       stopSignWaitTimer: 0,
       clearedStopId: null,
@@ -1347,20 +1351,43 @@ export class TrafficSystem {
     this.updateJunctionDecision(v, lane);
 
     // Turn signal preview (~185 px before turn start, including while waiting to turn left, or overtake indicator)
+    const isRoundaboutRing = Boolean(lane.roundabout);
+    const wrapFwd = (toS: number, fromS: number): number => {
+      if (!isRoundaboutRing) return toS - fromS;
+      let d = (toS - fromS) % lane.totalLength;
+      if (d < 0) d += lane.totalLength;
+      return d;
+    };
+
     if (overtakeSignal !== 'none') {
       v.turnSignal = overtakeSignal;
-    } else if (v.plannedConn && v.plannedConn.fromS - v.s < 185 && v.plannedConn.turn !== 'straight') {
+    } else if (v.plannedConn && wrapFwd(v.plannedConn.fromS, v.s) < 185 && v.plannedConn.turn !== 'straight') {
       v.turnSignal = v.plannedConn.turn;
+    } else if (isRoundaboutRing && v.roundaboutEntryRoadId) {
+      v.turnSignal = 'left';
     } else {
       v.turnSignal = 'none';
     }
 
     // Advance along current lane
     const ds = v.speed * dt;
-    v.s += ds;
+    const prevS = v.s;
+    let reachedPlannedConn = false;
+    if (v.plannedConn) {
+      if (isRoundaboutRing) {
+        const distBefore = wrapFwd(v.plannedConn.fromS, prevS);
+        reachedPlannedConn = distBefore <= ds + 0.001;
+      } else {
+        reachedPlannedConn = prevS + ds >= v.plannedConn.fromS;
+      }
+    }
+    v.s = isRoundaboutRing ? (prevS + ds) % lane.totalLength : prevS + ds;
+    if (isRoundaboutRing) {
+      v.roundaboutTraveled += ds;
+    }
 
     // Trigger Bezier turn transition when reaching plannedConn.fromS
-    if (v.plannedConn && v.s >= v.plannedConn.fromS) {
+    if (v.plannedConn && reachedPlannedConn) {
       v.activeArc = v.plannedConn;
       v.plannedConn = null;
       v.plannedJunction = null;
@@ -1376,8 +1403,14 @@ export class TrafficSystem {
       return;
     }
 
-    // Reached end of lane without a planned connection — pick from end junction or wrap smoothly
-    if (v.s >= lane.totalLength - 4) {
+    // Wrap closed roundabout rings seamlessly across totalLength -> 0 without treating seam as dead-end
+    if (isRoundaboutRing) {
+      if (prevS + ds >= lane.totalLength) {
+        v.decidedJunctionId = null;
+        v.clearedStopId = null;
+      }
+    } else if (v.s >= lane.totalLength - 4) {
+      // Reached end of open lane without a planned connection — pick from end junction or wrap smoothly
       const endJunction = lane.junctions.find((j) => j.isEndOfLane);
       const rawEndConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
       let filteredEndConns = rawEndConns.filter(
@@ -1499,11 +1532,19 @@ export class TrafficSystem {
     }
 
     if (v.arcDist >= conn.arcLength) {
+      const prevLane = this.graph.laneById.get(conn.fromLaneId);
       const nextLane = this.graph.laneById.get(conn.toLaneId);
       v.activeArc = null;
       v.state = 'cruising';
       v.turnSignal = 'none';
       if (nextLane) {
+        if (nextLane.roundabout && !prevLane?.roundabout) {
+          v.roundaboutEntryRoadId = prevLane?.roadId ?? null;
+          v.roundaboutTraveled = 0;
+        } else if (!nextLane.roundabout) {
+          v.roundaboutEntryRoadId = null;
+          v.roundaboutTraveled = 0;
+        }
         v.laneId = nextLane.id;
         v.s = conn.toS;
         v.decidedJunctionId = null;
@@ -1790,23 +1831,53 @@ export class TrafficSystem {
    * and routing urgent emergency units back to their Hospital / Police Station.
    */
   private updateJunctionDecision(v: ActiveTrafficVehicle, lane: TrafficLane): void {
+    const isRoundaboutRing = Boolean(lane.roundabout);
+    const wrapFwd = (toS: number, fromS: number): number => {
+      if (!isRoundaboutRing) return toS - fromS;
+      let d = (toS - fromS) % lane.totalLength;
+      if (d < 0) d += lane.totalLength;
+      return d;
+    };
+
     // Clear passed straight-through junction so the next junction ahead can be planned
-    if (v.plannedJunction && !v.plannedConn && v.s > v.plannedJunction.entryS + 75) {
-      v.plannedJunction = null;
-      v.plannedTurnDir = 'straight';
-      v.junctionWaitTimer = 0;
+    if (v.plannedJunction && !v.plannedConn) {
+      const passedDelta = isRoundaboutRing
+        ? wrapFwd(v.s, v.plannedJunction.entryS)
+        : v.s - v.plannedJunction.entryS;
+      if (passedDelta > 75 && (!isRoundaboutRing || passedDelta < lane.totalLength * 0.5)) {
+        v.plannedJunction = null;
+        v.plannedTurnDir = 'straight';
+        v.junctionWaitTimer = 0;
+      }
     }
 
     // If we already have an active upcoming junction decision, keep it locked!
     if (v.plannedJunction) return;
 
-    for (const j of lane.junctions) {
-      if (j.id === v.decidedJunctionId) continue;
-      const distAhead = j.entryS - v.s;
-      if (distAhead < -12) continue;
-      if (distAhead > 340) break;
+    // On closed roundabout rings, scan junctions in wraparound forward order from v.s
+    let orderedJunctions: JunctionGroup[] = lane.junctions;
+    if (isRoundaboutRing && lane.junctions.length > 1) {
+      orderedJunctions = [...lane.junctions].sort(
+        (a, b) => wrapFwd(a.entryS, v.s) - wrapFwd(b.entryS, v.s),
+      );
+    }
 
-      // 1. Urgent emergency vehicle actively returning to Hospital / Police Station
+    for (const j of orderedJunctions) {
+      if (j.id === v.decidedJunctionId) continue;
+      let distAhead: number;
+      if (isRoundaboutRing) {
+        const fwd = wrapFwd(j.entryS, v.s);
+        distAhead = fwd > lane.totalLength - 12 ? fwd - lane.totalLength : fwd;
+      } else {
+        distAhead = j.entryS - v.s;
+      }
+      if (distAhead < -12) continue;
+      if (distAhead > 340) {
+        if (!isRoundaboutRing) break;
+        continue;
+      }
+
+      // 1. Urgent emergency vehicle actively returning to Hospital / Police / Fire Station
       if (v.spec.emergencyCapable && v.emergencyActive) {
         const targetStation = this.resolveEmergencyStation(v);
         if (targetStation) {
@@ -1826,7 +1897,62 @@ export class TrafficSystem {
         }
       }
 
-      // 2. Normal patrolling police & ambulance stay within their station patrol zone
+      // 1b. Dedicated roundabout circulation & multi-exit planning (avoids unintended immediate U-turn
+      //     back onto entry road on 1st loop while forcing legal exit before completing a full lap)
+      if (isRoundaboutRing) {
+        const signFiltered = filterJunctionForSigns(j, v.spec.heavy, lane, this.graph.laneById);
+        let legalExits = signFiltered.connections.filter((c) => !c.isUTurn);
+        if (v.spec.emergencyCapable) {
+          const zoneExits = this.filterConnectionsForEmergency(v, legalExits);
+          if (zoneExits.length > 0) legalExits = zoneExits;
+        }
+
+        const otherExitsCount = lane.junctions.filter((otherJ) => {
+          if (otherJ.id === j.id) return false;
+          return otherJ.connections.some((c) => {
+            const dest = this.graph.laneById.get(c.toLaneId);
+            return (
+              dest &&
+              dest.roadId !== v.roundaboutEntryRoadId &&
+              !isConnectionForbiddenBySigns(c, this.graph.laneById, v.spec.heavy)
+            );
+          });
+        }).length;
+
+        const pickedExit = legalExits[0] ?? null;
+        if (pickedExit) {
+          const dest = this.graph.laneById.get(pickedExit.toLaneId);
+          const isBackToEntry =
+            v.roundaboutEntryRoadId !== null && dest?.roadId === v.roundaboutEntryRoadId;
+          const forcedFullLapExit = v.roundaboutTraveled >= lane.totalLength * 0.65;
+
+          // Skip exiting onto the road we just entered unless we've nearly completed a full lap or no other exits exist
+          const shouldTakeExit =
+            isBackToEntry && !forcedFullLapExit && otherExitsCount > 0
+              ? false
+              : forcedFullLapExit || otherExitsCount === 0
+                ? true
+                : Math.random() < 0.48;
+
+          if (shouldTakeExit) {
+            v.decidedJunctionId = j.id;
+            v.plannedJunction = j;
+            v.plannedTurnDir = pickedExit.turn;
+            v.plannedConn = pickedExit;
+            v.junctionWaitTimer = 0;
+            return;
+          }
+        }
+
+        v.decidedJunctionId = j.id;
+        v.plannedJunction = j;
+        v.plannedTurnDir = 'straight';
+        v.plannedConn = null;
+        v.junctionWaitTimer = 0;
+        return;
+      }
+
+      // 2. Normal patrolling police, ambulance & fire truck stay within their station patrol zone
       let evalJunction = j;
       if (v.spec.emergencyCapable && (j.connections.length > 0 || j.canContinueStraight)) {
         const signFiltered = filterJunctionForSigns(j, v.spec.heavy, lane, this.graph.laneById);
@@ -1875,7 +2001,8 @@ export class TrafficSystem {
   ) {
     const lanePose = sampleLaneAtS(lane, v.s);
     const others: JunctionOtherVehicle[] = [];
-    const maxR2 = 310 * 310;
+    const maxR = junction.roundabout ? junction.roundabout.outerR + 120 : 310;
+    const maxR2 = maxR * maxR;
 
     for (const o of this.vehicles) {
       if (o.id === v.id || o.layer !== v.layer) continue;
@@ -2076,10 +2203,29 @@ export class TrafficSystem {
     let minGap = Infinity;
     let leadSpeed = 200;
     let isPlayer = false;
+    const myLane = this.graph.laneById.get(v.laneId);
+    const onRing = Boolean(myLane?.roundabout && v.state !== 'turning_arc');
 
     // 1. Check other AI vehicles on the same layer
     for (const o of this.vehicles) {
       if (o.id === v.id || o.layer !== v.layer) continue;
+
+      // On curved roundabout rings, linear chord lateral checks miss cars curving ~45-90deg ahead;
+      // measure true circular arc distance along the same ring lane.
+      if (onRing && o.laneId === v.laneId && myLane && o.state !== 'turning_arc') {
+        let arcDist = (o.s - v.s) % myLane.totalLength;
+        if (arcDist < 0) arcDist += myLane.totalLength;
+        if (arcDist > 0 && arcDist <= 220) {
+          const arcGap = Math.max(0, arcDist - myHalfL - o.spec.length * 0.5);
+          if (arcGap < minGap) {
+            minGap = arcGap;
+            leadSpeed = Math.max(0, o.speed);
+            isPlayer = false;
+          }
+          continue;
+        }
+      }
+
       const rx = o.x - v.x;
       const ry = o.y - v.y;
       const along = rx * fwd.x + ry * fwd.y;

@@ -3,7 +3,7 @@ import { Truck, HeadlightMode, type RigidWorkMode } from '../entities/Truck';
 import { Trailer, TrailerType, isBitremLeadType } from '../entities/Trailer';
 import { Kingpin, ArticulationTelemetry } from '../physics/Kingpin';
 import { World } from '../world/World';
-import type { WorldBiome } from '../world/WorldTerrain';
+import { WorldTerrain, type WorldBiome } from '../world/WorldTerrain';
 import { WorldOverviewCache } from '../world/WorldOverviewCache';
 import { DEFAULT_WORLD_LAND_PATCHES } from '../world/worldOverviewMath';
 import { WorldObjects, RepairBay } from '../world/WorldObjects';
@@ -634,6 +634,8 @@ export class MainScene extends Phaser.Scene {
   private lastDistanceSamplePos: { x: number; y: number } | null = null;
   private bootFramesRendered: number = 0;
   private deferredSpritesStarted: boolean = false;
+  private occlusionPrewarmTimerId: number | null = null;
+  private occlusionPrewarmUsesIdle: boolean = false;
 
   constructor() {
     super({ key: 'MainScene' });
@@ -674,7 +676,7 @@ export class MainScene extends Phaser.Scene {
     this.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
 
     // Launch IndexedDB lookup / Web Worker terrain overview + minimap bake in parallel with sprite downloads
-    WorldOverviewCache.prewarm(20260111, DEFAULT_WORLD_LAND_PATCHES);
+    WorldOverviewCache.prewarm(WorldTerrain.DEFAULT_SEED, DEFAULT_WORLD_LAND_PATCHES);
 
     const activeTruckType = (() => {
       try {
@@ -900,6 +902,19 @@ export class MainScene extends Phaser.Scene {
       this.zoomListeners.clear();
       this.lastPushedTelemetrySnap = null;
       this.lastPushedZoom = Number.NaN;
+      if (this.occlusionPrewarmTimerId !== null) {
+        if (
+          this.occlusionPrewarmUsesIdle &&
+          typeof window !== 'undefined' &&
+          typeof window.cancelIdleCallback === 'function'
+        ) {
+          window.cancelIdleCallback(this.occlusionPrewarmTimerId);
+        } else {
+          clearTimeout(this.occlusionPrewarmTimerId);
+        }
+        this.occlusionPrewarmTimerId = null;
+        this.occlusionPrewarmUsesIdle = false;
+      }
       this.lightOcclusionSystem?.destroy();
       this.lightOcclusionSystem = null;
       for (const txt of this.drivingSchoolTexts.values()) {
@@ -5144,14 +5159,21 @@ export class MainScene extends Phaser.Scene {
             },
             () => {
               // Lazily pre-build the static lamp occlusion atlas once after Tier-2 finishes while idle
+              const targetWorld = this.world;
               const runPrewarm = () => {
-                if (!this.sys?.isActive() || !this.world) return;
-                this.lightOcclusionSystem?.prewarmStaticCache(this.world.objects);
+                this.occlusionPrewarmTimerId = null;
+                this.occlusionPrewarmUsesIdle = false;
+                if (!this.sys?.isActive() || !this.world || this.world !== targetWorld) return;
+                this.lightOcclusionSystem?.prewarmStaticCache(targetWorld.objects);
               };
               if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-                window.requestIdleCallback(runPrewarm, { timeout: 1500 });
+                this.occlusionPrewarmUsesIdle = true;
+                this.occlusionPrewarmTimerId = window.requestIdleCallback(runPrewarm, {
+                  timeout: 1500,
+                });
               } else {
-                setTimeout(runPrewarm, 0);
+                this.occlusionPrewarmUsesIdle = false;
+                this.occlusionPrewarmTimerId = window.setTimeout(runPrewarm, 0);
               }
             },
           );

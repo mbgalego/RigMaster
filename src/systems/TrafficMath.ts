@@ -255,6 +255,15 @@ export type JunctionControlKind =
   | 'priority_road'
   | 'uncontrolled';
 
+export interface TrafficRoundaboutZone {
+  id: string;
+  cx: number;
+  cy: number;
+  outerR: number;
+  islandR: number;
+  ringR: number;
+}
+
 export interface JunctionGroup {
   id: string;
   isEndOfLane: boolean;
@@ -277,6 +286,8 @@ export interface JunctionGroup {
   keepRight?: boolean;
   /** Station s where a yielding vehicle waits before entering the conflict zone. */
   yieldLineS: number;
+  /** Associated roundabout geometry when entering a generated roundabout ring. */
+  roundabout?: TrafficRoundaboutZone;
   /** All legal turn/continuation connections departing from this junction. */
   connections: LaneConnection[];
 }
@@ -296,6 +307,8 @@ export interface TrafficLane {
   connections: LaneConnection[];
   /** Grouped intersection decision points (mid-road crossroads + end-of-lane junctions) sorted by entryS. */
   junctions: JunctionGroup[];
+  /** Present when this lane forms the closed counter-clockwise circulating ring of a roundabout. */
+  roundabout?: TrafficRoundaboutZone;
   /** Axis-aligned bounding box for fast spatial queries. */
   minX: number;
   minY: number;
@@ -579,6 +592,7 @@ export function projectPointOntoLane(
 ): { s: number; dist: number; x: number; y: number; tx: number; ty: number; angle: number } {
   const pts = lane.points;
   let bestDistSq = Infinity;
+  let bestSegIdx = Infinity;
   let bestS = 0;
   let bestX = pts[0]?.x ?? 0;
   let bestY = pts[0]?.y ?? 0;
@@ -597,8 +611,9 @@ export function projectPointOntoLane(
       const qx = a.x + abx * t;
       const qy = a.y + aby * t;
       const d2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
-      if (d2 < bestDistSq) {
+      if (d2 < bestDistSq || (d2 === bestDistSq && i < bestSegIdx)) {
         bestDistSq = d2;
+        bestSegIdx = i;
         bestS = a.s + (b.s - a.s) * t;
         bestX = qx;
         bestY = qy;
@@ -613,8 +628,7 @@ export function projectPointOntoLane(
   if (!blocks) {
     evalSegRange(0, pts.length - 1);
   } else {
-    // Seed bestDistSq from block endpoints so far blocks cull on first pass
-    const firstBlock = blocks[0];
+    // Seed bestDistSq from nearest block midpoint so far blocks cull cleanly while breaking exact ties by ascending segment index
     let bestSeedIdx = 0;
     let bestSeedD2 = Infinity;
     for (let bi = 0; bi < blocks.length; bi++) {
@@ -637,8 +651,6 @@ export function projectPointOntoLane(
       if (dx * dx + dy * dy > bestDistSq) continue;
       evalSegRange(b.start, b.end);
     }
-    // Guarantee deterministic tie-breaking behavior matches first-block if unused
-    void firstBlock;
   }
 
   return {
@@ -718,19 +730,139 @@ export function buildTrafficLaneGraph(
   const mergedEndLanes = new Set<string>();
   const taperedStartLanes = new Set<string>();
 
-  // 1. Build directed right-hand lanes for each road
+  // 1a. Extract roundabout zones upfront (standalone + compound parts) so roads intersecting a
+  //     roundabout clip outside the island perimeter and connect tangentially to a CCW circular ring lane.
+  const roundaboutZones: TrafficRoundaboutZone[] = [];
+  const pushRoundaboutObj = (id: string, x: number, y: number, w: number, h: number) => {
+    const outerR = Math.min(w, h) * 0.5;
+    if (outerR < 65) return;
+    const islandR = outerR * 0.5;
+    const ringR = Math.max(islandR + 24, (islandR + outerR) * 0.5);
+    roundaboutZones.push({ id, cx: x, cy: y, outerR, islandR, ringR });
+  };
+  for (const o of worldObjects) {
+    if (o.type === 'roundabout') {
+      pushRoundaboutObj(o.id, o.x, o.y, o.w, o.h);
+    } else if (o.type === 'compound' && Array.isArray(o.params?.parts)) {
+      const cos = Math.cos(o.angle || 0);
+      const sin = Math.sin(o.angle || 0);
+      const parts = o.params.parts as Array<{ type?: string; x?: number; y?: number; w?: number; h?: number }>;
+      for (let pi = 0; pi < parts.length; pi++) {
+        const p = parts[pi];
+        if (p?.type !== 'roundabout') continue;
+        const px = Number(p.x) || 0;
+        const py = Number(p.y) || 0;
+        pushRoundaboutObj(
+          `${o.id}_p${pi}`,
+          o.x + px * cos - py * sin,
+          o.y + px * sin + py * cos,
+          Number(p.w) || 0,
+          Number(p.h) || 0,
+        );
+      }
+    }
+  }
+
+  const clipPolylineOutsideRoundabouts = (
+    pts: ReadonlyArray<{ x: number; y: number; w: number }>,
+    hitRbs: ReadonlyArray<TrafficRoundaboutZone>,
+  ): Array<Array<{ x: number; y: number; w: number }>> => {
+    if (hitRbs.length === 0 || pts.length < 2) return [[...pts]];
+
+    const insideAny = (x: number, y: number): boolean => {
+      for (const rb of hitRbs) {
+        const clipR = rb.outerR + 4;
+        if (distSq(x, y, rb.cx, rb.cy) < clipR * clipR) return true;
+      }
+      return false;
+    };
+
+    const spans: Array<Array<{ x: number; y: number; w: number }>> = [];
+    let current: Array<{ x: number; y: number; w: number }> = [];
+
+    const pushPt = (pt: { x: number; y: number; w: number }) => {
+      const prev = current[current.length - 1];
+      if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 0.5) {
+        current.push(pt);
+      }
+    };
+    const flushSpan = () => {
+      if (current.length >= 2) {
+        let len = 0;
+        for (let k = 1; k < current.length; k++) {
+          len += Math.hypot(current[k].x - current[k - 1].x, current[k].y - current[k - 1].y);
+        }
+        if (len >= 28) spans.push(current);
+      }
+      current = [];
+    };
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const segLenSq = dx * dx + dy * dy;
+      if (segLenSq < 1e-6) continue;
+
+      const cuts: number[] = [0, 1];
+      for (const rb of hitRbs) {
+        const clipR = rb.outerR + 4;
+        const fx = a.x - rb.cx;
+        const fy = a.y - rb.cy;
+        const B = 2 * (fx * dx + fy * dy);
+        const C = fx * fx + fy * fy - clipR * clipR;
+        const disc = B * B - 4 * segLenSq * C;
+        if (disc > 0) {
+          const sq = Math.sqrt(disc);
+          const t1 = (-B - sq) / (2 * segLenSq);
+          const t2 = (-B + sq) / (2 * segLenSq);
+          if (t1 > 0.001 && t1 < 0.999) cuts.push(t1);
+          if (t2 > 0.001 && t2 < 0.999) cuts.push(t2);
+        }
+      }
+      cuts.sort((u, v) => u - v);
+
+      for (let ci = 0; ci < cuts.length - 1; ci++) {
+        const t0 = cuts[ci];
+        const t1 = cuts[ci + 1];
+        if (t1 - t0 < 1e-4) continue;
+        const tm = (t0 + t1) * 0.5;
+        const mx = a.x + dx * tm;
+        const my = a.y + dy * tm;
+        if (insideAny(mx, my)) {
+          flushSpan();
+        } else {
+          pushPt({
+            x: a.x + dx * t0,
+            y: a.y + dy * t0,
+            w: a.w + (b.w - a.w) * t0,
+          });
+          pushPt({
+            x: a.x + dx * t1,
+            y: a.y + dy * t1,
+            w: a.w + (b.w - a.w) * t1,
+          });
+        }
+      }
+    }
+    flushSpan();
+    return spans;
+  };
+
+  // 1. Build directed right-hand lanes for each road (clipping ground roads around roundabouts)
   for (const road of roads) {
-    const center = sampleRoadCenterline(road, roads);
-    if (center.length < 2) continue;
+    const rawCenter = sampleRoadCenterline(road, roads);
+    if (rawCenter.length < 2) continue;
 
     const layer: 0 | 1 = road.layer === 1 ? 1 : 0;
-    const avgW = center.reduce((acc, p) => acc + p.w, 0) / center.length;
+    const avgW = rawCenter.reduce((acc, p) => acc + p.w, 0) / rawCenter.length;
     const speedLimitPxS = defaultRoadSpeedLimit(road, avgW);
     const lanesPerDir = road.lanesPerDir ?? 1;
     const isMultiHighway =
       lanesPerDir >= 2 && road.surface !== 'dirt' && road.surface !== 'desert_sand';
     const nominalFullW = Math.max(
-      center.reduce((m, p) => (p.w > m ? p.w : m), 0),
+      rawCenter.reduce((m, p) => (p.w > m ? p.w : m), 0),
       road.oneWay ? (lanesPerDir === 3 ? 208 : 144) : (lanesPerDir === 3 ? 336 : 240),
     );
     const INNER = 6;
@@ -740,6 +872,16 @@ export function buildTrafficLaneGraph(
       : Math.max(14, (nominalFullW * 0.5 - EDGE - INNER) / lanesPerDir);
     const usableW = (w: number) => Math.max(0, road.oneWay ? w - 2 * EDGE : w * 0.5 - EDGE - INNER);
     const dirs: Array<1 | -1> = road.oneWay ? [1] : [1, -1];
+
+    const hitRbs =
+      layer === 0 && roundaboutZones.length > 0
+        ? roundaboutZones.filter((rb) => {
+            const clipR = rb.outerR + 4;
+            return rawCenter.some((p) => distSq(p.x, p.y, rb.cx, rb.cy) < clipR * clipR);
+          })
+        : [];
+    const centerSpans =
+      hitRbs.length > 0 ? clipPolylineOutsideRoundabouts(rawCenter, hitRbs) : [rawCenter];
 
     const computeOffset = (w: number, laneIdx: number): number => {
       if (!isMultiHighway || lanesPerDir === 1) {
@@ -765,215 +907,412 @@ export function buildTrafficLaneGraph(
       return INNER + (laneIdx + 0.5) * laneW;
     };
 
-    const buildSpanLane = (
-      ordered: Array<{ x: number; y: number; w: number }>,
-      dir: 1 | -1,
-      laneIdx: number,
-      iStart: number,
-      iEnd: number,
-      spanSuffix: string,
-    ): { lane: TrafficLane; idxToS: Map<number, number> } | null => {
-      const lanePts: LanePoint[] = [];
-      const idxToS = new Map<number, number>();
-      let cumS = 0;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
+    const minSingleLaneLen = hitRbs.length > 0 ? 28 : 40;
 
-      for (let i = iStart; i <= iEnd; i++) {
-        const prev = ordered[Math.max(0, i - 1)];
-        const curr = ordered[i];
-        const next = ordered[Math.min(ordered.length - 1, i + 1)];
-        let dx = next.x - prev.x;
-        let dy = next.y - prev.y;
-        const len = Math.hypot(dx, dy) || 1;
-        dx /= len;
-        dy /= len;
+    for (let centerIdx = 0; centerIdx < centerSpans.length; centerIdx++) {
+      const center = centerSpans[centerIdx];
+      const rbSpanTag = centerIdx === 0 ? '' : `_rb${centerIdx}`;
 
-        // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
-        const rx = -dy;
-        const ry = dx;
-        const laneOff = computeOffset(curr.w, laneIdx);
-        const lx = curr.x + rx * laneOff;
-        const ly = curr.y + ry * laneOff;
+      const buildSpanLane = (
+        ordered: Array<{ x: number; y: number; w: number }>,
+        dir: 1 | -1,
+        laneIdx: number,
+        iStart: number,
+        iEnd: number,
+        spanSuffix: string,
+      ): { lane: TrafficLane; idxToS: Map<number, number> } | null => {
+        const lanePts: LanePoint[] = [];
+        const idxToS = new Map<number, number>();
+        let cumS = 0;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
 
-        if (lanePts.length > 0) {
-          const prevPt = lanePts[lanePts.length - 1];
-          cumS += Math.hypot(lx - prevPt.x, ly - prevPt.y);
+        for (let i = iStart; i <= iEnd; i++) {
+          const prev = ordered[Math.max(0, i - 1)];
+          const curr = ordered[i];
+          const next = ordered[Math.min(ordered.length - 1, i + 1)];
+          let dx = next.x - prev.x;
+          let dy = next.y - prev.y;
+          const len = Math.hypot(dx, dy) || 1;
+          dx /= len;
+          dy /= len;
+
+          // Right-hand side normal in screen coordinates (+Y down): (-dy, dx)
+          const rx = -dy;
+          const ry = dx;
+          const laneOff = computeOffset(curr.w, laneIdx);
+          const lx = curr.x + rx * laneOff;
+          const ly = curr.y + ry * laneOff;
+
+          if (lanePts.length > 0) {
+            const prevPt = lanePts[lanePts.length - 1];
+            cumS += Math.hypot(lx - prevPt.x, ly - prevPt.y);
+          }
+          if (lx < minX) minX = lx;
+          if (ly < minY) minY = ly;
+          if (lx > maxX) maxX = lx;
+          if (ly > maxY) maxY = ly;
+
+          idxToS.set(i, cumS);
+          lanePts.push({
+            x: lx,
+            y: ly,
+            s: cumS,
+            tx: dx,
+            ty: dy,
+            angle: tangentToVehicleAngle(dx, dy),
+            w: curr.w,
+          });
         }
-        if (lx < minX) minX = lx;
-        if (ly < minY) minY = ly;
-        if (lx > maxX) maxX = lx;
-        if (ly > maxY) maxY = ly;
 
-        idxToS.set(i, cumS);
-        lanePts.push({
-          x: lx,
-          y: ly,
-          s: cumS,
-          tx: dx,
-          ty: dy,
-          angle: tangentToVehicleAngle(dx, dy),
-          w: curr.w,
-        });
-      }
+        if (cumS < (laneIdx > 0 ? 50 : minSingleLaneLen) || lanePts.length < 2) return null;
 
-      if (cumS < (laneIdx > 0 ? 50 : 40) || lanePts.length < 2) return null;
+        // Recompute clean forward tangents from the offset polyline itself
+        for (let i = 0; i < lanePts.length; i++) {
+          const a = lanePts[Math.max(0, i - 1)];
+          const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
+          const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          lanePts[i].tx = (b.x - a.x) / d;
+          lanePts[i].ty = (b.y - a.y) / d;
+          lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
+        }
 
-      // Recompute clean forward tangents from the offset polyline itself
-      for (let i = 0; i < lanePts.length; i++) {
-        const a = lanePts[Math.max(0, i - 1)];
-        const b = lanePts[Math.min(lanePts.length - 1, i + 1)];
-        const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-        lanePts[i].tx = (b.x - a.x) / d;
-        lanePts[i].ty = (b.y - a.y) / d;
-        lanePts[i].angle = tangentToVehicleAngle(lanePts[i].tx, lanePts[i].ty);
-      }
-
-      const laneSpeed = Math.round(speedLimitPxS * (1 - laneIdx * 0.08));
-      const lane: TrafficLane = {
-        id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}${laneIdx === 0 ? '' : `_L${laneIdx}`}${spanSuffix}`,
-        roadId: road.id,
-        dir,
-        layer,
-        oneWay: !!road.oneWay,
-        surface: road.surface,
-        speedLimitPxS: laneSpeed,
-        points: lanePts,
-        totalLength: cumS,
-        controls: [],
-        connections: [],
-        junctions: [],
-        minX,
-        minY,
-        maxX,
-        maxY,
+        const laneSpeed = Math.round(speedLimitPxS * (1 - laneIdx * 0.08));
+        const lane: TrafficLane = {
+          id: `${road.id}:${dir > 0 ? 'fwd' : 'rev'}${laneIdx === 0 ? '' : `_L${laneIdx}`}${rbSpanTag}${spanSuffix}`,
+          roadId: road.id,
+          dir,
+          layer,
+          oneWay: !!road.oneWay,
+          surface: road.surface,
+          speedLimitPxS: laneSpeed,
+          points: lanePts,
+          totalLength: cumS,
+          controls: [],
+          connections: [],
+          junctions: [],
+          minX,
+          minY,
+          maxX,
+          maxY,
+        };
+        return { lane, idxToS };
       };
-      return { lane, idxToS };
-    };
 
-    for (const dir of dirs) {
-      const ordered = dir === 1 ? center : [...center].reverse();
-      type BuiltSpan = {
-        lane: TrafficLane;
-        idxToS: Map<number, number>;
-        iStart: number;
-        iEnd: number;
-      };
-      const spansByIdx: BuiltSpan[][] = Array.from({ length: lanesPerDir }, () => []);
+      for (const dir of dirs) {
+        const ordered = dir === 1 ? center : [...center].reverse();
+        type BuiltSpan = {
+          lane: TrafficLane;
+          idxToS: Map<number, number>;
+          iStart: number;
+          iEnd: number;
+        };
+        const spansByIdx: BuiltSpan[][] = Array.from({ length: lanesPerDir }, () => []);
 
-      for (let laneIdx = 0; laneIdx < lanesPerDir; laneIdx++) {
-        if (!isMultiHighway || laneIdx === 0) {
-          const built = buildSpanLane(ordered, dir, laneIdx, 0, ordered.length - 1, '');
-          if (built) {
+        for (let laneIdx = 0; laneIdx < lanesPerDir; laneIdx++) {
+          if (!isMultiHighway || laneIdx === 0) {
+            const built = buildSpanLane(ordered, dir, laneIdx, 0, ordered.length - 1, '');
+            if (built) {
+              lanes.push(built.lane);
+              laneById.set(built.lane.id, built.lane);
+              spansByIdx[laneIdx].push({
+                ...built,
+                iStart: 0,
+                iEnd: ordered.length - 1,
+              });
+            }
+            continue;
+          }
+
+          // Auxiliary lanes (L1, L2): exist only across widened carriageway spans
+          const minUsable = (laneIdx + 0.8) * laneW;
+          const activeSpans: Array<{ iStart: number; iEnd: number }> = [];
+          let runStart = -1;
+          for (let i = 0; i < ordered.length; i++) {
+            const active = usableW(ordered[i].w) >= minUsable;
+            if (active && runStart === -1) {
+              runStart = i;
+            } else if (!active && runStart !== -1) {
+              if (i - 1 - runStart >= 1) {
+                activeSpans.push({ iStart: runStart, iEnd: i - 1 });
+              }
+              runStart = -1;
+            }
+          }
+          if (runStart !== -1 && ordered.length - 1 - runStart >= 1) {
+            activeSpans.push({ iStart: runStart, iEnd: ordered.length - 1 });
+          }
+
+          activeSpans.forEach((sp, sIdx) => {
+            const suffix = sIdx === 0 ? '' : `_s${sIdx}`;
+            const built = buildSpanLane(ordered, dir, laneIdx, sp.iStart, sp.iEnd, suffix);
+            if (!built) return;
             lanes.push(built.lane);
             laneById.set(built.lane.id, built.lane);
             spansByIdx[laneIdx].push({
               ...built,
-              iStart: 0,
-              iEnd: ordered.length - 1,
+              iStart: sp.iStart,
+              iEnd: sp.iEnd,
             });
-          }
-          continue;
-        }
-
-        // Auxiliary lanes (L1, L2): exist only across widened carriageway spans
-        const minUsable = (laneIdx + 0.8) * laneW;
-        const activeSpans: Array<{ iStart: number; iEnd: number }> = [];
-        let runStart = -1;
-        for (let i = 0; i < ordered.length; i++) {
-          const active = usableW(ordered[i].w) >= minUsable;
-          if (active && runStart === -1) {
-            runStart = i;
-          } else if (!active && runStart !== -1) {
-            if (i - 1 - runStart >= 1) {
-              activeSpans.push({ iStart: runStart, iEnd: i - 1 });
-            }
-            runStart = -1;
-          }
-        }
-        if (runStart !== -1 && ordered.length - 1 - runStart >= 1) {
-          activeSpans.push({ iStart: runStart, iEnd: ordered.length - 1 });
-        }
-
-        activeSpans.forEach((sp, sIdx) => {
-          const suffix = sIdx === 0 ? '' : `_s${sIdx}`;
-          const built = buildSpanLane(ordered, dir, laneIdx, sp.iStart, sp.iEnd, suffix);
-          if (!built) return;
-          lanes.push(built.lane);
-          laneById.set(built.lane.id, built.lane);
-          spansByIdx[laneIdx].push({
-            ...built,
-            iStart: sp.iStart,
-            iEnd: sp.iEnd,
           });
-        });
-      }
+        }
 
-      // Connect auxiliary highway lanes to their adjacent parent lane at converge/diverge tapers
-      if (isMultiHighway) {
-        for (let laneIdx = 1; laneIdx < lanesPerDir; laneIdx++) {
-          const parents = spansByIdx[laneIdx - 1];
-          for (const sub of spansByIdx[laneIdx]) {
-            const parent =
-              parents.find((p) => p.iStart <= sub.iStart && p.iEnd >= sub.iStart) ??
-              parents.find((p) => p.iStart <= sub.iEnd && p.iEnd >= sub.iEnd) ??
-              parents[0];
-            if (!parent) continue;
+        // Connect auxiliary highway lanes to their adjacent parent lane at converge/diverge tapers
+        if (isMultiHighway) {
+          for (let laneIdx = 1; laneIdx < lanesPerDir; laneIdx++) {
+            const parents = spansByIdx[laneIdx - 1];
+            for (const sub of spansByIdx[laneIdx]) {
+              const parent =
+                parents.find((p) => p.iStart <= sub.iStart && p.iEnd >= sub.iStart) ??
+                parents.find((p) => p.iStart <= sub.iEnd && p.iEnd >= sub.iEnd) ??
+                parents[0];
+              if (!parent) continue;
 
-            let divergeToS = 0;
-            if (sub.iStart > 0) {
-              taperedStartLanes.add(sub.lane.id);
-              const parentJoinS = parent.idxToS.get(sub.iStart);
-              if (parentJoinS !== undefined) {
-                const fromS = Math.max(10, parentJoinS - 65);
-                const toS = Math.min(sub.lane.totalLength * 0.35, 42);
-                divergeToS = toS;
-                const pFrom = sampleLaneAtS(parent.lane, fromS);
-                const pTo = sampleLaneAtS(sub.lane, toS);
-                const pivotX = (pFrom.x + pTo.x) * 0.5;
-                const pivotY = (pFrom.y + pTo.y) * 0.5;
-                const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
-                parent.lane.connections.push({
-                  fromLaneId: parent.lane.id,
-                  fromS,
-                  toLaneId: sub.lane.id,
-                  toS,
-                  turn: 'straight',
-                  arc,
-                  arcLength: length,
-                  isMidRoad: true,
-                });
+              let divergeToS = 0;
+              if (sub.iStart > 0) {
+                taperedStartLanes.add(sub.lane.id);
+                const parentJoinS = parent.idxToS.get(sub.iStart);
+                if (parentJoinS !== undefined) {
+                  const fromS = Math.max(10, parentJoinS - 65);
+                  const toS = Math.min(sub.lane.totalLength * 0.35, 42);
+                  divergeToS = toS;
+                  const pFrom = sampleLaneAtS(parent.lane, fromS);
+                  const pTo = sampleLaneAtS(sub.lane, toS);
+                  const pivotX = (pFrom.x + pTo.x) * 0.5;
+                  const pivotY = (pFrom.y + pTo.y) * 0.5;
+                  const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+                  parent.lane.connections.push({
+                    fromLaneId: parent.lane.id,
+                    fromS,
+                    toLaneId: sub.lane.id,
+                    toS,
+                    turn: 'straight',
+                    arc,
+                    arcLength: length,
+                    isMidRoad: true,
+                  });
+                }
               }
-            }
 
-            if (sub.iEnd < ordered.length - 1) {
-              mergedEndLanes.add(sub.lane.id);
-              const parentDropS = parent.idxToS.get(sub.iEnd);
-              if (parentDropS !== undefined) {
-                const fromS = Math.max(divergeToS + 6, sub.lane.totalLength - 32);
-                const toS = Math.min(parent.lane.totalLength - 15, parentDropS + 65);
-                const pFrom = sampleLaneAtS(sub.lane, fromS);
-                const pTo = sampleLaneAtS(parent.lane, toS);
-                const pivotX = (pFrom.x + pTo.x) * 0.5;
-                const pivotY = (pFrom.y + pTo.y) * 0.5;
-                const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
-                sub.lane.connections.push({
-                  fromLaneId: sub.lane.id,
-                  fromS,
-                  toLaneId: parent.lane.id,
-                  toS,
-                  turn: 'straight',
-                  arc,
-                  arcLength: length,
-                  isMidRoad: false,
-                });
+              if (sub.iEnd < ordered.length - 1) {
+                mergedEndLanes.add(sub.lane.id);
+                const parentDropS = parent.idxToS.get(sub.iEnd);
+                if (parentDropS !== undefined) {
+                  const fromS = Math.max(divergeToS + 6, sub.lane.totalLength - 32);
+                  const toS = Math.min(parent.lane.totalLength - 15, parentDropS + 65);
+                  const pFrom = sampleLaneAtS(sub.lane, fromS);
+                  const pTo = sampleLaneAtS(parent.lane, toS);
+                  const pivotX = (pFrom.x + pTo.x) * 0.5;
+                  const pivotY = (pFrom.y + pTo.y) * 0.5;
+                  const { arc, length } = buildQuadraticArc(pFrom.x, pFrom.y, pivotX, pivotY, pTo.x, pTo.y, 8);
+                  sub.lane.connections.push({
+                    fromLaneId: sub.lane.id,
+                    fromS,
+                    toLaneId: parent.lane.id,
+                    toS,
+                    turn: 'straight',
+                    arc,
+                    arcLength: length,
+                    isMidRoad: false,
+                  });
+                }
               }
             }
           }
         }
       }
+    }
+  }
+
+  // 1b. Build closed CCW circular lane rings for roundabouts and wire approach/exit arms tangentially
+  const pushPivotOutFromCenter = (
+    px: number,
+    py: number,
+    rb: TrafficRoundaboutZone,
+    minR: number,
+  ): { x: number; y: number } => {
+    const dx = px - rb.cx;
+    const dy = py - rb.cy;
+    const d = Math.hypot(dx, dy);
+    if (d >= minR) return { x: px, y: py };
+    if (d < 1e-3) return { x: rb.cx + minR, y: rb.cy };
+    return { x: rb.cx + (dx / d) * minR, y: rb.cy + (dy / d) * minR };
+  };
+
+  for (const rb of roundaboutZones) {
+    const attachR = rb.outerR + 68;
+    const attachR2 = attachR * attachR;
+    const approachLanes: TrafficLane[] = [];
+    const exitLanes: TrafficLane[] = [];
+    const armAngles: number[] = [];
+
+    for (const lane of lanes) {
+      if (lane.layer !== 0 || lane.roundabout) continue;
+      const startPt = lane.points[0];
+      const endPt = lane.points[lane.points.length - 1];
+      if (distSq(endPt.x, endPt.y, rb.cx, rb.cy) <= attachR2) {
+        approachLanes.push(lane);
+        armAngles.push(Math.atan2(endPt.y - rb.cy, endPt.x - rb.cx));
+      }
+      if (distSq(startPt.x, startPt.y, rb.cx, rb.cy) <= attachR2) {
+        exitLanes.push(lane);
+        armAngles.push(Math.atan2(startPt.y - rb.cy, startPt.x - rb.cx));
+      }
+    }
+
+    if (approachLanes.length === 0 && exitLanes.length === 0) continue;
+
+    // Place seam theta0 in the middle of the largest angular gap between connected arms
+    let theta0 = -Math.PI * 0.25;
+    if (armAngles.length >= 2) {
+      const sortedA = [...armAngles].sort((a, b) => a - b);
+      let maxGap = -1;
+      for (let gi = 0; gi < sortedA.length; gi++) {
+        const a0 = sortedA[gi];
+        const a1 = gi + 1 < sortedA.length ? sortedA[gi + 1] : sortedA[0] + Math.PI * 2;
+        const gap = a1 - a0;
+        if (gap > maxGap) {
+          maxGap = gap;
+          theta0 = a0 + gap * 0.5;
+        }
+      }
+    } else if (armAngles.length === 1) {
+      theta0 = armAngles[0] + Math.PI;
+    }
+
+    // Build 48-segment CCW ring (anti-horário on screen: North -> West -> South -> East -> North)
+    const RING_SEGS = 48;
+    const ringPts: LanePoint[] = [];
+    const circumference = Math.PI * 2 * rb.ringR;
+    const ringTrackW = Math.max(46, (rb.outerR - rb.islandR) * 0.92);
+    for (let k = 0; k <= RING_SEGS; k++) {
+      const frac = k / RING_SEGS;
+      const theta = theta0 - frac * Math.PI * 2;
+      const x = rb.cx + Math.cos(theta) * rb.ringR;
+      const y = rb.cy + Math.sin(theta) * rb.ringR;
+      const tx = Math.sin(theta);
+      const ty = -Math.cos(theta);
+      ringPts.push({
+        x,
+        y,
+        s: frac * circumference,
+        tx,
+        ty,
+        angle: tangentToVehicleAngle(tx, ty),
+        w: ringTrackW,
+      });
+    }
+
+    const ringLane: TrafficLane = {
+      id: `__roundabout_${rb.id}`,
+      roadId: `__rb_${rb.id}`,
+      dir: 1,
+      layer: 0,
+      oneWay: true,
+      surface: 'asphalt',
+      speedLimitPxS: 68,
+      points: ringPts,
+      totalLength: circumference,
+      controls: [],
+      connections: [],
+      junctions: [],
+      roundabout: rb,
+      minX: rb.cx - rb.ringR - 12,
+      minY: rb.cy - rb.ringR - 12,
+      maxX: rb.cx + rb.ringR + 12,
+      maxY: rb.cy + rb.ringR + 12,
+    };
+    lanes.push(ringLane);
+    laneById.set(ringLane.id, ringLane);
+    mergedEndLanes.add(ringLane.id);
+
+    const thetaToRingS = (theta: number): number => {
+      const cwDist = (((theta0 - theta) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      return clamp((cwDist / (Math.PI * 2)) * circumference, 1, circumference - 1);
+    };
+
+    for (const appLane of approachLanes) {
+      mergedEndLanes.add(appLane.id);
+      const endPt = appLane.points[appLane.points.length - 1];
+      const entryTheta = Math.atan2(endPt.y - rb.cy, endPt.x - rb.cx);
+      const fromS = Math.max(0, appLane.totalLength - 18);
+      const pFrom = sampleLaneAtS(appLane, fromS);
+
+      const mergeTheta = entryTheta - 0.34;
+      const toS = thetaToRingS(mergeTheta);
+      const pTo = sampleLaneAtS(ringLane, toS);
+
+      const rawPivotX = (pFrom.x + pTo.x) * 0.5;
+      const rawPivotY = (pFrom.y + pTo.y) * 0.5;
+      const safePivot = pushPivotOutFromCenter(rawPivotX, rawPivotY, rb, rb.ringR + 12);
+      const { arc, length } = buildQuadraticArc(
+        pFrom.x,
+        pFrom.y,
+        safePivot.x,
+        safePivot.y,
+        pTo.x,
+        pTo.y,
+        10,
+      );
+
+      appLane.connections.push({
+        fromLaneId: appLane.id,
+        fromS,
+        toLaneId: ringLane.id,
+        toS,
+        turn: 'right',
+        arc,
+        arcLength: length,
+        isMidRoad: false,
+      });
+
+      const yieldS = Math.max(2, fromS - 18);
+      const yieldPose = sampleLaneAtS(appLane, yieldS);
+      appLane.controls.push({
+        id: `__rb_yield:${rb.id}:${appLane.id}`,
+        kind: 'roundabout',
+        s: yieldS,
+        x: yieldPose.x,
+        y: yieldPose.y,
+        zoneLength: 55,
+        speedLimitPxS: 68,
+      });
+    }
+
+    for (const exitLane of exitLanes) {
+      const startPt = exitLane.points[0];
+      const exitTheta = Math.atan2(startPt.y - rb.cy, startPt.x - rb.cx);
+      const departTheta = exitTheta + 0.34;
+      const fromS = thetaToRingS(departTheta);
+      const toS = Math.min(exitLane.totalLength * 0.45, 22);
+      const pFrom = sampleLaneAtS(ringLane, fromS);
+      const pTo = sampleLaneAtS(exitLane, toS);
+
+      const rawPivotX = (pFrom.x + pTo.x) * 0.5;
+      const rawPivotY = (pFrom.y + pTo.y) * 0.5;
+      const safePivot = pushPivotOutFromCenter(rawPivotX, rawPivotY, rb, rb.ringR + 12);
+      const { arc, length } = buildQuadraticArc(
+        pFrom.x,
+        pFrom.y,
+        safePivot.x,
+        safePivot.y,
+        pTo.x,
+        pTo.y,
+        10,
+      );
+
+      ringLane.connections.push({
+        fromLaneId: ringLane.id,
+        fromS,
+        toLaneId: exitLane.id,
+        toS,
+        turn: 'right',
+        arc,
+        arcLength: length,
+        isMidRoad: true,
+      });
     }
   }
 
@@ -1067,7 +1406,7 @@ export function buildTrafficLaneGraph(
 
     for (let k = 0; k < candidates.length; k++) {
       const laneB = lanes[candidates[k]];
-      if (laneA.id === laneB.id) continue;
+      if (laneA.id === laneB.id || laneB.roundabout) continue;
       // Avoid immediate U-turn onto opposite lane of same road unless nothing else exists (handled below)
       if (laneA.roadId === laneB.roadId) continue;
 
@@ -1242,6 +1581,7 @@ export function buildTrafficLaneGraph(
       const j = candidates[k];
       if (j <= i) continue;
       const laneB = lanes[j];
+      if (laneA.roundabout || laneB.roundabout) continue;
       if (laneA.layer !== laneB.layer || laneA.roadId === laneB.roadId) continue;
       if (
         laneA.maxX < laneB.minX - 60 ||
@@ -1478,7 +1818,7 @@ export function buildTrafficLaneGraph(
       const candidates = queryLaneIndicesBox(o.x - 140, o.y - 140, o.x + 140, o.y + 140);
       for (let k = 0; k < candidates.length; k++) {
         const lane = lanes[candidates[k]];
-        if (lane.layer !== 0) continue;
+        if (lane.layer !== 0 || lane.roundabout) continue;
         if (
           o.x < lane.minX - 140 ||
           o.x > lane.maxX + 140 ||
@@ -1645,31 +1985,35 @@ export function buildTrafficLaneGraph(
     } else if (o.type === 'roundabout') {
       const r = Math.max(o.w, o.h) * 0.5 + 36;
       pushIntersectionHint(o.x, o.y, r + 40, 0);
-      const pad = r + 60;
-      const candidates = queryLaneIndicesBox(o.x - pad, o.y - pad, o.x + pad, o.y + pad);
-      for (let k = 0; k < candidates.length; k++) {
-        const lane = lanes[candidates[k]];
-        if (lane.layer !== 0) continue;
-        if (
-          o.x < lane.minX - pad ||
-          o.x > lane.maxX + pad ||
-          o.y < lane.minY - pad ||
-          o.y > lane.maxY + pad
-        ) {
-          continue;
+      // Roads overlapping a generated roundabout ring already received perimeter yield controls in Step 1b;
+      // only attach fallback roundabout controls when no dedicated ring lane exists for this object.
+      if (!laneById.has(`__roundabout_${o.id}`)) {
+        const pad = r + 60;
+        const candidates = queryLaneIndicesBox(o.x - pad, o.y - pad, o.x + pad, o.y + pad);
+        for (let k = 0; k < candidates.length; k++) {
+          const lane = lanes[candidates[k]];
+          if (lane.layer !== 0 || lane.roundabout) continue;
+          if (
+            o.x < lane.minX - pad ||
+            o.x > lane.maxX + pad ||
+            o.y < lane.minY - pad ||
+            o.y > lane.maxY + pad
+          ) {
+            continue;
+          }
+          const proj = projectPointOntoLane(lane, o.x, o.y);
+          if (proj.dist > r + 48) continue;
+          const pt = sampleLaneAtS(lane, proj.s);
+          lane.controls.push({
+            id: `${o.id}:${lane.id}`,
+            kind: 'roundabout',
+            s: Math.max(0, proj.s - r * 0.7),
+            x: pt.x,
+            y: pt.y,
+            zoneLength: r * 1.6,
+            speedLimitPxS: 74,
+          });
         }
-        const proj = projectPointOntoLane(lane, o.x, o.y);
-        if (proj.dist > r + 48) continue;
-        const pt = sampleLaneAtS(lane, proj.s);
-        lane.controls.push({
-          id: `${o.id}:${lane.id}`,
-          kind: 'roundabout',
-          s: Math.max(0, proj.s - r * 0.7),
-          x: pt.x,
-          y: pt.y,
-          zoneLength: r * 1.6,
-          speedLimitPxS: 74,
-        });
       }
     }
   }
@@ -1742,8 +2086,24 @@ export function buildTrafficLaneGraph(
         }
       }
 
+      let roundabout: TrafficRoundaboutZone | undefined;
+      for (const c of conns) {
+        const destRing = laneById.get(c.toLaneId)?.roundabout;
+        if (destRing) {
+          roundabout = destRing;
+          centerX = destRing.cx;
+          centerY = destRing.cy;
+          radius = Math.max(radius, destRing.outerR + 24);
+          break;
+        }
+      }
+
       // Match governing control point (priority: traffic_light > stop > yield > roundabout > priority_road > uncontrolled)
-      let controlKind: JunctionControlKind = 'uncontrolled';
+      let controlKind: JunctionControlKind = roundabout
+        ? 'roundabout'
+        : lane.roundabout
+          ? 'priority_road'
+          : 'uncontrolled';
       let lightGroup: 0 | 1 | undefined;
       let yieldLineS = Math.max(0, entryS - 18);
       let mandatoryTurn: TurnDirection | null = null;
@@ -1797,7 +2157,7 @@ export function buildTrafficLaneGraph(
         }
       }
 
-      const canContinueStraight = !isEndOfLane && maxS < lane.totalLength - 90;
+      const canContinueStraight = Boolean(lane.roundabout) || (!isEndOfLane && maxS < lane.totalLength - 90);
 
       return {
         id,
@@ -1812,6 +2172,7 @@ export function buildTrafficLaneGraph(
         mandatoryTurn,
         keepRight,
         yieldLineS,
+        roundabout,
         connections: conns,
       };
     };
@@ -1820,7 +2181,7 @@ export function buildTrafficLaneGraph(
     const midClusters: LaneConnection[][] = [];
     for (const c of midConns) {
       const last = midClusters[midClusters.length - 1];
-      if (last && c.fromS - last[0].fromS <= 115) {
+      if (!lane.roundabout && last && c.fromS - last[0].fromS <= 115) {
         last.push(c);
       } else {
         midClusters.push([c]);
@@ -1962,7 +2323,7 @@ function findNearestGroundLane(
 ): { lane: TrafficLane; s: number; dist: number } | null {
   let best: { lane: TrafficLane; s: number; dist: number; score: number } | null = null;
   for (const lane of lanes) {
-    if (lane.layer !== 0) continue;
+    if (lane.layer !== 0 || lane.roundabout) continue;
     if (
       x < lane.minX - maxDist ||
       x > lane.maxX + maxDist ||
@@ -3289,6 +3650,8 @@ export function evaluateIntersectionRightOfWay(
   input: IntersectionRightOfWayInput,
 ): IntersectionRightOfWayDecision {
   const {
+    x,
+    y,
     laneAngle,
     halfLength,
     currentS,
@@ -3323,6 +3686,7 @@ export function evaluateIntersectionRightOfWay(
   const fwd = vehicleForward(laneAngle);
   const right = vehicleRight(laneAngle);
   const boxRadius = junction.radius * 0.68;
+  const maxCull = junction.roundabout ? Math.max(290, junction.roundabout.outerR + 85) : 290;
 
   let yieldReason: IntersectionRightOfWayDecision['reason'] = 'clear';
   const setYield = (r: IntersectionRightOfWayDecision['reason']) => {
@@ -3333,7 +3697,7 @@ export function evaluateIntersectionRightOfWay(
     const ox = other.x - junction.centerX;
     const oy = other.y - junction.centerY;
     const distToCenter = Math.hypot(ox, oy);
-    if (distToCenter > 290) continue;
+    if (distToCenter > maxCull) continue;
 
     const otherFwd = vehicleForward(other.angle);
     const headingDot = fwd.x * otherFwd.x + fwd.y * otherFwd.y;
@@ -3348,16 +3712,20 @@ export function evaluateIntersectionRightOfWay(
 
     // 1. Always yield to an urgent emergency vehicle approaching or crossing the junction
     if (!emergencyActive && other.emergencyActive) {
-      if (distToCenter < 260 && (approachDot > 0.22 || distToCenter < junction.radius)) {
+      if (distToCenter < maxCull - 25 && (approachDot > 0.22 || distToCenter < junction.radius)) {
         setYield('emergency_priority');
         break;
       }
     }
 
-    // 2. Anti-T-bone protection: never enter onto a vehicle already physically inside the junction box
-    //    (skip same-direction vehicles straight ahead, which car-following already handles)
-    const occRadius = emergencyActive ? junction.radius * 0.52 : boxRadius;
-    if (distToCenter < occRadius && headingDot < 0.55) {
+    // 2. Anti-T-bone protection: never enter onto a vehicle already physically inside the junction conflict zone
+    const distToConflict = junction.roundabout
+      ? Math.hypot(other.x - (x + fwd.x * 48), other.y - (y + fwd.y * 48))
+      : distToCenter;
+    const occRadius = junction.roundabout
+      ? (emergencyActive ? 34 : 52)
+      : (emergencyActive ? junction.radius * 0.52 : boxRadius);
+    if (distToConflict < occRadius && headingDot < 0.55) {
       // If we are turning right and an oncoming vehicle is far on the opposite side of the box, no conflict
       if (!(chosenTurn === 'right' && headingDot < -0.55 && posRight < -18)) {
         setYield('junction_occupied');
@@ -3369,7 +3737,7 @@ export function evaluateIntersectionRightOfWay(
     if (emergencyActive) continue;
 
     // 3. Anti-deadlock tie-breaker after waiting > 4.8s when box is empty and no fast imminent threat
-    if (waitTimerSec > 4.8 && !other.isPlayer && distToCenter > junction.radius * 0.85) {
+    if (waitTimerSec > 4.8 && !other.isPlayer && distToConflict > junction.radius * 0.85) {
       continue;
     }
 
@@ -3403,17 +3771,37 @@ export function evaluateIntersectionRightOfWay(
       }
     } else if (junction.controlKind === 'roundabout') {
       // European roundabout rule: entering traffic yields to vehicles circulating from the LEFT inside the roundabout
-      const isCrossOrCirculating = Math.abs(headingDot) < 0.65;
-      const fromLeft = posRight < -10;
-      if (
-        isCrossOrCirculating &&
-        fromLeft &&
-        distToCenter < Math.max(195, junction.radius * 1.3) &&
-        (approachDot > 0.2 || distToCenter < junction.radius) &&
-        movingOrNear
-      ) {
-        setYield('yield_cross_traffic');
-        continue;
+      if (junction.roundabout) {
+        const rb = junction.roundabout;
+        const distFromCenter = Math.hypot(other.x - rb.cx, other.y - rb.cy);
+        if (distFromCenter >= rb.islandR * 0.7 && distFromCenter <= rb.outerR + 34) {
+          const entryTheta = Math.atan2(y - rb.cy, x - rb.cx);
+          const otherTheta = Math.atan2(other.y - rb.cy, other.x - rb.cx);
+          // Ring traffic decreases polar angle theta (CCW on screen); upstream vehicles approaching from our LEFT have +theta
+          const upstreamDelta =
+            (((otherTheta - entryTheta) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          if (
+            upstreamDelta >= 0.04 &&
+            upstreamDelta <= 1.38 &&
+            (other.speed > 6 || Boolean(other.inJunctionArc) || upstreamDelta <= 0.72)
+          ) {
+            setYield('yield_cross_traffic');
+            continue;
+          }
+        }
+      } else {
+        const isCrossOrCirculating = Math.abs(headingDot) < 0.65;
+        const fromLeft = posRight < -10;
+        if (
+          isCrossOrCirculating &&
+          fromLeft &&
+          distToCenter < Math.max(195, junction.radius * 1.3) &&
+          (approachDot > 0.2 || distToCenter < junction.radius) &&
+          movingOrNear
+        ) {
+          setYield('yield_cross_traffic');
+          continue;
+        }
       }
     }
 
@@ -3630,18 +4018,30 @@ export function chooseEmergencyRoutingConnection(input: {
     if (straightScore === null) {
       let bestLater = Infinity;
       for (const later of lane.connections) {
-        if (later.fromS <= junction.entryS + 35) continue;
+        if (!lane.roundabout && later.fromS <= junction.entryS + 35) continue;
+        if (lane.roundabout && Math.abs(later.fromS - junction.entryS) < 8) continue;
         const dest = laneById.get(later.toLaneId);
         if (!dest || isConnectionForbiddenBySigns(later, laneById, isHeavy)) continue;
         const directDest = scoreDirectStationOnLane(dest, later.toS);
         const destGraph =
           directDest ?? targetStation.distToStationByLane.get(dest.id);
         if (destGraph !== undefined && Number.isFinite(destGraph)) {
-          const total = (later.fromS - junction.entryS) + later.arcLength + destGraph;
+          const deltaS =
+            later.fromS >= junction.entryS
+              ? later.fromS - junction.entryS
+              : lane.roundabout
+                ? lane.totalLength - junction.entryS + later.fromS
+                : later.fromS - junction.entryS;
+          const total = deltaS + later.arcLength + destGraph;
           if (total < bestLater) bestLater = total;
         }
       }
-      const aheadPt = sampleLaneAtS(lane, Math.min(lane.totalLength, junction.entryS + 160));
+      const aheadPt = sampleLaneAtS(
+        lane,
+        lane.roundabout
+          ? (junction.entryS + 140) % lane.totalLength
+          : Math.min(lane.totalLength, junction.entryS + 160),
+      );
       const euclid = scorePointToStation(aheadPt.x, aheadPt.y);
       straightScore = Number.isFinite(bestLater) ? bestLater + euclid * 0.05 : 50_000 + euclid;
     }

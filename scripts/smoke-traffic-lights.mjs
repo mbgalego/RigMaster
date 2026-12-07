@@ -26,40 +26,45 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 const pageErrors = [];
 page.on('pageerror', (err) => pageErrors.push(err.message));
 
+const EXPECTED_TEXTURES = [
+  'tile_terrain_city_garden',
+  'tile_terrain_flower_garden',
+  'building_house_urban_corner',
+  'building_house_duplex',
+  'building_apartment_2f',
+  'building_apartment_4f',
+  'building_apartment_10f',
+  'building_hypermarket',
+  'building_esplanade',
+  'building_plaza_statue',
+  'building_monument',
+  'building_sea_pier',
+  'building_farmhouse',
+  'building_farm_pasture',
+  'building_farm_crops',
+  'building_crop_field',
+  'building_crop_wheat',
+];
+
 await page.goto(URL, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.__rig, { timeout: 30000 });
 await page.waitForFunction(
-  () => {
+  (keys) => {
     const tex = window.__rig?.textures;
-    return tex && tex.exists('building_crop_wheat') && tex.exists('building_hypermarket');
+    if (!tex) return false;
+    return keys.every((k) => {
+      if (!tex.exists(k)) return false;
+      const src = tex.get(k)?.getSourceImage?.();
+      return Boolean(src && src.width > 0 && src.height > 0);
+    });
   },
-  null,
-  { timeout: 15000 },
-).catch(() => {});
-await page.waitForTimeout(400);
+  EXPECTED_TEXTURES,
+  { timeout: 25000 },
+);
 
 // 1. Verify all 17 newly added textures are loaded cleanly in Phaser
-const textureReport = await page.evaluate(() => {
+const textureReport = await page.evaluate((keys) => {
   const rig = window.__rig;
-  const keys = [
-    'tile_terrain_city_garden',
-    'tile_terrain_flower_garden',
-    'building_house_urban_corner',
-    'building_house_duplex',
-    'building_apartment_2f',
-    'building_apartment_4f',
-    'building_apartment_10f',
-    'building_hypermarket',
-    'building_esplanade',
-    'building_plaza_statue',
-    'building_monument',
-    'building_sea_pier',
-    'building_farmhouse',
-    'building_farm_pasture',
-    'building_farm_crops',
-    'building_crop_field',
-    'building_crop_wheat',
-  ];
   const missing = [];
   const loaded = [];
   for (const k of keys) {
@@ -75,7 +80,7 @@ const textureReport = await page.evaluate(() => {
     }
   }
   return { total: keys.length, loadedCount: loaded.length, missing };
-});
+}, EXPECTED_TEXTURES);
 check(
   'todas as 17 novas texturas (Jardim + Flores + 15 edifícios/praças/docas/quintas) carregadas sem falhas',
   textureReport.missing.length === 0 && textureReport.loadedCount === 17,
