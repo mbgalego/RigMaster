@@ -23,6 +23,10 @@ import {
   getOverviewDimensions,
   renderTerrainOverviewRgbaInto,
 } from './worldOverviewMath';
+import {
+  isProceduralRockSolid,
+  proceduralRockBodyRadius,
+} from './terrainRockMath';
 
 export const TERRAIN_CHUNK_WORLD_PX = 1024;
 export const TERRAIN_CHUNK_TEXEL_RES = 512;
@@ -414,6 +418,7 @@ export class WorldChunkRenderer {
     cx: number,
     cy: number,
     trunksOut: Array<{ x: number; y: number; r: number }>,
+    rocksOut?: Array<{ x: number; y: number; r: number }>,
   ): number {
     const cell = 8;
     const gridN = TERRAIN_CHUNK_TEXEL_RES / cell;
@@ -595,7 +600,7 @@ export class WorldChunkRenderer {
       this.paintMountainContours(ctx, cx, cy);
     }
 
-    return this.paintDetail(ctx, canopyCtx, cx, cy, trunksOut);
+    return this.paintDetail(ctx, canopyCtx, cx, cy, trunksOut, rocksOut);
   }
 
   private paintMountainContours(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
@@ -628,6 +633,7 @@ export class WorldChunkRenderer {
     cx: number,
     cy: number,
     trunksOut: Array<{ x: number; y: number; r: number }>,
+    rocksOut?: Array<{ x: number; y: number; r: number }>,
   ): number {
     this.ensureDetailSprites();
     const pxToWorld = TERRAIN_CHUNK_WORLD_PX / TERRAIN_CHUNK_TEXEL_RES;
@@ -721,6 +727,7 @@ export class WorldChunkRenderer {
           const r = 4 + rand(ix, iy, 13) * 5;
           const worldPad = r * 1.45 * pxToWorld;
           if (this.treeClearanceFn && !this.treeClearanceFn(wx, wy, worldPad)) continue;
+          if (rocksOut !== undefined && isProceduralRockSolid(r)) rocksOut.push({ x: wx, y: wy, r });
           if (this.rockOutcropImg) {
             const rot = rand(ix, iy, 17) * Math.PI * 2;
             const rw = r * 2.85;

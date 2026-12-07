@@ -71,6 +71,9 @@ export class WorldTerrain {
   private trunkSubCells = new Map<string, Array<{ x: number; y: number; r: number }>>();
   private activeTrunkBodies = new Map<string, MatterJS.BodyType[]>();
   private lastTrunkCenterCell: { scx: number; scy: number } | null = null;
+  private rockSubCells = new Map<string, Array<{ x: number; y: number; r: number }>>();
+  private activeRockBodies = new Map<string, MatterJS.BodyType[]>();
+  private lastRockCenterCell: { scx: number; scy: number } | null = null;
   private overviewImg: Phaser.GameObjects.Image | null = null;
   private lightingEnabled: boolean = false;
   private lastViewBoundsKey = '';
@@ -258,6 +261,23 @@ export class WorldTerrain {
       this.scene.textures.remove(`terrain_canopy_${key}`);
     }
     this.clearChunkTrunks(cx, cy);
+    this.clearChunkRocks(cx, cy);
+  }
+
+  private clearChunkRocks(cx: number, cy: number): void {
+    const baseX = cx * TRUNK_SUBS_PER_CHUNK;
+    const baseY = cy * TRUNK_SUBS_PER_CHUNK;
+    for (let dy = 0; dy < TRUNK_SUBS_PER_CHUNK; dy++) {
+      for (let dx = 0; dx < TRUNK_SUBS_PER_CHUNK; dx++) {
+        const subKey = `${baseX + dx}_${baseY + dy}`;
+        this.rockSubCells.delete(subKey);
+        const bodies = this.activeRockBodies.get(subKey);
+        if (bodies) {
+          for (const b of bodies) this.scene.matter.world.remove(b);
+          this.activeRockBodies.delete(subKey);
+        }
+      }
+    }
   }
 
   private clearChunkTrunks(cx: number, cy: number): void {
@@ -309,6 +329,38 @@ export class WorldTerrain {
     }
   }
 
+  private registerChunkRocks(
+    cx: number,
+    cy: number,
+    rocks: Array<{ x: number; y: number; r: number }>,
+  ): void {
+    if (rocks.length === 0) return;
+
+    const touchedSubs = new Set<string>();
+    for (const t of rocks) {
+      const scx = Math.floor(t.x / TRUNK_CELL);
+      const scy = Math.floor(t.y / TRUNK_CELL);
+      const subKey = `${scx}_${scy}`;
+      let list = this.rockSubCells.get(subKey);
+      if (!list) {
+        list = [];
+        this.rockSubCells.set(subKey, list);
+      }
+      list.push(t);
+      touchedSubs.add(subKey);
+    }
+
+    if (this.lastRockCenterCell) {
+      const { scx: ccx, scy: ccy } = this.lastRockCenterCell;
+      for (const subKey of touchedSubs) {
+        const [sx, sy] = subKey.split('_').map(Number);
+        if (Math.abs(sx - ccx) <= 2 && Math.abs(sy - ccy) <= 2) {
+          this.activateRockSubCell(subKey);
+        }
+      }
+    }
+  }
+
   private activateTrunkSubCell(subKey: string): void {
     const existing = this.activeTrunkBodies.get(subKey);
     if (existing) {
@@ -333,6 +385,33 @@ export class WorldTerrain {
     }
     if (bodies.length > 0) {
       this.activeTrunkBodies.set(subKey, bodies);
+    }
+  }
+
+  private activateRockSubCell(subKey: string): void {
+    const existing = this.activeRockBodies.get(subKey);
+    if (existing) {
+      for (const b of existing) this.scene.matter.world.remove(b);
+      this.activeRockBodies.delete(subKey);
+    }
+    const list = this.rockSubCells.get(subKey);
+    if (!list || list.length === 0) return;
+    const matter = this.scene.matter;
+    if (!matter?.add || !matter?.world) return;
+
+    const bodies: MatterJS.BodyType[] = [];
+    for (const t of list) {
+      const body = matter.add.circle(t.x, t.y, t.r, {
+        isStatic: true,
+        friction: 0.9,
+        restitution: 0.05,
+        label: 'obstacle_rock_outcrop',
+        collisionFilter: { category: COLLISION_CAT.GROUND_OBS, mask: COLLISION_MASK.GROUND_OBS },
+      }) as unknown as MatterJS.BodyType;
+      if (body) bodies.push(body);
+    }
+    if (bodies.length > 0) {
+      this.activeRockBodies.set(subKey, bodies);
     }
   }
 
@@ -370,6 +449,43 @@ export class WorldTerrain {
       activeSubCells: this.activeTrunkBodies.size,
       activeBodies,
       indexedSubCells: this.trunkSubCells.size,
+    };
+  }
+
+  public updateRockColliders(centerX: number, centerY: number): void {
+    const scx = Math.floor(centerX / TRUNK_CELL);
+    const scy = Math.floor(centerY / TRUNK_CELL);
+    if (this.lastRockCenterCell && this.lastRockCenterCell.scx === scx && this.lastRockCenterCell.scy === scy) {
+      return;
+    }
+    this.lastRockCenterCell = { scx, scy };
+
+    const keep = new Set<string>();
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const subKey = `${scx + dx}_${scy + dy}`;
+        keep.add(subKey);
+        if (!this.activeRockBodies.has(subKey) && this.rockSubCells.has(subKey)) {
+          this.activateRockSubCell(subKey);
+        }
+      }
+    }
+
+    for (const [subKey, bodies] of Array.from(this.activeRockBodies.entries())) {
+      if (!keep.has(subKey)) {
+        for (const b of bodies) this.scene.matter.world.remove(b);
+        this.activeRockBodies.delete(subKey);
+      }
+    }
+  }
+
+  public getRockColliderStats(): { activeSubCells: number; activeBodies: number; indexedSubCells: number } {
+    let activeBodies = 0;
+    for (const list of this.activeRockBodies.values()) activeBodies += list.length;
+    return {
+      activeSubCells: this.activeRockBodies.size,
+      activeBodies,
+      indexedSubCells: this.rockSubCells.size,
     };
   }
 
@@ -438,6 +554,50 @@ export class WorldTerrain {
     }
 
     if (maxCount > 0 && out.length > maxCount) {
+      out.sort((a, b) => {
+        const da = (a.x - ox) * (a.x - ox) + (a.y - oy) * (a.y - oy);
+        const db = (b.x - ox) * (b.x - ox) + (b.y - oy) * (b.y - oy);
+        return da - db;
+      });
+      out.length = maxCount;
+    }
+
+    return out;
+  }
+
+  public getRockCollidersInAABB(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    options?: {
+      out?: Array<{ id: string; x: number; y: number; r: number }>;
+      maxCount?: number;
+    },
+  ): Array<{ id: string; x: number; y: number; r: number }> {
+    const out = options?.out ?? [];
+    out.length = 0;
+    const maxCount = options?.maxCount ?? 0;
+
+    const scx0 = Math.floor(minX / TRUNK_CELL);
+    const scy0 = Math.floor(minY / TRUNK_CELL);
+    const scx1 = Math.floor(maxX / TRUNK_CELL);
+    const scy1 = Math.floor(maxY / TRUNK_CELL);
+    for (let scy = scy0; scy <= scy1; scy++) {
+      for (let scx = scx0; scx <= scx1; scx++) {
+        const list = this.rockSubCells.get(`${scx}_${scy}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const t = list[i];
+          if (t.x + t.r < minX || t.x - t.r > maxX || t.y + t.r < minY || t.y - t.r > maxY) continue;
+          out.push({ id: `prock_${scx}_${scy}_${i}`, x: t.x, y: t.y, r: t.r });
+        }
+      }
+    }
+
+    if (maxCount > 0 && out.length > maxCount) {
+      const ox = (minX + maxX) * 0.5;
+      const oy = (minY + maxY) * 0.5;
       out.sort((a, b) => {
         const da = (a.x - ox) * (a.x - ox) + (a.y - oy) * (a.y - oy);
         const db = (b.x - ox) * (b.x - ox) + (b.y - oy) * (b.y - oy);
@@ -724,9 +884,11 @@ export class WorldTerrain {
 
     const canopyCtx = this.chunkRenderer.prepareCanopyScratchCtx();
     const trunksOut: Array<{ x: number; y: number; r: number }> = [];
-    const canopyCount = this.chunkRenderer.paintChunk(ctx, canopyCtx, cx, cy, trunksOut);
+    const rocksOut: Array<{ x: number; y: number; r: number }> = [];
+    const canopyCount = this.chunkRenderer.paintChunk(ctx, canopyCtx, cx, cy, trunksOut, rocksOut);
     tex.refresh();
     this.registerChunkTrunks(cx, cy, trunksOut);
+    this.registerChunkRocks(cx, cy, rocksOut);
 
     const img = this.scene.add
       .image(cx * CHUNK, cy * CHUNK, texKey)
@@ -782,6 +944,12 @@ export class WorldTerrain {
     this.activeTrunkBodies.clear();
     this.trunkSubCells.clear();
     this.lastTrunkCenterCell = null;
+    for (const bodies of this.activeRockBodies.values()) {
+      for (const b of bodies) this.scene.matter.world.remove(b);
+    }
+    this.activeRockBodies.clear();
+    this.rockSubCells.clear();
+    this.lastRockCenterCell = null;
     cancelWorldMapBackdropPrewarm(this);
     this.paintedSurface.clear();
     this.chunkRenderer.destroy();

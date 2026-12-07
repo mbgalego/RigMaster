@@ -172,6 +172,7 @@ export class LightingController {
   private cachedCircleOccluders: CircleOccluderSpec[] = [];
   private cachedAiOccluders: Array<{ id: string; x: number; y: number; w: number; h: number; angle: number }> = [];
   private cachedTreeTrunks: Array<{ id: string; x: number; y: number; r: number }> = [];
+  private cachedRockOccluders: Array<{ id: string; x: number; y: number; r: number }> = [];
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -483,6 +484,24 @@ export class LightingController {
               category: 'tree',
             });
           }
+
+          const rocks = world.terrain.getRockCollidersInAABB(
+            tx - maxDynDist,
+            ty - maxDynDist,
+            tx + maxDynDist,
+            ty + maxDynDist,
+            { maxCount: 48, out: this.cachedRockOccluders },
+          );
+          for (let i = 0; i < rocks.length; i++) {
+            const c = rocks[i];
+            circleOccluders.push({
+              id: c.id,
+              x: c.x,
+              y: c.y,
+              r: Math.max(6, c.r * 1.10),
+              category: 'prop',
+            });
+          }
         }
 
         lightOcclusionSystem.updateHeadlights(
@@ -585,5 +604,6 @@ export class LightingController {
     this.cachedCircleOccluders.length = 0;
     this.cachedAiOccluders.length = 0;
     this.cachedTreeTrunks.length = 0;
+    this.cachedRockOccluders.length = 0;
   }
 }

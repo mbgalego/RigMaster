@@ -454,6 +454,7 @@ export class World {
     this.objects.updateActiveChunks(centerX, centerY);
     if (view) this.terrain.updateView(view);
     this.terrain.updateTrunkColliders(centerX, centerY);
+    this.terrain.updateRockColliders(centerX, centerY);
   }
 
   // ======================================================================
