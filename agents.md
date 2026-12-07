@@ -121,6 +121,24 @@ Como o gerador externo de imagens produz fundos opacos, todos os sprites com rec
 
 ## 2. Histórico de Versões & Changelog
 
+### **v2.34.8** (branch feature/missions-ferries-hub-threshold)
+- **Matriz de Missões HUB-to-HUB (`MissionSystem.ts`)**:
+  - **Garantia de 2+ missões por par ordenado de HUBs**: geração automática de missões `hubmatrix_<origem>_para_<destino>_<n>` para todos os 15 HUBs (10 continentais + 5 ilhas) × 14 destinos, assegurando que o jogador sempre encontra trabalho entre quaisquer dois HUBs. Missões existentes são preservadas; apenas pares em falta são preenchidos.
+- **Threshold de Dominância de HUB (`GarageSystem.ts`)**:
+  - **Reputação necessária para dominar um HUB subiu de 1 000 para 10 000** em todos os 12 HUBs oficiais (afeta `isHubDominated`, `getMissionPayoutMultiplier`, `getRepairDiscountRate`, `getFuelDiscountRate` e desbloqueio de modificadores meteorológicos).
+- **MissionsModal — Simplificação e UX (`MissionsModal.tsx`)**:
+  - **Remoção do filtro por HUB**: as missões de todos os HUBs são apresentadas juntas (não há mais seletor de HUB no cabeçalho).
+  - **Ordenação por distância e recompensa**: 2 botões (Distância / Recompensa) que ciclam crescente (cresc) → decrescente (decres) → default (–).
+  - **Imagem do atrelado/camião movida acima do título**, com tamanho aumentado (`w-36 sm:w-44 h-22 sm:h-26`).
+  - **Fontes aumentadas ~10%** nos títulos, descrições e metadados das missões.
+- **Rochas da Pedreira como Obstáculos Sólidos (`WorldTerrain.ts`, `WorldChunkRenderer.ts`, `World.ts`, `LightingController.ts`, `terrainRockMath.ts`)**:
+  - Afloramentos rochosos procedurais (regiões 8 = alpine rock, 18 = pedreira) passam a ter **corpos Matter.js estáticos circulares** (`label: 'obstacle_rock_outcrop'`, categoria `GROUND_OBS`), servindo de barreira natural fora de estrada.
+  - Raio mínimo para colisão reduzido de 6 → 3 texéis.
+  - Streaming por subcélula de 256 px à volta do camião (mesmo sistema dos troncos das árvores).
+  - Registados como **circle occluders** (`category: 'prop'`) no raycast de sombras dos faróis — projetam sombra à noite.
+- **Cache Vite & ErrorBoundary (`vite.config.ts`, `ErrorBoundary.tsx`)**: recarregamento automático ao detetar *Invalid hook call* (pré-bundle React estaleiro), deduplicação de `react`/`react-dom` e cache-busting por `browserHash`.
+- **Texturas em falta**: 5 sprites de camiões rígidos registados no `SpriteRegistry` mas sem ficheiro `.webp` em disco: `american_longnose_6x4`, `concrete_mixer_8x4`, `flatbed_crane_6x2`, `school_rigid_4x2`, `tipper_6x4` (todos em `vehicles/trucks/`).
+
 ### **v2.34.7** (Versão Atual — branch main)
 - **Circulação em Rotundas pelo Trânsito IA (`TrafficMath.ts`, `TrafficSystem.ts`)**:
   - **Anel Circulatório Anti-Horário (`__roundabout_<id>`)**: deteção de zonas `roundabout` (incluindo rotundas dentro de `compound`), recorte das vias térreas fora do perímetro (`outerR + 4`) com divisão limpa de estradas passantes, e construção automática de anel fechado de 48 segmentos orientado ao contrário dos ponteiros do relógio (*CCW*) com costura no maior intervalo angular entre braços; ligações de entrada tangenciais e ligações de saída livres da ilha central (`>= ringR + 12 px`).
