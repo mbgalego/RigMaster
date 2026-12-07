@@ -19,7 +19,7 @@ import {
 } from '../systems/ReputationSystem';
 import { TRUCK_CATALOG, type TruckType } from '../systems/TruckCatalog';
 import { LicenseSystem } from '../systems/LicenseSystem';
-import { SpriteRegistry } from '../systems/SpriteRegistry';
+import { DEFAULT_HUB_BANNER, SpriteRegistry } from '../systems/SpriteRegistry';
 import { formatEur } from '../systems/EconomyMath';
 import { TimeOfDaySystem } from '../systems/TimeOfDaySystem';
 
@@ -539,6 +539,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                   const previewAlt = isRigidOffer
                     ? (offer.rigidCargoLabel ?? TRUCK_CATALOG[rigidModelId]?.name ?? 'Camião Rígido')
                     : (TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType);
+                  const targetBannerUrl = SpriteRegistry.getHubBanner(offer.targetHub);
                   const stopsCount = offer.resolvedStops?.length ?? 1;
                   const biomeCoverage = getMissionBiomeCoverage(offer);
                   const biomeAdvisories = getMissionBiomeAdvisories(
@@ -560,17 +561,37 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       }`}
                     >
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3 sm:gap-3.5">
-                          <div className="w-36 sm:w-44 h-22 sm:h-26 rounded-lg bg-gradient-to-b from-slate-900/90 to-slate-950 border border-slate-800/90 px-2 py-1.5 flex items-center justify-center shrink-0">
+                        <div className="flex flex-col items-center gap-2.5 sm:flex-row sm:items-center sm:gap-4">
+                          <div
+                            data-testid={`mission-preview-${offer.id}`}
+                            className="relative w-full max-w-[340px] sm:max-w-none sm:w-60 md:w-64 h-32 sm:h-32 md:h-36 rounded-xl overflow-hidden bg-slate-950 border border-slate-700/80 p-2 sm:p-2.5 flex items-center justify-center shrink-0 shadow-md"
+                          >
+                            <img
+                              src={targetBannerUrl}
+                              alt=""
+                              aria-hidden="true"
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              onError={(e) => {
+                                if (!e.currentTarget.src.endsWith(DEFAULT_HUB_BANNER)) {
+                                  e.currentTarget.src = DEFAULT_HUB_BANNER;
+                                }
+                              }}
+                              className="absolute inset-0 w-full h-full object-cover object-center opacity-80"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-slate-950/45"
+                            />
                             <img
                               src={previewUrl}
                               alt={previewAlt}
                               referrerPolicy="no-referrer"
                               loading="lazy"
-                              className="max-w-full max-h-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)]"
+                              className="relative z-10 w-[92%] h-[86%] object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.85)]"
                             />
                           </div>
-                          <div className="min-w-0 flex-1 space-y-1">
+                          <div className="min-w-0 flex-1 w-full space-y-1">
                             <div className="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
                               <h3 className="text-lg font-semibold text-white">
                                 {offer.title}
