@@ -25,14 +25,6 @@ import { TimeOfDaySystem } from '../systems/TimeOfDaySystem';
 
 type MissionSortKey = 'none' | 'distance-asc' | 'distance-desc' | 'payout-asc' | 'payout-desc';
 
-const SORT_OPTIONS: Array<[MissionSortKey, string]> = [
-  ['none', 'Sem ordenação'],
-  ['distance-asc', 'Distância crescente'],
-  ['distance-desc', 'Distância descrescente'],
-  ['payout-asc', 'Recompensa crescente'],
-  ['payout-desc', 'Recompensa descrescente'],
-];
-
 interface MissionsModalProps {
   open: boolean;
   onClose: () => void;
@@ -70,17 +62,9 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   speedKmh = 0,
 }) => {
   const [section, setSection] = useState<'missions' | 'certificates'>('missions');
-  const [selectedHub, setSelectedHub] = useState<HubId>(dispatchHubId ?? currentHubId);
   const [showLocked, setShowLocked] = useState<boolean>(false);
   const [routeScope, setRouteScope] = useState<'all' | 'mainland' | 'ferry'>('all');
   const [missionSort, setMissionSort] = useState<MissionSortKey>('none');
-
-  // M6: Always open on the physical dispatch HUB (if present) or player's current hub
-  useEffect(() => {
-    if (open) {
-      setSelectedHub(dispatchHubId ?? currentHubId);
-    }
-  }, [open, dispatchHubId, currentHubId]);
 
   const [hubsVersion, setHubsVersion] = useState(0);
   const [missionsVersion, setMissionsVersion] = useState(0);
@@ -119,14 +103,15 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   );
   const isNightWindow = timeSnap.isNightWindow;
 
+  // All missions across every HUB (no per-HUB filter)
   const availableMissions = useMemo(
-    () => (open ? misSys.getAvailableMissions(selectedHub) : []),
-    [open, selectedHub, activeTruckType, gameMode, hubReputation, activeMission, hubsVersion, missionsVersion, timeVersion],
+    () => (open ? misSys.getAvailableMissions() : []),
+    [open, activeTruckType, gameMode, hubReputation, activeMission, hubsVersion, missionsVersion, timeVersion],
   );
 
   const allHubMissions = useMemo(
-    () => (open ? misSys.getAllHubMissions(selectedHub) : []),
-    [open, selectedHub, activeTruckType, gameMode, hubReputation, hubsVersion, missionsVersion],
+    () => (open ? misSys.getAllTemplates().map((t) => misSys.buildOffer(t)) : []),
+    [open, activeTruckType, gameMode, hubReputation, hubsVersion, missionsVersion],
   );
 
   const certificates = useMemo(
@@ -136,7 +121,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
   if (!open) return null;
 
-  const selectedHubObj = hubs.find((h) => h.id === selectedHub) ?? hubs[0];
+  const selectedHubObj = hubs.find((h) => h.id === currentHubId) ?? hubs[0];
   const availableIds = new Set(availableMissions.map((m) => m.id));
   const baseDisplayedMissions: MissionOffer[] = showLocked ? allHubMissions : availableMissions;
   const ferryMissionCount = baseDisplayedMissions.filter((m) => requiresFerryCrossing(m)).length;
@@ -158,16 +143,10 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
         sorted.sort((a, b) => b.distancePx - a.distancePx);
         break;
       case 'payout-asc':
-        sorted.sort(
-          (a, b) =>
-            a.estimatedPayoutByRating.S - b.estimatedPayoutByRating.S,
-        );
+        sorted.sort((a, b) => a.estimatedPayoutByRating.S - b.estimatedPayoutByRating.S);
         break;
       case 'payout-desc':
-        sorted.sort(
-          (a, b) =>
-            b.estimatedPayoutByRating.S - a.estimatedPayoutByRating.S,
-        );
+        sorted.sort((a, b) => b.estimatedPayoutByRating.S - a.estimatedPayoutByRating.S);
         break;
       case 'none':
       default:
@@ -180,7 +159,6 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
   const getLockReasons = (offer: MissionOffer): string[] => {
     const reasons: string[] = [];
-    // Physical vehicle-type compatibility is ALWAYS enforced (even in Sandbox)
     if (offer.vehicleMode === 'rigid') {
       const allowed = offer.allowedRigidTypes ?? [];
       if (!activeSpec.isRigid || (allowed.length > 0 && !allowed.includes(activeSpec.id))) {
@@ -194,7 +172,6 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
       reasons.push('Trator c/ Quinta-Roda');
     }
 
-    // Night operations window (22:00–06:00) is ALWAYS enforced (even in Sandbox)
     if (isNightMissionTemplate(offer) && !isNightWindow) {
       reasons.push(`Horário noturno 22:00–06:00 (agora ${timeSnap.clockText})`);
     }
@@ -231,14 +208,14 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
         className="bg-slate-950 border border-slate-700/80 max-w-4xl w-full rounded-xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header — stacks cleanly on small screens so title never collapses vertically */}
+        {/* Header */}
         <div className="px-3.5 sm:px-6 py-3 sm:py-4 border-b border-slate-800 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
           <div className="min-w-0 flex items-start justify-between gap-2 sm:block">
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
-                Missões Regionais & Certificados
+                Missões Regionais e Certificados
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <p className="text-[12px] sm:text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span className="whitespace-nowrap">
                   <strong className="text-slate-200">{activeSpec.name}</strong> ({activeSpec.isRigid ? 'Rígido · Carga Própria' : `Trator ${activeSpec.axleConfig}`})
                 </span>
@@ -317,68 +294,48 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
 
         {section === 'missions' ? (
           <div className="flex flex-col flex-1 min-h-0">
-            {/* Hub Filter Bar — in Career mode at a physical HUB Dispatch HQ, locks to that HUB; in Sandbox allows switching */}
+            {/* Mission Sort — by distance or reward */}
             <div className="px-3.5 sm:px-6 py-2 sm:py-3 border-b border-slate-800/80 bg-slate-900/40 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 shrink-0">
-              {!isSandbox && dispatchHubId && selectedHubObj ? (
-                <div className="flex items-center gap-2 text-xs">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: selectedHubObj.color }}
-                  />
-                  <span className="font-bold text-white">
-                    Balcão de Despacho · {selectedHubObj.name}
-                  </span>
-                  <span className="text-slate-400 hidden sm:inline">
-                    · {activeSpec.isRigid ? 'Serviços de carga própria neste HUB' : 'Atrelados disponíveis no pátio deste HUB'}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {hubs.map((hub) => {
-                    const active = hub.id === selectedHub;
-                    const rep = hubReputation[hub.id] ?? 0;
-                    return (
-                      <button
-                        key={hub.id}
-                        type="button"
-                        onClick={() => setSelectedHub(hub.id)}
-                        className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 sm:gap-2 ${
-                          active
-                            ? 'bg-slate-100 text-slate-950'
-                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800'
-                        }`}
-                      >
-                        <span>{hub.name}</span>
-                        <span className={`font-mono tabular-nums text-[10px] sm:text-[11px] ${active ? 'text-slate-700' : 'text-slate-400'}`}>
-                          {rep.toLocaleString('pt-PT')}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-)}
-
-              {/* Mission Sort — by distance or reward */}
               <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <span className="text-[10px] text-slate-500 shrink-0 whitespace-nowrap">Ordenar por:</span>
-                {SORT_OPTIONS.map((sortItem) => {
-                  const [value, label] = sortItem;
-                  const active = missionSort === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => setMissionSort(active ? 'none' : (value as typeof missionSort))}
-                      className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold transition-colors shrink-0 whitespace-nowrap ${
-                        active
-                          ? 'bg-cyan-600 text-white'
-                          : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white border border-slate-800'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
+                <span className="text-[12px] text-slate-500 shrink-0 whitespace-nowrap">Ordenar por:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (missionSort === 'none') setMissionSort('distance-asc');
+                    else if (missionSort === 'distance-asc') setMissionSort('distance-desc');
+                    else if (missionSort === 'distance-desc') setMissionSort('none');
+                    else setMissionSort('distance-asc');
+                  }}
+                  className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[12px] sm:text-xs font-semibold transition-colors shrink-0 whitespace-nowrap flex items-center gap-1 ${
+                    missionSort === 'distance-asc' || missionSort === 'distance-desc'
+                      ? 'bg-cyan-600 text-white'
+                      : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  Distância
+                  <span className={`font-mono text-[11px] ${missionSort === 'distance-asc' ? 'text-white' : missionSort === 'distance-desc' ? 'text-white' : 'text-slate-500'}`}>
+                    {missionSort === 'distance-asc' ? '(cresc)' : missionSort === 'distance-desc' ? '(decres)' : '(–)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (missionSort === 'none') setMissionSort('payout-asc');
+                    else if (missionSort === 'payout-asc') setMissionSort('payout-desc');
+                    else if (missionSort === 'payout-desc') setMissionSort('none');
+                    else setMissionSort('payout-asc');
+                  }}
+                  className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[12px] sm:text-xs font-semibold transition-colors shrink-0 whitespace-nowrap flex items-center gap-1 ${
+                    missionSort === 'payout-asc' || missionSort === 'payout-desc'
+                      ? 'bg-cyan-600 text-white'
+                      : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  Recompensa
+                  <span className={`font-mono text-[11px] ${missionSort === 'payout-asc' ? 'text-white' : missionSort === 'payout-desc' ? 'text-white' : 'text-slate-500'}`}>
+                    {missionSort === 'payout-asc' ? '(cresc)' : missionSort === 'payout-desc' ? '(decres)' : '(–)'}
+                  </span>
+                </button>
               </div>
 
               {lockedCount > 0 && (
@@ -415,16 +372,16 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     <div className="min-w-0 max-w-xl">
                       <div className="flex items-center gap-2">
                         <span
-                          className="text-[10px] font-mono uppercase tracking-wider font-bold px-1.5 py-0.5 rounded bg-slate-950/80 border"
+                          className="text-[11px] font-mono uppercase tracking-wider font-bold px-1.5 py-0.5 rounded bg-slate-950/80 border"
                           style={{ color: selectedHubObj.color, borderColor: `${selectedHubObj.color}66` }}
                         >
                           {selectedHubObj.badge}
                         </span>
-                        <span className="text-xs sm:text-sm font-bold text-white truncate drop-shadow">
+                        <span className="text-sm sm:text-base font-bold text-white truncate drop-shadow">
                           {selectedHubObj.specialization}
                         </span>
                       </div>
-                      <p className="hidden sm:block text-[11px] text-slate-300 truncate mt-1 drop-shadow">
+                      <p className="hidden sm:block text-[12px] text-slate-300 truncate mt-1 drop-shadow">
                         {selectedHubObj.description}
                       </p>
                     </div>
@@ -433,7 +390,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowLocked((v) => !v)}
-                          className="sm:hidden px-2 py-1 rounded bg-slate-950/80 border border-slate-700/80 text-[11px] text-slate-200 hover:text-white transition-colors whitespace-nowrap"
+                          className="sm:hidden px-2 py-1 rounded bg-slate-950/80 border border-slate-700/80 text-[12px] text-slate-200 hover:text-white transition-colors whitespace-nowrap"
                         >
                           {showLocked ? 'Ocultar' : `+${lockedCount} ${isSandbox ? 'outros' : 'bloq.'}`}
                         </button>
@@ -444,9 +401,9 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           onClose();
                           onOpenWorldMap();
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-slate-900 border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 text-xs font-medium whitespace-nowrap flex items-center gap-1.5 backdrop-blur-sm transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-slate-900 border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 text-sm font-medium whitespace-nowrap flex items-center gap-1.5 backdrop-blur-sm transition-colors"
                       >
-                        <Compass className="w-3.5 h-3.5" />
+                        <Compass className="w-4 h-4" />
                         <span className="hidden sm:inline">Ver rotas no mapa</span>
                         <span className="sm:hidden">Mapa</span>
                       </button>
@@ -454,7 +411,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="px-3.5 sm:px-6 py-2 border-b border-slate-800/60 flex items-center justify-between gap-2 sm:gap-4 text-[11px] sm:text-xs text-slate-400 shrink-0">
+                <div className="px-3.5 sm:px-6 py-2 border-b border-slate-800/60 flex items-center justify-between gap-2 sm:gap-4 text-[12px] sm:text-xs text-slate-400 shrink-0">
                   <div className="truncate min-w-0">
                     <span className="text-slate-200 font-medium">{selectedHubObj.specialization}</span>
                     <span className="hidden sm:inline">
@@ -467,7 +424,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowLocked((v) => !v)}
-                        className="sm:hidden text-[11px] text-slate-400 hover:text-slate-200 transition-colors whitespace-nowrap"
+                        className="sm:hidden text-[12px] text-slate-400 hover:text-slate-200 transition-colors whitespace-nowrap"
                       >
                         {showLocked ? 'Ocultar' : `+${lockedCount} ${isSandbox ? 'outros' : 'bloq.'}`}
                       </button>
@@ -480,7 +437,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       }}
                       className="text-cyan-400 hover:text-cyan-300 font-medium whitespace-nowrap flex items-center gap-1"
                     >
-                      <Compass className="w-3.5 h-3.5" />
+                      <Compass className="w-4 h-4" />
                       <span className="hidden sm:inline">Ver rotas no mapa</span>
                       <span className="sm:hidden">Mapa</span>
                     </button>
@@ -496,7 +453,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setRouteScope('all')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    className={`px-2.5 py-1 rounded-md text-[12px] font-semibold transition-colors ${
                       routeScope === 'all'
                         ? 'bg-slate-200 text-slate-950'
                         : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
@@ -508,7 +465,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setRouteScope('mainland')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                      className={`px-2.5 py-1 rounded-md text-[12px] font-semibold transition-colors ${
                         routeScope === 'mainland'
                           ? 'bg-slate-200 text-slate-950'
                           : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
@@ -520,30 +477,27 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setRouteScope('ferry')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                    className={`px-2.5 py-1 rounded-md text-[12px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
                       routeScope === 'ferry'
                         ? 'bg-cyan-400 text-slate-950'
                         : 'bg-slate-900 text-cyan-300 hover:bg-slate-800 border border-cyan-500/30'
                     }`}
                   >
-                    <Ship className="w-3 h-3" />
+                    <Ship className="w-4 h-4" />
                     Ilhas · Ferry ({ferryMissionCount})
                   </button>
                 </div>
-                <span className="hidden sm:inline text-[11px] text-slate-500">
-                  5 ilhas · 5+ missões/ilha por HUB
-                </span>
               </div>
             )}
 
             {/* Mission List */}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-3 sm:py-4 divide-y divide-slate-800/80">
               {displayedMissions.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-400">
+                <div className="py-10 text-center text-base text-slate-400">
                   {allHubMissions.length === 0 ? (
                     <>
                       Este HUB ainda não tem missões configuradas.
-                      <div className="mt-1.5 text-xs text-slate-500">
+                      <div className="mt-1.5 text-[12px] text-slate-500">
                         {selectedHubObj?.docks?.length
                           ? `${selectedHubObj.docks.length} doca${selectedHubObj.docks.length > 1 ? 's' : ''} detetada${selectedHubObj.docks.length > 1 ? 's' : ''} no raio do HUB — cria rotas no Editor (botão Missões).`
                           : 'Adicione pelo menos 1 Doca no Editor e crie rotas no botão Missões.'}
@@ -559,7 +513,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setShowLocked(true)}
-                            className="text-cyan-400 hover:underline text-xs font-semibold"
+                            className="text-cyan-400 hover:underline text-[12px] font-semibold"
                           >
                             {isSandbox
                               ? `Mostrar ${lockedCount} missões indisponíveis (outro veículo / horário)`
@@ -605,247 +559,249 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         !isAvailable ? 'opacity-60' : ''
                       }`}
                     >
-                      <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
-                        <div className="w-24 sm:w-32 h-14 sm:h-16 rounded-lg bg-gradient-to-b from-slate-900/90 to-slate-950 border border-slate-800/90 px-2 py-1.5 flex items-center justify-center shrink-0">
-                          <img
-                            src={previewUrl}
-                            alt={previewAlt}
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                            className="max-w-full max-h-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)]"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
-                          <h3 className="text-sm font-semibold text-white">
-                            {offer.title}
-                          </h3>
-                          {requiresFerryCrossing(offer) && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/35 text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-semibold">
-                              <Ship className="w-2.5 h-2.5" />
-                              Ferry
-                            </span>
-                          )}
-                          {isRigidOffer && (
-                            <span className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
-                              Rígido
-                            </span>
-                          )}
-                          {offer.isCustom && (
-                            <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-semibold">
-                              Personalizada
-                            </span>
-                          )}
-                          <span className="text-[11px] sm:text-xs text-slate-400 font-mono tabular-nums">
-                            {offer.originHubName} → {offer.targetHubName} ({distKm} km)
-                          </span>
-                        </div>
-
-                        <p className="text-xs text-slate-400 leading-relaxed">
-                          {offer.description}
-                        </p>
-
-                        {/* Clean unboxed metadata row */}
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 pt-0.5">
-                          <span className="text-slate-300 font-medium">
-                            {isRigidOffer
-                              ? (offer.rigidCargoLabel ?? 'Carga Própria')
-                              : (TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType)}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>Carta {offer.requiredLicense}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {isRigidOffer
-                              ? (TRUCK_CATALOG[rigidModelId]?.name ?? 'Camião Rígido')
-                              : `Trator ${offer.requiredAxleConfig}+`}
-                          </span>
-                          {isRigidOffer && stopsCount > 1 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-cyan-300">{stopsCount} paragens</span>
-                            </>
-                          )}
-                          {isRigidOffer && offer.requireReverseUnload && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-300">Bascular em R</span>
-                            </>
-                          )}
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums text-amber-300/90">
-                            Risco ×{offer.riskMultiplier.toFixed(2)}
-                          </span>
-                          {isNightMissionTemplate(offer) && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className={isNightWindow ? 'text-indigo-300' : 'text-amber-300'}>
-                                {isNightWindow ? 'Noturna (22h–06h · Aberta)' : 'Noturna (22h–06h)'}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3 sm:gap-3.5">
+                          <div className="w-36 sm:w-44 h-22 sm:h-26 rounded-lg bg-gradient-to-b from-slate-900/90 to-slate-950 border border-slate-800/90 px-2 py-1.5 flex items-center justify-center shrink-0">
+                            <img
+                              src={previewUrl}
+                              alt={previewAlt}
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              className="max-w-full max-h-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.65)]"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
+                              <h3 className="text-lg font-semibold text-white">
+                                {offer.title}
+                              </h3>
+                              {requiresFerryCrossing(offer) && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/35 text-[12px] font-mono uppercase tracking-wider text-cyan-300 font-semibold">
+                                  <Ship className="w-3 h-3" />
+                                  Ferry
+                                </span>
+                              )}
+                              {isRigidOffer && (
+                                <span className="text-[12px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
+                                  Rígido
+                                </span>
+                              )}
+                              {offer.isCustom && (
+                                <span className="text-[12px] font-mono uppercase tracking-wider text-cyan-300 font-semibold">
+                                  Personalizada
+                                </span>
+                              )}
+                              <span className="text-[13px] text-slate-400 font-mono tabular-nums">
+                                {offer.originHubName} → {offer.targetHubName} ({distKm} km)
                               </span>
-                            </>
-                          )}
-                          {biomeCoverage.includesArctic && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-sky-300 font-medium">Neve & Gelo</span>
-                            </>
-                          )}
-                          {biomeCoverage.includesDesert && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-300 font-medium">Deserto & Areia</span>
-                            </>
-                          )}
-                          {offer.isOffroadRoute && !biomeCoverage.includesArctic && !biomeCoverage.includesDesert && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-300">Rota Terra</span>
-                            </>
-                          )}
-                          {offer.weatherHazard === 'storm' && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-indigo-300">⚡ Trovoada</span>
-                            </>
-                          )}
-                          {offer.weatherHazard === 'rain' && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-sky-300">Chuva</span>
-                            </>
-                          )}
-                          {offer.weatherHazard === 'fog' && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-slate-200">Nevoeiro</span>
-                            </>
-                          )}
-                        </div>
+                            </div>
 
-                        {/* Estimated EUR Payout & Reputation Breakdown */}
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300 pt-0.5">
-                          <span>
-                            Pagamento:{' '}
-                            <span className="text-emerald-400 font-bold">
-                              S +{formatEur(offer.estimatedPayoutByRating.S)}
-                            </span>
-                            {' / '}
-                            <span className="text-emerald-300/90">
-                              A +{formatEur(offer.estimatedPayoutByRating.A)}
-                            </span>
-                            {' / '}
-                            <span className="text-slate-300">
-                              B +{formatEur(offer.estimatedPayoutByRating.B)}
-                            </span>
-                            {' / '}
-                            <span className="text-slate-500">
-                              C +{formatEur(offer.estimatedPayoutByRating.C)}
-                            </span>
-                          </span>
-                          {!isSandbox && offer.hubDominatedBonusActive && (
-                            <span className="text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-                              +15% HUB Dominado
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10px] font-mono tabular-nums text-slate-500">
-                          Reputação: S +{offer.estimatedRepByRating.S} / A +{offer.estimatedRepByRating.A} / B +{offer.estimatedRepByRating.B} / C +{offer.estimatedRepByRating.C}
-                        </div>
+                            <p className="text-base text-slate-400 leading-relaxed">
+                              {offer.description}
+                            </p>
 
-                        {/* Biome Equipment Advisory for Snow/Ice & Desert routes */}
-                        {biomeAdvisories.length > 0 && (
-                          <div
-                            data-testid={`mission-biome-advisory-${offer.id}`}
-                            className={`mt-1.5 rounded-lg border px-2.5 py-2 space-y-1.5 ${
-                              hasBiomeWarning
-                                ? 'bg-amber-950/35 border-amber-500/40'
-                                : 'bg-emerald-950/25 border-emerald-500/35'
-                            }`}
-                          >
-                            {biomeAdvisories.map((adv) => {
-                              const isReady = adv.status === 'ready';
-                              const isAction = adv.status === 'action_needed';
-                              const Icon = isReady
-                                ? CheckCircle
-                                : adv.biome === 'arctic'
-                                  ? Snowflake
-                                  : adv.status === 'warning'
-                                    ? AlertTriangle
-                                    : Sun;
-                              return (
-                                <div key={adv.id} className="flex items-start gap-1.5 text-[11px] leading-snug">
-                                  <Icon
-                                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                                      isReady
-                                        ? 'text-emerald-400'
-                                        : isAction
-                                          ? 'text-sky-300'
-                                          : 'text-amber-300'
-                                    }`}
-                                  />
-                                  <div className="min-w-0">
-                                    <span
-                                      className={`font-semibold ${
-                                        isReady
-                                          ? 'text-emerald-300'
-                                          : isAction
-                                            ? 'text-sky-200'
-                                            : 'text-amber-200'
-                                      }`}
-                                    >
-                                      {adv.label}:{' '}
-                                    </span>
-                                    <span className="text-slate-200">{adv.message}</span>
+                            {/* Clean unboxed metadata row */}
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-400 pt-0.5">
+                              <span className="text-slate-300 font-medium">
+                                {isRigidOffer
+                                  ? (offer.rigidCargoLabel ?? 'Carga Própria')
+                                  : (TRAILER_TYPE_LABELS[offer.trailerType] ?? offer.trailerType)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>Carta {offer.requiredLicense}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {isRigidOffer
+                                  ? (TRUCK_CATALOG[rigidModelId]?.name ?? 'Camião Rígido')
+                                  : `Trator ${offer.requiredAxleConfig}+`}
+                              </span>
+                              {isRigidOffer && stopsCount > 1 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-cyan-300">{stopsCount} paragens</span>
+                                </>
+                              )}
+                              {isRigidOffer && offer.requireReverseUnload && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-amber-300">Bascular em R</span>
+                                </>
+                              )}
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums text-amber-300/90">
+                                Risco ×{offer.riskMultiplier.toFixed(2)}
+                              </span>
+                              {isNightMissionTemplate(offer) && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className={isNightWindow ? 'text-indigo-300' : 'text-amber-300'}>
+                                    {isNightWindow ? 'Noturna (22h–06h · Aberta)' : 'Noturna (22h–06h)'}
+                                  </span>
+                                </>
+                              )}
+                              {biomeCoverage.includesArctic && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-sky-300 font-medium">Neve & Gelo</span>
+                                </>
+                              )}
+                              {biomeCoverage.includesDesert && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-amber-300 font-medium">Deserto & Areia</span>
+                                </>
+                              )}
+                              {offer.isOffroadRoute && !biomeCoverage.includesArctic && !biomeCoverage.includesDesert && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-amber-300">Rota Terra</span>
+                                </>
+                              )}
+                              {offer.weatherHazard === 'storm' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-indigo-300">⚡ Trovoada</span>
+                                </>
+                              )}
+                              {offer.weatherHazard === 'rain' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-sky-300">Chuva</span>
+                                </>
+                              )}
+                              {offer.weatherHazard === 'fog' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-slate-200">Nevoeiro</span>
+                                </>
+                              )}
+                            </div>
+
+                            {/* Estimated EUR Payout & Reputation Breakdown */}
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-mono tabular-nums text-slate-300 pt-0.5">
+                              <span>
+                                Pagamento:{' '}
+                                <span className="text-emerald-400 font-bold">
+                                  S +{formatEur(offer.estimatedPayoutByRating.S)}
+                                </span>
+                                {' / '}
+                                <span className="text-emerald-300/90">
+                                  A +{formatEur(offer.estimatedPayoutByRating.A)}
+                                </span>
+                                {' / '}
+                                <span className="text-slate-300">
+                                  B +{formatEur(offer.estimatedPayoutByRating.B)}
+                                </span>
+                                {' / '}
+                                <span className="text-slate-500">
+                                  C +{formatEur(offer.estimatedPayoutByRating.C)}
+                                </span>
+                              </span>
+                              {!isSandbox && offer.hubDominatedBonusActive && (
+                                <span className="text-[12px] font-sans font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+                                  +15% HUB Dominado
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[12px] font-mono tabular-nums text-slate-500">
+                              Reputação: S +{offer.estimatedRepByRating.S} / A +{offer.estimatedRepByRating.A} / B +{offer.estimatedRepByRating.B} / C +{offer.estimatedRepByRating.C}
+                            </div>
+
+                            {/* Biome Equipment Advisory for Snow/Ice & Desert routes */}
+                            {biomeAdvisories.length > 0 && (
+                              <div
+                                data-testid={`mission-biome-advisory-${offer.id}`}
+                                className={`mt-1.5 rounded-lg border px-2.5 py-2 space-y-1.5 ${
+                                  hasBiomeWarning
+                                    ? 'bg-amber-950/35 border-amber-500/40'
+                                    : 'bg-emerald-950/25 border-emerald-500/35'
+                                }`}
+                              >
+                                {biomeAdvisories.map((adv) => {
+                                  const isReady = adv.status === 'ready';
+                                  const isAction = adv.status === 'action_needed';
+                                  const Icon = isReady
+                                    ? CheckCircle
+                                    : adv.biome === 'arctic'
+                                      ? Snowflake
+                                      : adv.status === 'warning'
+                                        ? AlertTriangle
+                                        : Sun;
+                                  return (
+                                    <div key={adv.id} className="flex items-start gap-1.5 text-[12px] leading-snug">
+                                      <Icon
+                                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                          isReady
+                                            ? 'text-emerald-400'
+                                            : isAction
+                                              ? 'text-sky-300'
+                                              : 'text-amber-300'
+                                        }`}
+                                      />
+                                      <div className="min-w-0">
+                                        <span
+                                          className={`font-semibold ${
+                                            isReady
+                                              ? 'text-emerald-300'
+                                              : isAction
+                                                ? 'text-sky-200'
+                                                : 'text-amber-200'
+                                          }`}
+                                        >
+                                          {adv.label}:{' '}
+                                        </span>
+                                        <span className="text-slate-200">{adv.message}</span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                                {(needsMountChains || needsWorkshopPrep) && (
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                    {needsMountChains && onToggleSnowChains && (
+                                      <button
+                                        type="button"
+                                        disabled={Math.abs(speedKmh) > 10}
+                                        title={
+                                          Math.abs(speedKmh) > 10
+                                            ? 'Abrande abaixo de 10 km/h para montar as correntes'
+                                            : 'Montar Correntes de Neve agora (tecla N)'
+                                        }
+                                        onClick={() => onToggleSnowChains()}
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[12px] font-semibold transition-colors ${
+                                          Math.abs(speedKmh) > 10
+                                            ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                                            : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40'
+                                        }`}
+                                      >
+                                        <Snowflake className="w-4 h-4" />
+                                        Ativar Correntes (N)
+                                      </button>
+                                    )}
+                                    {needsWorkshopPrep && onOpenWorkshop && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onClose();
+                                          onOpenWorkshop();
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[12px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors"
+                                      >
+                                        <Wrench className="w-4 h-4" />
+                                        Preparar na Oficina
+                                      </button>
+                                    )}
                                   </div>
-                                </div>
-                              );
-                            })}
-                            {(needsMountChains || needsWorkshopPrep) && (
-                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                                {needsMountChains && onToggleSnowChains && (
-                                  <button
-                                    type="button"
-                                    disabled={Math.abs(speedKmh) > 10}
-                                    title={
-                                      Math.abs(speedKmh) > 10
-                                        ? 'Abrande abaixo de 10 km/h para montar as correntes'
-                                        : 'Montar Correntes de Neve agora (tecla N)'
-                                    }
-                                    onClick={() => onToggleSnowChains()}
-                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors ${
-                                      Math.abs(speedKmh) > 10
-                                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                                        : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40'
-                                    }`}
-                                  >
-                                    <Snowflake className="w-3 h-3" />
-                                    Ativar Correntes (N)
-                                  </button>
-                                )}
-                                {needsWorkshopPrep && onOpenWorkshop && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      onClose();
-                                      onOpenWorkshop();
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors"
-                                  >
-                                    <Wrench className="w-3 h-3" />
-                                    Preparar na Oficina
-                                  </button>
                                 )}
                               </div>
                             )}
                           </div>
-                        )}
+                        </div>
 
                         {!isAvailable && lockReasons.length > 0 && (
-                          <div className="text-[11px] text-amber-400 font-medium pt-0.5">
+                          <div className="text-[12px] text-amber-400 font-medium pt-0.5">
                             Requer: {lockReasons.join(' · ')}
                           </div>
                         )}
-                        </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
@@ -892,7 +848,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
         ) : (
           /* Certificates Tab */
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-4 sm:py-5">
-            <p className="text-xs text-slate-400 mb-3.5 sm:mb-4">
+            <p className="text-[12px] text-slate-400 mb-3.5 sm:mb-4">
               Conquistas baseadas em mestria real durante missões. Cada certificado desbloqueia camiões e contratos especializados sem qualquer custo monetário.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
@@ -937,7 +893,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         <div className="flex items-start justify-between gap-2 mb-1">
                           <div className="min-w-0">
                             <h3 className="text-sm font-semibold text-white truncate">{def.name}</h3>
-                            <div className="text-[11px] text-slate-400">
+                            <div className="text-[12px] text-slate-400">
                               {def.consecutive ? 'Série consecutiva' : 'Progresso cumulativo'}
                             </div>
                           </div>
@@ -966,7 +922,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       />
                     </div>
 
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[12px] text-slate-400">
                       Desbloqueia: <span className="text-slate-300">{def.unlocksSummary}</span>
                     </div>
                   </div>
