@@ -28,6 +28,8 @@ import {
   type ExpenseCategory,
   type GameMode,
 } from '../systems/ReputationSystem';
+import { BaseSystem } from '../systems/BaseSystem';
+import { BASE_YARD_TIERS } from '../systems/BaseCatalog';
 import { formatEur } from '../systems/EconomyMath';
 import { SaveManager } from '../systems/SaveManager';
 import { TRUCK_CATALOG, TRUCK_LIST, type TruckType } from '../systems/TruckCatalog';
@@ -56,6 +58,7 @@ const EXPENSE_META: Array<{
   { key: 'repair', label: 'Oficina & Reparações', barClass: 'bg-amber-400' },
   { key: 'upgrade', label: 'Melhorias Mecânicas', barClass: 'bg-indigo-400' },
   { key: 'truck', label: 'Compra de Frota', barClass: 'bg-emerald-400' },
+  { key: 'base', label: 'Base & Instalações', barClass: 'bg-violet-400' },
   { key: 'ferry', label: 'Travessias de Ferry', barClass: 'bg-sky-400' },
   { key: 'other', label: 'Outras Despesas', barClass: 'bg-slate-400' },
 ];
@@ -83,11 +86,17 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
       setConfirmReset(false);
       return;
     }
-    return ReputationSystem.getInstance().subscribe(() => setRepVersion((v) => v + 1));
+    const u1 = ReputationSystem.getInstance().subscribe(() => setRepVersion((v) => v + 1));
+    const u2 = BaseSystem.getInstance().subscribe(() => setRepVersion((v) => v + 1));
+    return () => {
+      u1();
+      u2();
+    };
   }, [open]);
 
   const repSys = ReputationSystem.getInstance();
   const garSys = GarageSystem.getInstance();
+  const baseSys = BaseSystem.getInstance();
 
   const snapshot = useMemo(() => {
     const economy = repSys.getEconomyTotals();
@@ -99,6 +108,11 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
     const unlockedCerts = certificates.filter((c) => c.unlocked).length;
     const unlockedLicenses = licenses.filter((l) => l.unlocked).length;
     const dominatedHubsCount = hubs.filter((h) => garSys.isHubDominated(h.id)).length;
+    const company = baseSys.getCompanyProfile();
+    const baseState = baseSys.getBaseState();
+    const yardLevel = baseSys.getYardLevel();
+    const slotCapacity = baseSys.getSlotCapacity();
+    const usedSlots = baseSys.getUsedSlotCount();
     return {
       economy,
       stats,
@@ -111,8 +125,13 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
       acquiredTrucks: acquiredFleet.length,
       totalTrucks: TRUCK_LIST.length,
       dominatedHubsCount,
+      company,
+      baseState,
+      yardLevel,
+      slotCapacity,
+      usedSlots,
     };
-  }, [open, repVersion, hubs, licenses, hubReputation, gameMode, money, repSys, garSys]);
+  }, [open, repVersion, hubs, licenses, hubReputation, gameMode, money, repSys, garSys, baseSys]);
 
   if (!open) return null;
 
@@ -154,6 +173,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         onNotify(res.error ?? 'Backup inválido.', 'blocked');
         return;
       }
+      BaseSystem.getInstance().reloadFromStorage();
       onImportBackupDone();
       onNotify(`Backup restaurado (${res.restoredKeys} registos).`, 'success');
     } catch {
@@ -197,6 +217,11 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
               </div>
               <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">
                 Patente Nível {rank.level}: <strong className="text-amber-300">{rank.title}</strong> ·{' '}
+                <span style={{ color: snapshot.company.accentColor }} className="font-semibold">
+                  [{snapshot.company.tag}] {snapshot.company.name}
+                </span>{' '}
+                · {BASE_YARD_TIERS[snapshot.yardLevel].label}
+                {snapshot.slotCapacity > 0 ? ` (${snapshot.usedSlots}/${snapshot.slotCapacity})` : ''} ·{' '}
                 {activeTruckName} · {currentHubName}
               </p>
             </div>

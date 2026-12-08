@@ -23,6 +23,7 @@ import {
   type DealershipId,
   type TruckType,
 } from '../systems/TruckCatalog';
+import { BaseSystem } from '../systems/BaseSystem';
 import { formatEur, getFuelUnitLabel } from '../systems/EconomyMath';
 import { TruckPreviewStage } from './TruckPreviewStage';
 
@@ -39,6 +40,7 @@ interface DealershipModalProps {
   onAcquireTruck: (dealershipId: DealershipId, truckType: TruckType, swapNow: boolean) => void;
   onSwapTruck: (truckId: string, remoteSandbox: boolean) => void;
   onOpenFleet: () => void;
+  onOpenBase?: () => void;
   onOpenWorldMapStands: () => void;
 }
 
@@ -55,9 +57,11 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
   onAcquireTruck,
   onSwapTruck,
   onOpenFleet,
+  onOpenBase,
   onOpenWorldMapStands,
 }) => {
   const repSys = ReputationSystem.getInstance();
+  const baseSys = BaseSystem.getInstance();
   const licSys = LicenseSystem.getInstance();
   const isSandbox = gameMode === 'sandbox';
 
@@ -69,8 +73,13 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
   const [fleetVersion, setFleetVersion] = useState(0);
   useEffect(() => {
     if (!open) return;
-    return repSys.subscribe(() => setFleetVersion((v) => v + 1));
-  }, [open, repSys]);
+    const u1 = repSys.subscribe(() => setFleetVersion((v) => v + 1));
+    const u2 = baseSys.subscribe(() => setFleetVersion((v) => v + 1));
+    return () => {
+      u1();
+      u2();
+    };
+  }, [open, repSys, baseSys]);
 
   const fleet = useMemo(
     () => (open ? repSys.getFleet() : []),
@@ -84,6 +93,11 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
     const st = fleet.find((f) => f.type === m.id);
     return isSandbox || Boolean(st?.claimed || st?.isActive);
   }).length;
+  const claimedCount = fleet.filter((f) => f.claimed || f.isActive).length;
+  const careerBaseGate = isSandbox ? { ok: true } : baseSys.canAcquireNewTruckInCareer(claimedCount);
+  const baseSlotCapacity = baseSys.getSlotCapacity();
+  const baseUsedSlots = baseSys.getUsedSlotCount();
+  const isAtBaseArea = baseSys.isPointInBaseArea(activeTruckPos.x, activeTruckPos.y, 24);
 
   return (
     <div
@@ -182,7 +196,42 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
         </div>
 
         {/* Showroom Grid */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-4 sm:py-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-4 sm:py-5 space-y-4">
+          {!isSandbox && (
+            <div
+              data-testid="dealership-base-banner"
+              className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                careerBaseGate.ok
+                  ? 'border-cyan-500/35 bg-cyan-950/20 text-slate-200'
+                  : 'border-amber-500/40 bg-amber-950/30 text-amber-100'
+              }`}
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="font-semibold text-white">
+                  Entrega na Base · {baseSys.isOwned() ? `${baseUsedSlots}/${baseSlotCapacity} vagas ocupadas` : 'Sem Pátio Base'}
+                </div>
+                <div className="text-slate-300">
+                  {careerBaseGate.ok
+                    ? 'Em Carreira, cada novo camião adquirido no Stand é entregue numa vaga da tua Base.'
+                    : careerBaseGate.reason}
+                </div>
+              </div>
+              {onOpenBase && (
+                <button
+                  type="button"
+                  data-testid="btn-dealership-open-base"
+                  onClick={() => {
+                    onClose();
+                    onOpenBase();
+                  }}
+                  className="min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Abrir Empresa &amp; Base
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
             {models.map((spec) => {
               const state = fleet.find((f) => f.type === spec.id);
@@ -191,14 +240,14 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
               const hasLicense = isSandbox || licSys.isUnlocked(spec.requiredLicense);
               const canAfford = isSandbox || isOwned || money >= spec.priceEur;
               const missingEur = Math.max(0, spec.priceEur - money);
-              const canAcquire = isSandbox || (hasLicense && canAfford);
+              const canAcquire = isSandbox || (hasLicense && canAfford && careerBaseGate.ok);
 
               const distPx = state
                 ? Math.hypot(state.x - activeTruckPos.x, state.y - activeTruckPos.y)
                 : Infinity;
               const withinSwapRange = distPx <= 160;
               const canSwapOwned =
-                Boolean(state) && !isActive && (isSandbox || (isOwned && withinSwapRange && isStopped));
+                Boolean(state) && !isActive && (isSandbox || (isOwned && isAtBaseArea && withinSwapRange && isStopped));
 
               const topSpeedKmh = pxPerSecToKmh(spec.maxForwardSpeed);
               const unitLabel = getFuelUnitLabel(spec.id);
@@ -366,52 +415,61 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                         >
                           {isSandbox
                             ? 'Conduzir Agora (Sandbox)'
-                            : withinSwapRange && !isStopped
-                              ? 'Pare para trocar'
-                              : withinSwapRange
-                                ? 'Assumir Controlo'
-                                : 'Já na Tua Frota'}
+                            : !isAtBaseArea
+                              ? 'Troca apenas na Base'
+                              : withinSwapRange && !isStopped
+                                ? 'Pare para trocar'
+                                : withinSwapRange
+                                  ? 'Assumir Controlo'
+                                  : 'Já na Tua Frota'}
                         </button>
                       </>
                     ) : canAcquire ? (
-                      <>
+                      isSandbox ? (
+                        <>
+                          <button
+                            type="button"
+                            data-testid={`btn-acquire-park-${spec.id}`}
+                            onClick={() => {
+                              onAcquireTruck(dealershipId, spec.id, false);
+                            }}
+                            className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
+                          >
+                            Comprar p/ Frota
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`btn-acquire-drive-${spec.id}`}
+                            onClick={() => {
+                              onAcquireTruck(dealershipId, spec.id, true);
+                              onClose();
+                            }}
+                            className="flex-1 py-2 px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap text-slate-950 hover:opacity-90"
+                            style={{ backgroundColor: stand.accentColor }}
+                          >
+                            Adquirir e Conduzir
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           data-testid={`btn-acquire-park-${spec.id}`}
                           onClick={() => {
                             onAcquireTruck(dealershipId, spec.id, false);
                           }}
-                          className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
+                          className="w-full min-h-[40px] py-2 px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap text-slate-950 hover:opacity-90 font-mono tabular-nums"
+                          style={{ backgroundColor: stand.accentColor }}
                         >
-                          Comprar p/ Frota
+                          Comprar · Entregar na Base · {formatEur(spec.priceEur)}
                         </button>
-                        <button
-                          type="button"
-                          data-testid={`btn-acquire-drive-${spec.id}`}
-                          disabled={!isSandbox && !isStopped}
-                          onClick={() => {
-                            onAcquireTruck(dealershipId, spec.id, true);
-                            onClose();
-                          }}
-                          className={`flex-1 py-2 px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                            isSandbox || isStopped
-                              ? 'text-slate-950 hover:opacity-90'
-                              : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
-                          }`}
-                          style={isSandbox || isStopped ? { backgroundColor: stand.accentColor } : undefined}
-                        >
-                          {!isSandbox && !isStopped
-                            ? 'Pare para sair com este camião'
-                            : isSandbox
-                              ? 'Adquirir e Conduzir'
-                              : `Comprar · ${formatEur(spec.priceEur)}`}
-                        </button>
-                      </>
+                      )
                     ) : (
                       <div className="w-full py-2 px-3 rounded-lg text-xs font-medium text-center bg-slate-900/70 text-slate-400 border border-slate-800">
                         {!hasLicense
                           ? `Requer Carta ${spec.requiredLicense} na Escola de Camionagem`
-                          : `Saldo insuficiente · Faltam ${formatEur(missingEur)}`}
+                          : !canAfford
+                            ? `Saldo insuficiente · Faltam ${formatEur(missingEur)}`
+                            : (careerBaseGate.reason ?? 'Requer Pátio Base com vaga livre')}
                       </div>
                     )}
                   </div>

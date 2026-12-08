@@ -29,6 +29,7 @@ import {
   Power,
   Volume2,
   Ship,
+  Building2,
 } from 'lucide-react';
 import type { TimePeriod } from '../systems/TimeOfDaySystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
@@ -239,6 +240,8 @@ export interface DrivingOverlaysProps {
   onSwapTruck: (truckId: string, teleport: boolean) => void;
   onOpenDrivingSchool: () => void;
   onOpenHubDispatch: (hubId: string) => void;
+  onOpenBaseModal: () => void;
+  onOpenBaseDispatch: () => void;
   onOpenDealership: (dealershipId: DealershipId) => void;
   onOpenFerry: (terminalId: FerryTerminalId) => void;
   onToggleRigidPto: () => void;
@@ -269,6 +272,8 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
     onSwapTruck,
     onOpenDrivingSchool,
     onOpenHubDispatch,
+    onOpenBaseModal,
+    onOpenBaseDispatch,
     onOpenDealership,
     onOpenFerry,
     onToggleRigidPto,
@@ -395,7 +400,7 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
           );
         })()}
 
-        {/* PORTABLE SNOW CHAINS QUICK TOGGLE (N) — desktop/keyboard only; touch uses the ice-only control in TouchControls */}
+        {/* PORTABLE SNOW CHAINS QUICK TOGGLE (N) — desktop/keyboard only; touch uses SnowChainsButton in TouchControls */}
         {!isEditorMode &&
           !modalOpen &&
           !showTouchControls &&
@@ -1212,6 +1217,117 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                         </kbd>
                       </button>
                     </div>
+                  </div>
+                )}
+
+              {/* PLAYER BASE DISPATCH OFFICE PROMPT */}
+              {!isEditorMode &&
+                !modalOpen &&
+                !examActive &&
+                telemetry.nearbyBaseDispatch &&
+                !telemetry.nearbyHubDispatch &&
+                !telemetry.nearbyDealership &&
+                !telemetry.nearbyDrivingSchool &&
+                !telemetry.nearbySwapTruck && (
+                  <div
+                    data-testid="base-dispatch-prompt"
+                    className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] px-3 py-2.5 flex items-center gap-3`}
+                    style={{ borderColor: `${telemetry.companyAccentColor}b3` }}
+                  >
+                    <div
+                      className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `${telemetry.companyAccentColor}22`,
+                        borderColor: `${telemetry.companyAccentColor}66`,
+                        color: telemetry.companyAccentColor,
+                      }}
+                    >
+                      <ClipboardList className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="text-[10px] font-mono font-bold uppercase tracking-wider leading-none truncate"
+                        style={{ color: telemetry.companyAccentColor }}
+                      >
+                        Despacho da Sede · {telemetry.companyTag}
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5 leading-tight">
+                        {telemetry.companyName}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight">
+                        Iniciar qualquer missão a partir da Base
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="btn-base-dispatch-prompt"
+                      onClick={onOpenBaseDispatch}
+                      className="shrink-0 min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-extrabold text-slate-950 shadow-md transition hover:opacity-90 active:scale-95 flex items-center gap-1.5 whitespace-nowrap"
+                      style={{ backgroundColor: telemetry.companyAccentColor }}
+                    >
+                      <span>Missões</span>
+                      <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                        E
+                      </kbd>
+                    </button>
+                  </div>
+                )}
+
+              {/* PLAYER BASE GATE PROMPT (Terreno Base / Gerir Sede) */}
+              {!isEditorMode &&
+                !modalOpen &&
+                !examActive &&
+                telemetry.nearbyBaseGate &&
+                !telemetry.nearbyBaseDispatch &&
+                !telemetry.nearbyHubDispatch &&
+                !telemetry.nearbyDealership &&
+                !telemetry.nearbyDrivingSchool &&
+                !telemetry.nearbySwapTruck && (
+                  <div
+                    data-testid="base-gate-prompt"
+                    className={`${promptAnchorClass} bg-slate-950/92 backdrop-blur-md border rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] px-3 py-2.5 flex items-center gap-3`}
+                    style={{ borderColor: `${telemetry.companyAccentColor}b3` }}
+                  >
+                    <div
+                      className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `${telemetry.companyAccentColor}22`,
+                        borderColor: `${telemetry.companyAccentColor}66`,
+                        color: telemetry.companyAccentColor,
+                      }}
+                    >
+                      <Building2 className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="text-[10px] font-mono font-bold uppercase tracking-wider leading-none truncate"
+                        style={{ color: telemetry.companyAccentColor }}
+                      >
+                        {telemetry.nearbyBaseGate.owned
+                          ? `Base da Empresa · ${telemetry.companyTag}`
+                          : 'Terreno à Venda'}
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-white truncate mt-0.5 leading-tight">
+                        {telemetry.companyName}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight font-mono tabular-nums">
+                        {telemetry.nearbyBaseGate.owned
+                          ? `Pátio Nível ${telemetry.nearbyBaseGate.yardLevel} · ${telemetry.baseSlotsUsed}/${telemetry.baseSlotCapacity} vagas`
+                          : 'Pátio Inicial (3 vagas) · 22.000 €'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="btn-base-gate-prompt"
+                      onClick={onOpenBaseModal}
+                      className="shrink-0 min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-extrabold text-slate-950 shadow-md transition hover:opacity-90 active:scale-95 flex items-center gap-1.5 whitespace-nowrap"
+                      style={{ backgroundColor: telemetry.companyAccentColor }}
+                    >
+                      <span>{telemetry.nearbyBaseGate.owned ? 'Gerir Base' : 'Comprar Base'}</span>
+                      <kbd className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono font-black leading-none">
+                        E
+                      </kbd>
+                    </button>
                   </div>
                 )}
 

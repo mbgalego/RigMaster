@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { RoadNetwork, SURFACE_GRIP } from '../systems/RoadNetwork';
 import { WorldTerrain } from './WorldTerrain';
 import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
-import type { FlatSurfacePatterns, SolidSpriteImages } from './StaticWorldChunks';
+import type { FlatSpriteImages, FlatSurfacePatterns, SolidSpriteImages } from './StaticWorldChunks';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 import { DEALERSHIP_CATALOG, type DealershipId } from '../systems/TruckCatalog';
 import { getSchoolTruckSpec } from '../systems/SchoolTruckCatalog';
@@ -25,6 +25,7 @@ import {
 export interface FlatSurfaceTarget {
   ctx: CanvasRenderingContext2D;
   patterns: FlatSurfacePatterns;
+  images?: FlatSpriteImages;
   markUsed: () => void;
 }
 
@@ -79,7 +80,7 @@ export type WObjType =
   | 'gas_canopy'      // asphalt station forecourt apron with fueling-zone markings (flat)
   | 'air_water'       // tyre-air, water & vacuum service island (solid)
   | 'price_sign'      // fuel price totem (solid)
-  | 'lamp'            // street lamp (solid small)
+  | 'lamp'            // street lamp & yard floodlight (variant: street|double|historic|solar|floodlight)
   | 'sign'            // traffic sign (stop|yield|speed|speed_30|speed_80|speed_120|no_parking|no_entry|no_trucks|trucks_only|pedestrian|roundabout|mandatory_straight|mandatory_right|mandatory_left|keep_right|priority_road|one_way|parking|steep_uphill|steep_downhill|danger_curve|danger_roundabout|danger_work)
   | 'traffic_light'   // signal head (params: dir 'n'|'s'|'e'|'w', group 0|1)
   | 'wind_turbine'    // alpine wind turbine (solid mast base + animated spinning 3-blade rotor)
@@ -196,7 +197,7 @@ export function compoundPartWorldObject(compound: WorldObject, index: number): W
 }
 
 interface DockZone { x: number; y: number; width: number; height: number; requiredAngle: number; id: string; }
-export interface RepairBay { x: number; y: number; width: number; height: number; angle: number; garageId: string; }
+export interface RepairBay { x: number; y: number; width: number; height: number; angle: number; garageId: string; isBaseGarage?: boolean; }
 export interface DrivingSchoolZone {
   x: number;
   y: number;
@@ -711,14 +712,129 @@ export class WorldObjects {
     string,
     { canopy: Phaser.GameObjects.Image; alpha: number }
   >();
+  private streetLampSprites = new Map<string, Phaser.GameObjects.Image>();
+  private trafficLightSprites = new Map<string, Phaser.GameObjects.Image>();
+  private static streetLampSpriteLoaded = false;
 
-  /** World position of the streetlamp luminaire head (offset +22px along its arm). */
+  /** World position of the streetlamp luminaire head. */
   public static getLampBulbPos(o: WorldObject): { x: number; y: number } {
-    const reach = 22;
-    return {
-      x: o.x + Math.cos(o.angle) * reach,
-      y: o.y + Math.sin(o.angle) * reach,
-    };
+    return WorldObjects.getLampLightProfile(o).occluderPos;
+  }
+
+  /**
+   * Returns calibrated lighting geometry, color, intensity, and multi-bulb cores
+   * for all 5 lamp variants (`street`, `double`, `historic`, `solar`, `floodlight`).
+   */
+  public static getLampLightProfile(o: WorldObject): {
+    variant: 'street' | 'double' | 'historic' | 'solar' | 'floodlight';
+    occluderPos: { x: number; y: number };
+    poolPos: { x: number; y: number };
+    poolRadius: number;
+    poolColor: number;
+    baseAlpha: number;
+    overheadRadius: number;
+    overheadAlpha: number;
+    bulbRadius: number;
+    bulbColor: number;
+    bulbCoreColor: number;
+    bulbs: Array<{ x: number; y: number }>;
+  } {
+    const v = (o.variant || 'street') as 'street' | 'double' | 'historic' | 'solar' | 'floodlight';
+    const cos = Math.cos(o.angle);
+    const sin = Math.sin(o.angle);
+    const rot = (lx: number, ly: number) => ({
+      x: o.x + lx * cos - ly * sin,
+      y: o.y + lx * sin + ly * cos,
+    });
+
+    switch (v) {
+      case 'double': {
+        return {
+          variant: 'double',
+          occluderPos: { x: o.x, y: o.y },
+          poolPos: { x: o.x, y: o.y },
+          poolRadius: 335,
+          poolColor: 0xffd98a,
+          baseAlpha: 0.54,
+          overheadRadius: 170,
+          overheadAlpha: 0.17,
+          bulbRadius: 8.5,
+          bulbColor: 0xffebb8,
+          bulbCoreColor: 0xfff8df,
+          bulbs: [rot(-20, 0), rot(20, 0)],
+        };
+      }
+      case 'historic': {
+        return {
+          variant: 'historic',
+          occluderPos: { x: o.x, y: o.y },
+          poolPos: { x: o.x, y: o.y },
+          poolRadius: 215,
+          poolColor: 0xffb347,
+          baseAlpha: 0.46,
+          overheadRadius: 115,
+          overheadAlpha: 0.13,
+          bulbRadius: 8.5,
+          bulbColor: 0xffc66e,
+          bulbCoreColor: 0xfff2cc,
+          bulbs: [{ x: o.x, y: o.y }],
+        };
+      }
+      case 'solar': {
+        const head = rot(20, 0);
+        return {
+          variant: 'solar',
+          occluderPos: head,
+          poolPos: head,
+          poolRadius: 255,
+          poolColor: 0xdbeafe,
+          baseAlpha: 0.48,
+          overheadRadius: 135,
+          overheadAlpha: 0.15,
+          bulbRadius: 8.5,
+          bulbColor: 0xdbeafe,
+          bulbCoreColor: 0xf8fafc,
+          bulbs: [head],
+        };
+      }
+      case 'floodlight': {
+        const head = rot(16, 0);
+        return {
+          variant: 'floodlight',
+          occluderPos: head,
+          poolPos: rot(135, 0),
+          poolRadius: 520,
+          poolColor: 0xeef6ff,
+          baseAlpha: 0.76,
+          overheadRadius: 270,
+          overheadAlpha: 0.25,
+          bulbRadius: 13,
+          bulbColor: 0xdbeafe,
+          bulbCoreColor: 0xffffff,
+          bulbs: [rot(16, -7), rot(16, 7)],
+        };
+      }
+      case 'street':
+      default: {
+        const s = Math.max(0.7, Math.min(2.2, Math.max(o.w, o.h) / 14));
+        const reach = WorldObjects.streetLampSpriteLoaded ? 66.4 * s : 22;
+        const head = rot(reach, 0);
+        return {
+          variant: 'street',
+          occluderPos: head,
+          poolPos: head,
+          poolRadius: 265,
+          poolColor: 0xffc966,
+          baseAlpha: 0.48,
+          overheadRadius: 135,
+          overheadAlpha: 0.15,
+          bulbRadius: 9,
+          bulbColor: 0xffe7a8,
+          bulbCoreColor: 0xfff6d6,
+          bulbs: [head],
+        };
+      }
+    }
   }
 
   constructor(scene: Phaser.Scene) {
@@ -741,9 +857,15 @@ export class WorldObjects {
     for (const entry of this.pineCanopySprites.values()) {
       entry.canopy.setLighting(false).setTint(this.ambientTint);
     }
+    for (const img of this.streetLampSprites.values()) {
+      img.setLighting(false).setTint(this.ambientTint);
+    }
+    for (const img of this.trafficLightSprites.values()) {
+      img.setLighting(false).setTint(this.ambientTint);
+    }
   }
 
-  /** Applies time-of-day / weather ambient color to overhead roofs, turbine rotors, and treetops. */
+  /** Applies time-of-day / weather ambient color to overhead roofs, turbine rotors, streetlamps, signals, and treetops. */
   public setAmbientTint(ambientHex: number) {
     const quantized =
       ambientHex === 0xffffff
@@ -760,6 +882,21 @@ export class WorldObjects {
     for (const entry of this.pineCanopySprites.values()) {
       entry.canopy.setTint(quantized);
     }
+    for (const img of this.streetLampSprites.values()) {
+      img.setTint(quantized);
+    }
+    for (const img of this.trafficLightSprites.values()) {
+      img.setTint(quantized);
+    }
+  }
+
+  public hideOverheadSprites() {
+    for (const img of this.streetLampSprites.values()) {
+      img.setVisible(false);
+    }
+    for (const img of this.trafficLightSprites.values()) {
+      img.setVisible(false);
+    }
   }
 
   public hideDynamicSprites() {
@@ -774,6 +911,7 @@ export class WorldObjects {
     for (const entry of this.pineCanopySprites.values()) {
       entry.canopy.setVisible(false);
     }
+    this.hideOverheadSprites();
   }
 
   // ======================================================================
@@ -986,6 +1124,7 @@ export class WorldObjects {
         height: bayDepth,
         angle: gObj.angle,
         garageId: gObj.id,
+        isBaseGarage: Boolean(gObj.params?.isBaseGarage),
       });
     };
     for (const o of this.objects) {
@@ -1253,7 +1392,7 @@ export class WorldObjects {
   public get parkingPads(): ParkingPadSpec[] {
     const pads: ParkingPadSpec[] = [];
     const pushPad = (o: WorldObject) => {
-      if (o.type !== 'parking_pad') return;
+      if (o.type !== 'parking_pad' || o.params?.isBaseSlot) return;
       const raw = o.variant;
       const variant: ParkingPadStyle =
         raw === 'concrete' || raw === 'hazard' || raw === 'clean' ? raw : 'asphalt';
@@ -1284,13 +1423,100 @@ export class WorldObjects {
     return this.cachedHubSigns;
   }
 
-  /** All gas pumps currently placed in the world (version-cached). */
+  /** All gas pumps currently placed in the world (top-level and inside compound objects, version-cached). */
   public get gasPumps(): WorldObject[] {
     if (this.cachedGasPumpsVersion !== this.version) {
-      this.cachedGasPumps = this.objects.filter((o) => o.type === 'gas_pump');
+      const pumps: WorldObject[] = [];
+      for (const o of this.objects) {
+        if (o.type === 'gas_pump') {
+          pumps.push(o);
+        } else if (o.type === 'compound') {
+          const parts = compoundParts(o);
+          for (let i = 0; i < parts.length; i++) {
+            if (parts[i].type === 'gas_pump') {
+              const partObj = compoundPartWorldObject(o, i);
+              if (partObj) pumps.push(partObj);
+            }
+          }
+        }
+      }
+      this.cachedGasPumps = pumps;
       this.cachedGasPumpsVersion = this.version;
     }
     return this.cachedGasPumps;
+  }
+
+  /** Finds the player Base compound object if present in the current world. */
+  public findPlayerBaseObject(objectId: string = 'wo_player_base'): WorldObject | null {
+    return (
+      this.objects.find((o) => o.id === objectId) ??
+      this.objects.find((o) => o.type === 'compound' && o.params?.isPlayerBase === true) ??
+      null
+    );
+  }
+
+  /** Creates or swaps in-place the progressive player Base compound and refreshes physics bodies. */
+  public upsertPlayerBaseObject(
+    spec: {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      angle: number;
+      parts: CompoundPart[];
+      params: Record<string, unknown>;
+    },
+    objectId: string = 'wo_player_base',
+  ): WorldObject {
+    const existing = this.findPlayerBaseObject(objectId);
+    let target: WorldObject;
+    let prevPos: { x: number; y: number; rObj: WorldObject } | null = null;
+
+    if (existing) {
+      prevPos = {
+        x: existing.x,
+        y: existing.y,
+        rObj: { ...existing },
+      };
+      existing.type = 'compound';
+      existing.x = spec.x;
+      existing.y = spec.y;
+      existing.w = spec.w;
+      existing.h = spec.h;
+      existing.angle = spec.angle;
+      existing.variant = 'player_base';
+      existing.params = {
+        ...(existing.params ?? {}),
+        ...spec.params,
+        isPlayerBase: true,
+        parts: spec.parts,
+      };
+      target = existing;
+    } else {
+      target = {
+        id: objectId,
+        type: 'compound',
+        x: spec.x,
+        y: spec.y,
+        w: spec.w,
+        h: spec.h,
+        angle: spec.angle,
+        variant: 'player_base',
+        params: {
+          ...spec.params,
+          isPlayerBase: true,
+          parts: spec.parts,
+        },
+      };
+      this.objects.push(target);
+    }
+
+    this.rebuildIndex();
+    if (prevPos) {
+      this.refreshSolidBodiesAround(prevPos.x, prevPos.y, prevPos.rObj);
+    }
+    this.refreshSolidBodiesAround(target.x, target.y, target);
+    return target;
   }
 
   /** Rotated-rect hit test for the object editor (padded for easy grabbing) */
@@ -2633,11 +2859,13 @@ export class WorldObjects {
     const y0 = Math.floor((view.y - margin) / OBJ_CELL), y1 = Math.floor((view.y + view.height + margin) / OBJ_CELL);
     const drawn = new Set<string>();
     const drawBulb = (o: WorldObject) => {
-      const bulb = WorldObjects.getLampBulbPos(o);
-      overheadLights.fillStyle(0xffe7a8, 0.38);
-      overheadLights.fillCircle(bulb.x, bulb.y, 9);
-      overheadLights.fillStyle(0xfff6d6, 0.96);
-      overheadLights.fillCircle(bulb.x, bulb.y, 4);
+      const prof = WorldObjects.getLampLightProfile(o);
+      for (const bulb of prof.bulbs) {
+        overheadLights.fillStyle(prof.bulbColor, 0.42);
+        overheadLights.fillCircle(bulb.x, bulb.y, prof.bulbRadius);
+        overheadLights.fillStyle(prof.bulbCoreColor, 0.96);
+        overheadLights.fillCircle(bulb.x, bulb.y, prof.bulbRadius * 0.46);
+      }
     };
     for (let cy = y0; cy <= y1; cy++) {
       for (let cx = x0; cx <= x1; cx++) {
@@ -3312,6 +3540,134 @@ export class WorldObjects {
   }
 
   /**
+   * Renders overhead cantilevered streetlamp sprites (`prop_lamp_street`) above vehicles (depth 14).
+   * Anchored at the square bolted pole base `(0.057, 0.5)` so the cobra-head luminaire aligns with `getLampLightProfile`.
+   */
+  public renderOverheadLamps(view: Phaser.Geom.Rectangle, margin = 420) {
+    const hasTex = SpriteRegistry.hasTexture(this.scene, 'prop_lamp_street');
+    WorldObjects.streetLampSpriteLoaded = hasTex;
+    if (!hasTex) {
+      for (const img of this.streetLampSprites.values()) img.setVisible(false);
+      return;
+    }
+
+    const x0 = Math.floor((view.x - margin) / OBJ_CELL), x1 = Math.floor((view.x + view.width + margin) / OBJ_CELL);
+    const y0 = Math.floor((view.y - margin) / OBJ_CELL), y1 = Math.floor((view.y + view.height + margin) / OBJ_CELL);
+    const seen = new Set<string>();
+
+    const updateLamp = (o: WorldObject) => {
+      if ((o.variant || 'street') !== 'street') return;
+      if (seen.has(o.id)) return;
+      seen.add(o.id);
+
+      const s = Math.max(0.7, Math.min(2.2, Math.max(o.w, o.h) / 14));
+      let img = this.streetLampSprites.get(o.id);
+      if (!img) {
+        img = this.scene.add
+          .image(o.x, o.y, 'prop_lamp_street')
+          .setOrigin(0.057, 0.5)
+          .setDepth(14)
+          .setLighting(false);
+        this.streetLampSprites.set(o.id, img);
+      }
+      img
+        .setPosition(o.x, o.y)
+        .setDisplaySize(80 * s, 9.25 * s)
+        .setRotation(o.angle)
+        .setTint(this.ambientTint)
+        .setVisible(true);
+    };
+
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const list = this.grid.get(`${cx}_${cy}`);
+        if (!list) continue;
+        for (const o of list) {
+          if (o.type === 'lamp') {
+            updateLamp(o);
+          } else if (o.type === 'compound') {
+            const parts = compoundParts(o);
+            for (let i = 0; i < parts.length; i++) {
+              if (parts[i].type !== 'lamp') continue;
+              const p = compoundPartWorldObject(o, i);
+              if (!p) continue;
+              if (p.x + margin < view.x || p.x - margin > view.x + view.width) continue;
+              if (p.y + margin < view.y || p.y - margin > view.y + view.height) continue;
+              updateLamp(p);
+            }
+          }
+        }
+      }
+    }
+
+    for (const [id, img] of this.streetLampSprites.entries()) {
+      if (!seen.has(id)) img.setVisible(false);
+    }
+  }
+
+  /**
+   * Renders overhead cantilevered European traffic signal housings (`prop_traffic_light`) at depth 14
+   * so vehicles pass beneath the arm while glowing LED lenses render on top at depth 14.5.
+   */
+  public renderOverheadTrafficLights(view: Phaser.Geom.Rectangle, margin = 380) {
+    if (!SpriteRegistry.hasTexture(this.scene, 'prop_traffic_light')) {
+      for (const img of this.trafficLightSprites.values()) img.setVisible(false);
+      return;
+    }
+
+    const x0 = Math.floor((view.x - margin) / OBJ_CELL), x1 = Math.floor((view.x + view.width + margin) / OBJ_CELL);
+    const y0 = Math.floor((view.y - margin) / OBJ_CELL), y1 = Math.floor((view.y + view.height + margin) / OBJ_CELL);
+    const seen = new Set<string>();
+
+    const updateSignal = (o: WorldObject) => {
+      if (seen.has(o.id)) return;
+      seen.add(o.id);
+
+      let img = this.trafficLightSprites.get(o.id);
+      if (!img) {
+        img = this.scene.add
+          .image(o.x, o.y, 'prop_traffic_light')
+          .setOrigin(0.985, 0.469)
+          .setDepth(14)
+          .setLighting(false);
+        this.trafficLightSprites.set(o.id, img);
+      }
+      img
+        .setPosition(o.x, o.y)
+        .setDisplaySize(72, 20.1)
+        .setRotation(o.angle)
+        .setTint(this.ambientTint)
+        .setVisible(true);
+    };
+
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const list = this.grid.get(`${cx}_${cy}`);
+        if (!list) continue;
+        for (const o of list) {
+          if (o.type === 'traffic_light') {
+            updateSignal(o);
+          } else if (o.type === 'compound') {
+            const parts = compoundParts(o);
+            for (let i = 0; i < parts.length; i++) {
+              if (parts[i].type !== 'traffic_light') continue;
+              const p = compoundPartWorldObject(o, i);
+              if (!p) continue;
+              if (p.x + margin < view.x || p.x - margin > view.x + view.width) continue;
+              if (p.y + margin < view.y || p.y - margin > view.y + view.height) continue;
+              updateSignal(p);
+            }
+          }
+        }
+      }
+    }
+
+    for (const [id, img] of this.trafficLightSprites.entries()) {
+      if (!seen.has(id)) img.setVisible(false);
+    }
+  }
+
+  /**
    * Traffic lights + glowing streetlamp bulbs — unlit emissive layer.
    * Actual ground/building illumination is handled by WorldLightPools + Phaser 4 WebGL Lights.
    */
@@ -3411,7 +3767,51 @@ export class WorldObjects {
       const x0 = o.x - o.w / 2, y0 = o.y - o.h / 2;
       switch (o.type) {
         case 'dock': {
-          // Cais portuário/industrial: laje em betão com juntas, defensas em borracha, cabeços de amarração e nivelador
+          // Cais portuário/industrial: sprite dedicado (`prop_dock`) com extensão em betão para docas alongadas
+          const dockImg = flatTex?.images?.prop_dock;
+          if (flatTex && dockImg) {
+            const ctx = flatTex.ctx;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            const hw = o.w / 2;
+            const hh = o.h / 2;
+            if (o.h > o.w * 1.25) {
+              // Baía profunda de reboque (ex. 112x300): laje de betão a toda a altura + cabeça da doca sem distorção no topo (-Y)
+              if (flatTex.patterns.concrete) {
+                ctx.fillStyle = flatTex.patterns.concrete;
+                ctx.fillRect(-hw, -hh, o.w, o.h);
+                ctx.fillStyle = 'rgba(24, 30, 42, 0.34)';
+                ctx.fillRect(-hw, -hh, o.w, o.h);
+              } else {
+                ctx.fillStyle = '#475569';
+                ctx.fillRect(-hw, -hh, o.w, o.h);
+              }
+              const headH = Math.min(o.h, Math.max(o.w, 96));
+              ctx.drawImage(dockImg, -hw, -hh, o.w, headH);
+              // Guias amarelas discretas a prolongar a baía até à traseira
+              ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(-hw + 4, -hh + headH - 2, o.w - 8, o.h - headH - 2);
+              ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+              ctx.lineWidth = 2;
+              ctx.strokeRect(-hw, -hh, o.w, o.h);
+            } else if (o.w > o.h * 1.25) {
+              // Cais largo horizontal: repete módulos lado a lado proporcionalmente
+              const natAspect = dockImg.width > 0 && dockImg.height > 0 ? dockImg.width / dockImg.height : 1;
+              const tiles = Math.max(1, Math.round((o.w / Math.max(1, o.h)) / natAspect));
+              const tileW = o.w / tiles;
+              for (let i = 0; i < tiles; i++) {
+                ctx.drawImage(dockImg, -hw + i * tileW, -hh, tileW, o.h);
+              }
+            } else {
+              ctx.drawImage(dockImg, -hw, -hh, o.w, o.h);
+            }
+            ctx.restore();
+            flatTex.markUsed();
+            break;
+          }
+          // Vector fallback when sprite is unavailable
           if (flatTex?.patterns.concrete) {
             this.fillTexturedFlatRect(
               flatTex,
@@ -3459,6 +3859,17 @@ export class WorldObjects {
           break;
         }
         case 'exam_dock': {
+          const examImg = flatTex?.images?.prop_exam_dock;
+          if (flatTex && examImg) {
+            const ctx = flatTex.ctx;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            ctx.drawImage(examImg, -o.w / 2, -o.h / 2, o.w, o.h);
+            ctx.restore();
+            flatTex.markUsed();
+            break;
+          }
           g.fillStyle(0x1d3b45, 1);
           g.fillRect(x0, y0, o.w, o.h);
           g.lineStyle(3, 0x22d3ee, 0.95);
@@ -5092,10 +5503,11 @@ export class WorldObjects {
     solidTex: SolidSpriteTarget,
     o: WorldObject,
     img: HTMLImageElement | HTMLCanvasElement,
-    shadow: 'none' | 'low' | 'medium' = 'low',
+    shadow: 'none' | 'low' | 'medium' | 'silhouette' = 'low',
     drawW = o.w,
     drawH = o.h,
     repeatX = false,
+    cropShortX = false,
   ) {
     const ctx = solidTex.ctx;
     const style = readSpriteVisualStyle(o.params);
@@ -5105,7 +5517,13 @@ export class WorldObjects {
     ctx.save();
     ctx.translate(o.x, o.y);
     if (o.angle !== 0) ctx.rotate(o.angle);
-    if (style.shadow !== 'auto') {
+    if (shadow === 'silhouette') {
+      const sh = style.shadow !== 'auto' ? SPRITE_SHADOW_PRESETS[style.shadow] : null;
+      ctx.shadowColor = `rgba(2, 6, 23, ${sh ? sh.alpha : 0.36})`;
+      ctx.shadowBlur = sh ? sh.blur : 10;
+      ctx.shadowOffsetX = sh ? sh.offsetX : 7;
+      ctx.shadowOffsetY = sh ? sh.offsetY : 9;
+    } else if (style.shadow !== 'auto') {
       const sh = SPRITE_SHADOW_PRESETS[style.shadow];
       this.drawFastShadowEllipse(ctx, drawW * 0.44, drawH * 0.44, o.angle, sh.offsetX, sh.offsetY, sh.blur, sh.alpha);
     } else if (shadow === 'medium') {
@@ -5121,10 +5539,16 @@ export class WorldObjects {
     }
     if (repeatX && img.width > 0 && img.height > 0 && drawH > 0) {
       const natAspect = img.width / img.height;
-      const tiles = Math.max(1, Math.round((drawW / drawH) / natAspect));
-      const tileW = drawW / tiles;
-      for (let i = 0; i < tiles; i++) {
-        ctx.drawImage(img, -drawW / 2 + i * tileW, -drawH / 2, tileW, drawH);
+      const natTileW = drawH * natAspect;
+      if (cropShortX && drawW < natTileW * 0.72) {
+        const srcW = Math.max(1, Math.min(img.width, (drawW / natTileW) * img.width));
+        ctx.drawImage(img, 0, 0, srcW, img.height, -drawW / 2, -drawH / 2, drawW, drawH);
+      } else {
+        const tiles = Math.max(1, Math.round(drawW / natTileW));
+        const tileW = drawW / tiles;
+        for (let i = 0; i < tiles; i++) {
+          ctx.drawImage(img, -drawW / 2 + i * tileW, -drawH / 2, tileW, drawH);
+        }
       }
     } else {
       ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
@@ -5699,7 +6123,12 @@ export class WorldObjects {
           break;
         }
         case 'dock_wall': {
-          // Wall band with dock bays (openings) + service apron strip in front
+          const dockWallImg = solidTex?.images.prop_dock_wall;
+          if (solidTex && dockWallImg) {
+            this.drawTexturedProp(solidTex, o, dockWallImg, 'medium', o.w, o.h, true);
+            break;
+          }
+          // Vector fallback: Wall band with dock bays (openings) + service apron strip in front
           const docks = Math.max(1, Math.floor(Number(o.params?.docks) || 3));
           const gap = 76;
           const maxN = Math.floor((o.w - 14) / (gap + 14));
@@ -5752,6 +6181,23 @@ export class WorldObjects {
         case 'wall': {
           const v = o.variant || 'concrete';
           const horiz = o.w >= o.h;
+          const wallImg = solidTex?.images[SpriteRegistry.getWallPropKey(v)];
+          if (solidTex && wallImg) {
+            const targetObj = horiz
+              ? o
+              : { ...o, angle: o.angle + Math.PI / 2, w: o.h, h: o.w };
+            this.drawTexturedProp(
+              solidTex,
+              targetObj,
+              wallImg,
+              'silhouette',
+              targetObj.w,
+              targetObj.h,
+              true,
+              true,
+            );
+            break;
+          }
           const span = horiz ? o.w : o.h;
           const thick = horiz ? o.h : o.w;
 
@@ -6079,6 +6525,23 @@ export class WorldObjects {
         case 'jersey_barrier': {
           const v = o.variant || 'concrete';
           const horiz = o.w >= o.h;
+          const barrierImg = solidTex?.images[SpriteRegistry.getBarrierPropKey(v)];
+          if (solidTex && barrierImg) {
+            const targetObj = horiz
+              ? o
+              : { ...o, angle: o.angle + Math.PI / 2, w: o.h, h: o.w };
+            this.drawTexturedProp(
+              solidTex,
+              targetObj,
+              barrierImg,
+              'silhouette',
+              targetObj.w,
+              targetObj.h,
+              true,
+              true,
+            );
+            break;
+          }
           const span = horiz ? o.w : o.h;
 
           if (v === 'guardrail') {
@@ -7002,6 +7465,11 @@ export class WorldObjects {
           break;
         }
         case 'crane': {
+          const craneImg = solidTex?.images.prop_crane;
+          if (solidTex && craneImg) {
+            this.drawTexturedProp(solidTex, o, craneImg, 'silhouette');
+            break;
+          }
           // Pórtico portuário de contentores: carris, bogies com batentes, treliça metálica, cabina e spreader
           g.fillStyle(0x000000, 0.26);
           g.fillRect(x0 + 8, y0 + 10, o.w, o.h);
@@ -7057,6 +7525,12 @@ export class WorldObjects {
           break;
         }
         case 'silo': {
+          const siloImg = solidTex?.images.prop_silo;
+          if (solidTex && siloImg) {
+            const d = Math.min(o.w, o.h);
+            this.drawTexturedProp(solidTex, o, siloImg, 'medium', d, d);
+            break;
+          }
           // Silo industrial cilíndrico: base de betão com parafusos, cobertura cónica nervurada, cúpula de carga e escada com gaiola
           const r = Math.min(o.w, o.h) / 2;
           g.fillStyle(0x000000, 0.3);
@@ -7102,6 +7576,12 @@ export class WorldObjects {
           break;
         }
         case 'wind_turbine': {
+          const baseImg = solidTex?.images.prop_wind_turbine_base;
+          if (solidTex && baseImg) {
+            const d = Math.min(o.w, o.h);
+            this.drawTexturedProp(solidTex, o, baseImg, 'medium', d, d);
+            break;
+          }
           // Base octogonal em betão armado + anel de ancoragem + torre tubular metálica branca
           // (as pás rotativas + nacela + luz aeronáutica são desenhadas ao vivo por renderWindTurbines)
           const r = Math.min(o.w, o.h) / 2;
@@ -7487,18 +7967,93 @@ export class WorldObjects {
           break;
         }
         case 'lamp': {
-          // Drop shadow under post, cantilevered arm & cobra-head luminaire (ground level)
-          g.fillStyle(0x000000, 0.28);
-          g.fillCircle(o.x + 3, o.y + 4, 6);
-          g.fillRect(o.x + 3, o.y + 2, 20, 3);
-          g.fillRoundedRect(o.x + 17, o.y - 1, 14, 10, 4);
-          // Steel mast base & pole flange
-          g.fillStyle(0x334155, 1);
-          g.fillCircle(o.x, o.y, 6);
-          g.lineStyle(1.5, 0x0f172a, 0.9);
-          g.strokeCircle(o.x, o.y, 6);
-          g.fillStyle(0x94a3b8, 1);
-          g.fillCircle(o.x, o.y, 3.2);
+          const v = o.variant || 'street';
+          if (v === 'floodlight') {
+            // High-mast shipyard/yard floodlight tower base: square concrete pad + heavy lattice flange + cast shadow
+            g.fillStyle(0x000000, 0.34);
+            g.fillRoundedRect(o.x - 8, o.y - 7, 24, 22, 4);
+            g.fillRect(o.x + 8, o.y - 10, 14, 24);
+            g.fillStyle(0x64748b, 1);
+            g.fillRoundedRect(o.x - 10, o.y - 10, 20, 20, 3);
+            g.lineStyle(1.5, 0x1e293b, 0.95);
+            g.strokeRoundedRect(o.x - 10, o.y - 10, 20, 20, 3);
+            g.fillStyle(0x334155, 1);
+            g.fillRect(o.x - 6, o.y - 6, 12, 12);
+            g.fillStyle(0xfacc15, 0.85);
+            g.fillCircle(o.x - 6, o.y - 6, 1.5);
+            g.fillCircle(o.x + 6, o.y - 6, 1.5);
+            g.fillCircle(o.x - 6, o.y + 6, 1.5);
+            g.fillCircle(o.x + 6, o.y + 6, 1.5);
+            g.fillStyle(0x94a3b8, 1);
+            g.fillCircle(o.x, o.y, 4);
+          } else if (v === 'historic') {
+            // Ornamental cast-iron lantern plinth
+            g.fillStyle(0x000000, 0.3);
+            g.fillCircle(o.x + 3, o.y + 4, 8.5);
+            g.fillStyle(0x18181b, 1);
+            g.fillCircle(o.x, o.y, 7);
+            g.lineStyle(1.4, 0x09090b, 0.95);
+            g.strokeCircle(o.x, o.y, 7);
+            g.fillStyle(0x52525b, 1);
+            g.fillCircle(o.x, o.y, 3.6);
+          } else if (v === 'double') {
+            // Twin-arm boulevard streetlight base & bilateral shadow
+            g.fillStyle(0x000000, 0.28);
+            g.fillCircle(o.x + 3, o.y + 4, 6.5);
+            g.fillRect(o.x - 18, o.y + 2, 42, 3);
+            g.fillRoundedRect(o.x - 24, o.y - 1, 13, 10, 4);
+            g.fillRoundedRect(o.x + 17, o.y - 1, 13, 10, 4);
+            g.fillStyle(0x334155, 1);
+            g.fillCircle(o.x, o.y, 6.5);
+            g.lineStyle(1.5, 0x0f172a, 0.9);
+            g.strokeCircle(o.x, o.y, 6.5);
+            g.fillStyle(0x94a3b8, 1);
+            g.fillCircle(o.x, o.y, 3.4);
+          } else if (v === 'solar') {
+            // Modern off-grid solar streetlight base
+            g.fillStyle(0x000000, 0.28);
+            g.fillCircle(o.x + 3, o.y + 4, 6.5);
+            g.fillRect(o.x + 2, o.y + 2, 20, 3);
+            g.fillRoundedRect(o.x + 15, o.y - 2, 13, 10, 3);
+            g.fillStyle(0x1e3a8a, 0.45);
+            g.fillRect(o.x - 4, o.y - 4, 14, 14);
+            g.fillStyle(0x475569, 1);
+            g.fillCircle(o.x, o.y, 6);
+            g.lineStyle(1.4, 0x0f172a, 0.9);
+            g.strokeCircle(o.x, o.y, 6);
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillCircle(o.x, o.y, 3.2);
+          } else {
+            const hasStreetSprite =
+              Boolean(solidTex?.images.prop_lamp_street) ||
+              SpriteRegistry.hasTexture(this.scene, 'prop_lamp_street');
+            if (hasStreetSprite) {
+              const s = Math.max(0.7, Math.min(2.2, Math.max(o.w, o.h) / 14));
+              // Ground drop shadow matching the cantilevered cobra-head streetlamp sprite
+              g.fillStyle(0x000000, 0.28);
+              g.fillCircle(o.x + 2.5, o.y + 3.5, 5.8 * s);
+              g.fillRect(o.x + 3, o.y + 2, 58 * s, 2.4 * s);
+              g.fillRoundedRect(o.x + 56 * s, o.y - 1.5 * s, 18 * s, 9 * s, 3.5 * s);
+              // Concrete & steel pole plinth base
+              g.fillStyle(0x334155, 1);
+              g.fillRoundedRect(o.x - 5 * s, o.y - 5 * s, 10 * s, 10 * s, 2);
+              g.fillStyle(0x94a3b8, 1);
+              g.fillCircle(o.x, o.y, 3.2 * s);
+            } else {
+              // Drop shadow under post, cantilevered arm & cobra-head luminaire (ground level)
+              g.fillStyle(0x000000, 0.28);
+              g.fillCircle(o.x + 3, o.y + 4, 6);
+              g.fillRect(o.x + 3, o.y + 2, 20, 3);
+              g.fillRoundedRect(o.x + 17, o.y - 1, 14, 10, 4);
+              // Steel mast base & pole flange
+              g.fillStyle(0x334155, 1);
+              g.fillCircle(o.x, o.y, 6);
+              g.lineStyle(1.5, 0x0f172a, 0.9);
+              g.strokeCircle(o.x, o.y, 6);
+              g.fillStyle(0x94a3b8, 1);
+              g.fillCircle(o.x, o.y, 3.2);
+            }
+          }
           break;
         }
         case 'sign': {
@@ -7962,6 +8517,24 @@ export class WorldObjects {
         }
         case 'traffic_light': {
           const st = this.lightState((o.params?.group ?? 0) as 0 | 1);
+          if (SpriteRegistry.hasTexture(this.scene, 'prop_traffic_light')) {
+            // Render glowing LED inside the corresponding cantilevered signal visor (depth 14.5)
+            const lens = (lx: number, on: boolean, col: number) => {
+              if (!on) return;
+              const cx = o.x + lx;
+              const cy = o.y + 6.6;
+              g.fillStyle(col, 0.42);
+              g.beginPath(); g.arc(cx, cy, 6.2, 0, Math.PI * 2); g.fillPath();
+              g.fillStyle(col, 0.96);
+              g.beginPath(); g.arc(cx, cy, 3.3, 0, Math.PI * 2); g.fillPath();
+              g.fillStyle(0xffffff, 0.72);
+              g.beginPath(); g.arc(cx, cy, 1.5, 0, Math.PI * 2); g.fillPath();
+            };
+            lens(-34.0, st.red, 0xff3b30);
+            lens(-48.7, st.amber, 0xffb020);
+            lens(-62.7, st.green, 0x34d058);
+            break;
+          }
           // Pole base & steel post
           g.fillStyle(0x000000, 0.25);
           g.fillCircle(o.x + 2, o.y + 3, 5.5);
@@ -9031,19 +9604,75 @@ export class WorldObjects {
   /** Overhead parts rendered above vehicles (streetlamp arms & luminaires so trucks pass beneath). */
   private drawOverhead(g: Phaser.GameObjects.Graphics, o: WorldObject) {
     if (o.type !== 'lamp') return;
+    const v = o.variant || 'street';
     this.rotated(g, o, () => {
-      // Cantilevered galvanized steel arm (+x toward carriageway)
-      g.lineStyle(3.5, 0xcbd5e1, 1);
-      g.lineBetween(o.x + 2, o.y, o.x + 20, o.y);
-      g.lineStyle(1, 0x475569, 0.7);
-      g.lineBetween(o.x + 3, o.y + 1.5, o.x + 19, o.y + 1.5);
-      // Cobra-head luminaire housing + visible daylight diffuser lens
-      g.fillStyle(0xe2e8f0, 1);
-      g.fillRoundedRect(o.x + 14, o.y - 5, 14, 10, 4);
-      g.lineStyle(1.5, 0x334155, 0.95);
-      g.strokeRoundedRect(o.x + 14, o.y - 5, 14, 10, 4);
-      g.fillStyle(0xfef3c7, 0.9);
-      g.fillCircle(o.x + 22, o.y, 3.4);
+      if (v === 'floodlight') {
+        // Heavy high-mast yard floodlight bracket + twin industrial high-output LED projectors
+        g.lineStyle(4, 0x94a3b8, 1);
+        g.lineBetween(o.x + 2, o.y, o.x + 13, o.y);
+        g.lineStyle(3.2, 0x64748b, 1);
+        g.lineBetween(o.x + 13, o.y - 11, o.x + 13, o.y + 11);
+        for (const dy of [-7, 7]) {
+          g.fillStyle(0x1e293b, 1);
+          g.fillRoundedRect(o.x + 11, o.y + dy - 5, 11, 10, 2);
+          g.lineStyle(1.3, 0x0f172a, 1);
+          g.strokeRoundedRect(o.x + 11, o.y + dy - 5, 11, 10, 2);
+          g.fillStyle(0xe0f2fe, 0.95);
+          g.fillRect(o.x + 17, o.y + dy - 3.5, 4, 7);
+        }
+      } else if (v === 'historic') {
+        // Ornate hexagonal black cast-iron Portuguese street lantern
+        g.fillStyle(0x18181b, 1);
+        g.fillCircle(o.x, o.y, 7.5);
+        g.lineStyle(1.5, 0x09090b, 1);
+        g.strokeCircle(o.x, o.y, 7.5);
+        g.fillStyle(0xfef3c7, 0.92);
+        g.fillCircle(o.x, o.y, 4.2);
+        g.fillStyle(0x27272a, 1);
+        g.fillCircle(o.x, o.y, 1.8);
+      } else if (v === 'double') {
+        // Twin opposing galvanized boulevard arms & cobra-head luminaires
+        g.lineStyle(3.5, 0xcbd5e1, 1);
+        g.lineBetween(o.x - 19, o.y, o.x + 19, o.y);
+        for (const sign of [-1, 1]) {
+          const hx = sign > 0 ? o.x + 13 : o.x - 27;
+          g.fillStyle(0xe2e8f0, 1);
+          g.fillRoundedRect(hx, o.y - 5, 14, 10, 4);
+          g.lineStyle(1.4, 0x334155, 0.95);
+          g.strokeRoundedRect(hx, o.y - 5, 14, 10, 4);
+          g.fillStyle(0xfef3c7, 0.92);
+          g.fillCircle(o.x + sign * 20, o.y, 3.3);
+        }
+      } else if (v === 'solar') {
+        // Eco solar streetlight: angled dark-blue photovoltaic cap + sleek white LED arm
+        g.lineStyle(3.2, 0xcbd5e1, 1);
+        g.lineBetween(o.x + 2, o.y, o.x + 19, o.y);
+        g.fillStyle(0x0f172a, 1);
+        g.fillRoundedRect(o.x - 8, o.y - 7, 16, 14, 2);
+        g.fillStyle(0x1d4ed8, 0.85);
+        g.fillRect(o.x - 6, o.y - 5, 12, 10);
+        g.lineStyle(1, 0x93c5fd, 0.55);
+        g.lineBetween(o.x, o.y - 5, o.x, o.y + 5);
+        g.lineBetween(o.x - 6, o.y, o.x + 6, o.y);
+        g.fillStyle(0xf1f5f9, 1);
+        g.fillRoundedRect(o.x + 13, o.y - 4.5, 13, 9, 3);
+        g.fillStyle(0xe0f2fe, 0.95);
+        g.fillCircle(o.x + 20, o.y, 3.2);
+      } else {
+        if (SpriteRegistry.hasTexture(this.scene, 'prop_lamp_street')) return;
+        // Cantilevered galvanized steel arm (+x toward carriageway)
+        g.lineStyle(3.5, 0xcbd5e1, 1);
+        g.lineBetween(o.x + 2, o.y, o.x + 20, o.y);
+        g.lineStyle(1, 0x475569, 0.7);
+        g.lineBetween(o.x + 3, o.y + 1.5, o.x + 19, o.y + 1.5);
+        // Cobra-head luminaire housing + visible daylight diffuser lens
+        g.fillStyle(0xe2e8f0, 1);
+        g.fillRoundedRect(o.x + 14, o.y - 5, 14, 10, 4);
+        g.lineStyle(1.5, 0x334155, 0.95);
+        g.strokeRoundedRect(o.x + 14, o.y - 5, 14, 10, 4);
+        g.fillStyle(0xfef3c7, 0.9);
+        g.fillCircle(o.x + 22, o.y, 3.4);
+      }
     });
   }
 
@@ -9063,6 +9692,14 @@ export class WorldObjects {
       entry.canopy.destroy();
     }
     this.pineCanopySprites.clear();
+    for (const img of this.streetLampSprites.values()) {
+      img.destroy();
+    }
+    this.streetLampSprites.clear();
+    for (const img of this.trafficLightSprites.values()) {
+      img.destroy();
+    }
+    this.trafficLightSprites.clear();
     this.containerTintCache.clear();
     this.objects = [];
   }

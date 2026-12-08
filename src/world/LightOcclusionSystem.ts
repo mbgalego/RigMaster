@@ -31,7 +31,7 @@ const STATIC_ATLAS_TEX_KEY = 'rigmaster_occluded_lamp_atlas';
 const SHADOW_TEX_SIZE_DESKTOP = 224;
 const SHADOW_TEX_SIZE_MOBILE = 160;
 const ATLAS_TILE_SIZE = 128;
-const VIEW_MARGIN = 420;
+const VIEW_MARGIN = 580;
 
 export interface HeadlightEmitterSpec {
   x: number;
@@ -343,8 +343,9 @@ export class LightOcclusionSystem {
       const o = emitterCandidates[i];
       if (!o) continue;
       if (o.type === 'lamp') {
-        const bulb = WorldObjects.getLampBulbPos(o);
-        const radius = 265;
+        const prof = WorldObjects.getLampLightProfile(o);
+        const bulb = prof.occluderPos;
+        const radius = prof.poolRadius;
         const nearby = querySpatialOccluderGrid(
           this.spatialGrid,
           bulb.x - radius,
@@ -354,7 +355,7 @@ export class LightOcclusionSystem {
         );
         if (nearby.length === 0) continue;
         const vis = computeRadialVisibilityPolygon(bulb.x, bulb.y, radius, nearby, {
-          baseSamples: 48,
+          baseSamples: prof.variant === 'floodlight' ? 64 : 48,
           ignoreId: o.id,
           excludePolesWithinPx: 42,
         });
@@ -365,8 +366,8 @@ export class LightOcclusionSystem {
           x: bulb.x,
           y: bulb.y,
           radius,
-          color: 0xffc966,
-          baseAlpha: 0.48,
+          color: prof.poolColor,
+          baseAlpha: prof.baseAlpha,
           poly: vis,
         });
         this.occludedEmitterIds.add(o.id);

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { WorldTerrain } from './WorldTerrain';
 import {
   BUILDING_ASSET_KEYS,
+  STATIC_PROP_FLAT_KEYS,
   STATIC_PROP_SOLID_KEYS,
   STATIC_TRUCK_ASSET_KEYS,
   SpriteRegistry,
@@ -39,6 +40,10 @@ export interface FlatSurfacePatterns {
   dirt: CanvasPattern | null;
 }
 
+export type FlatSpriteImages = Partial<
+  Record<PropAssetKey, HTMLImageElement | HTMLCanvasElement>
+>;
+
 export type SolidSpriteImages = Partial<
   Record<BuildingAssetKey | PropAssetKey | StaticTruckAssetKey, HTMLImageElement | HTMLCanvasElement>
 >;
@@ -53,6 +58,8 @@ export interface StaticChunkScratches {
   flatCtx: CanvasRenderingContext2D | null;
   /** World-aligned seamless CanvasPatterns for flat pads, or null entries if unavailable. */
   flatPatterns: FlatSurfacePatterns;
+  /** Loaded HTMLImageElement map for textured flat props (docks, exam docks). */
+  flatImages: FlatSpriteImages;
   /** Optional world-translated Canvas2D scratch context for textured road surfaces (asphalt, cobble, dirt). */
   roadCtx: CanvasRenderingContext2D | null;
   /** World-aligned seamless CanvasPatterns for ground road surfaces, or null entries if unavailable. */
@@ -97,6 +104,7 @@ interface ChunkEntry {
   objCmds: number;
   hasContent: boolean;
   lastUsedFrame: number;
+  missingFlatKeys: Set<string>;
   missingSolidKeys: Set<string>;
 }
 
@@ -122,6 +130,7 @@ export class StaticWorldChunks {
   private flatTex: Phaser.Textures.CanvasTexture | null = null;
   private flatImg: Phaser.GameObjects.Image | null = null;
   private flatPatterns: FlatSurfacePatterns = { concrete: null, asphalt: null, dirt: null };
+  private flatImages: FlatSpriteImages = {};
   private roadTex: Phaser.Textures.CanvasTexture | null = null;
   private roadImg: Phaser.GameObjects.Image | null = null;
   private roadPatterns: RoadSurfacePatterns = { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null };
@@ -156,6 +165,7 @@ export class StaticWorldChunks {
       solids: scene.make.graphics(undefined, false).setLighting(false),
       flatCtx: null,
       flatPatterns: { concrete: null, asphalt: null, dirt: null },
+      flatImages: {},
       roadCtx: null,
       roadPatterns: { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null },
       roadFlatCtx: null,
@@ -231,7 +241,18 @@ export class StaticWorldChunks {
       }
     }
 
-    if (concreteImg || asphaltImg || dirtImg) {
+    const loadedFlats: FlatSpriteImages = {};
+    let loadedFlatImgCount = 0;
+    for (const key of STATIC_PROP_FLAT_KEYS) {
+      const img = SpriteRegistry.getSourceImage(this.scene, key);
+      if (img) {
+        loadedFlats[key] = img;
+        loadedFlatImgCount++;
+      }
+    }
+    this.flatImages = loadedFlats;
+
+    if (concreteImg || asphaltImg || dirtImg || loadedFlatImgCount > 0) {
       if (this.scene.textures.exists(StaticWorldChunks.FLAT_SCRATCH_KEY)) {
         this.scene.textures.remove(StaticWorldChunks.FLAT_SCRATCH_KEY);
       }
@@ -243,7 +264,7 @@ export class StaticWorldChunks {
           asphalt: buildScaledPattern(ctx, asphaltImg, 0.5),
           dirt: buildScaledPattern(ctx, dirtImg, 0.5),
         };
-        if (this.flatPatterns.concrete || this.flatPatterns.asphalt || this.flatPatterns.dirt) {
+        if (this.flatPatterns.concrete || this.flatPatterns.asphalt || this.flatPatterns.dirt || loadedFlatImgCount > 0) {
           this.flatTex = tex;
           this.flatImg = new Phaser.GameObjects.Image(
             this.scene,
@@ -340,19 +361,30 @@ export class StaticWorldChunks {
    * back because one of those exact sprite keys was missing during bake.
    */
   public refreshLoadedTextures(): boolean {
-    const newlyLoaded: string[] = [];
+    const newlyLoadedSolid: string[] = [];
     for (const key of [...BUILDING_ASSET_KEYS, ...STATIC_PROP_SOLID_KEYS, ...STATIC_TRUCK_ASSET_KEYS]) {
       if (this.solidImages[key]) continue;
       const img = SpriteRegistry.getSourceImage(this.scene, key);
       if (img) {
         this.solidImages[key] = img;
-        newlyLoaded.push(key);
+        newlyLoadedSolid.push(key);
       }
     }
-    if (newlyLoaded.length === 0) return false;
+
+    const newlyLoadedFlat: string[] = [];
+    for (const key of STATIC_PROP_FLAT_KEYS) {
+      if (this.flatImages[key]) continue;
+      const img = SpriteRegistry.getSourceImage(this.scene, key);
+      if (img) {
+        this.flatImages[key] = img;
+        newlyLoadedFlat.push(key);
+      }
+    }
+
+    if (newlyLoadedSolid.length === 0 && newlyLoadedFlat.length === 0) return false;
 
     const hadSolidTex = Boolean(this.solidTex && this.solidImg);
-    if (!hadSolidTex) {
+    if (!hadSolidTex && newlyLoadedSolid.length > 0) {
       if (this.scene.textures.exists(StaticWorldChunks.SOLID_SCRATCH_KEY)) {
         this.scene.textures.remove(StaticWorldChunks.SOLID_SCRATCH_KEY);
       }
@@ -372,20 +404,55 @@ export class StaticWorldChunks {
     this.scratches.solidImages = this.solidImages;
     const createdSolidTexNow = !hadSolidTex && Boolean(this.solidTex && this.solidImg);
 
+    const hadFlatTex = Boolean(this.flatTex && this.flatImg);
+    if (!hadFlatTex && newlyLoadedFlat.length > 0) {
+      if (this.scene.textures.exists(StaticWorldChunks.FLAT_SCRATCH_KEY)) {
+        this.scene.textures.remove(StaticWorldChunks.FLAT_SCRATCH_KEY);
+      }
+      const tex = this.scene.textures.createCanvas(StaticWorldChunks.FLAT_SCRATCH_KEY, CHUNK_SIZE, CHUNK_SIZE);
+      if (tex) {
+        this.flatTex = tex;
+        this.flatImg = new Phaser.GameObjects.Image(
+          this.scene,
+          0,
+          0,
+          StaticWorldChunks.FLAT_SCRATCH_KEY,
+        )
+          .setOrigin(0, 0)
+          .setLighting(false);
+      }
+    }
+    this.scratches.flatImages = this.flatImages;
+    const createdFlatTexNow = !hadFlatTex && Boolean(this.flatTex && this.flatImg);
+
     for (const entry of this.chunks.values()) {
-      if (createdSolidTexNow) {
+      if (createdSolidTexNow || createdFlatTexNow) {
         entry.roadVersion = -1;
         entry.objectsVersion = -1;
         entry.missingSolidKeys.clear();
+        entry.missingFlatKeys.clear();
         continue;
       }
-      if (entry.missingSolidKeys.size === 0) continue;
-      for (const k of newlyLoaded) {
-        if (entry.missingSolidKeys.has(k)) {
-          entry.roadVersion = -1;
-          entry.objectsVersion = -1;
-          break;
+      let dirty = false;
+      if (entry.missingSolidKeys.size > 0) {
+        for (const k of newlyLoadedSolid) {
+          if (entry.missingSolidKeys.has(k)) {
+            dirty = true;
+            break;
+          }
         }
+      }
+      if (!dirty && entry.missingFlatKeys.size > 0) {
+        for (const k of newlyLoadedFlat) {
+          if (entry.missingFlatKeys.has(k)) {
+            dirty = true;
+            break;
+          }
+        }
+      }
+      if (dirty) {
+        entry.roadVersion = -1;
+        entry.objectsVersion = -1;
       }
     }
     return true;
@@ -589,6 +656,7 @@ export class StaticWorldChunks {
       objCmds: 0,
       hasContent: false,
       lastUsedFrame: this.frameCounter,
+      missingFlatKeys: new Set<string>(),
       missingSolidKeys: new Set<string>(),
     };
     this.chunks.set(entry.key, entry);
@@ -608,6 +676,19 @@ export class StaticWorldChunks {
 
     this.ensureSurfaceScratches();
 
+    entry.missingFlatKeys.clear();
+    const missingFlatSet = entry.missingFlatKeys;
+    const trackedFlatImages = new Proxy(this.flatImages, {
+      get(target, prop) {
+        if (typeof prop === 'string') {
+          const val = target[prop as keyof FlatSpriteImages];
+          if (!val) missingFlatSet.add(prop);
+          return val;
+        }
+        return undefined;
+      },
+    });
+
     let fctx: CanvasRenderingContext2D | null = null;
     if (this.flatTex) {
       fctx = this.flatTex.getContext();
@@ -620,9 +701,11 @@ export class StaticWorldChunks {
       fctx.translate(-worldX, -worldY);
       this.scratches.flatCtx = fctx;
       this.scratches.flatPatterns = this.flatPatterns;
+      this.scratches.flatImages = trackedFlatImages;
     } else {
       this.scratches.flatCtx = null;
       this.scratches.flatPatterns = { concrete: null, asphalt: null, dirt: null };
+      this.scratches.flatImages = trackedFlatImages;
     }
 
     let rctx: CanvasRenderingContext2D | null = null;
@@ -804,6 +887,7 @@ export class StaticWorldChunks {
     this.flatImg = null;
     this.flatTex = null;
     this.flatPatterns = { concrete: null, asphalt: null, dirt: null };
+    this.flatImages = {};
     this.roadImg?.destroy();
     this.roadImg = null;
     this.roadTex = null;

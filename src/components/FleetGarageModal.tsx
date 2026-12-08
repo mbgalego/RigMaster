@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle, Lock, MapPin, Store, Truck, Wrench, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Building2, CheckCircle, Lock, MapPin, RotateCcw, Store, Truck, Wrench, X } from 'lucide-react';
+import { BaseSystem } from '../systems/BaseSystem';
+import { formatEur } from '../systems/EconomyMath';
 import { GarageSystem, type HubId } from '../systems/GarageSystem';
 import {
   CERTIFICATE_CATALOG,
@@ -27,6 +29,8 @@ interface FleetGarageModalProps {
   speedKmh: number;
   hubReputation: Record<HubId, number>;
   onSwapTruck: (truckId: string, remoteSandbox: boolean) => void;
+  onRecoverTruckToBase?: (truckId: string) => void;
+  onOpenBase?: () => void;
   onOpenWorkshop: () => void;
   onOpenWorldMap: (focusTruckId?: string, initialPoiFilter?: 'all' | GpsPoiCategory) => void;
 }
@@ -45,16 +49,30 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
   speedKmh,
   hubReputation,
   onSwapTruck,
+  onRecoverTruckToBase,
+  onOpenBase,
   onOpenWorkshop,
   onOpenWorldMap,
 }) => {
   const repSys = ReputationSystem.getInstance();
+  const baseSys = BaseSystem.getInstance();
   const isSandbox = gameMode === 'sandbox';
   const [filterTab, setFilterTab] = useState<FleetFilterTab>('all');
+  const [fleetRev, setFleetRev] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const u1 = repSys.subscribe(() => setFleetRev((v) => v + 1));
+    const u2 = baseSys.subscribe(() => setFleetRev((v) => v + 1));
+    return () => {
+      u1();
+      u2();
+    };
+  }, [open, repSys, baseSys]);
 
   const fleet = useMemo(
     () => (open ? (isSandbox ? repSys.getFleet() : repSys.getAcquiredFleet()) : []),
-    [open, gameMode, isSandbox, activeTruckId, hubReputation],
+    [open, gameMode, isSandbox, activeTruckId, hubReputation, fleetRev, repSys],
   );
 
   const visibleSpecs = useMemo(() => {
@@ -107,7 +125,21 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {onOpenBase && (
+              <button
+                type="button"
+                data-testid="btn-fleet-open-base"
+                onClick={() => {
+                  onClose();
+                  onOpenBase();
+                }}
+                className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                Empresa &amp; Base
+              </button>
+            )}
             {!isSandbox && (
               <button
                 type="button"
@@ -186,8 +218,12 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
             const unlocked = isSandbox || state.unlocked;
             const distPx = Math.hypot(state.x - activeTruckPos.x, state.y - activeTruckPos.y);
             const distKm = (distPx / 1000).toFixed(2);
-            const withinSwapRange = distPx <= 160;
-            const canPhysicalSwap = unlocked && !isActive && withinSwapRange && isStopped;
+            const activeInBase = baseSys.isPointInBaseArea(activeTruckPos.x, activeTruckPos.y, 24);
+            const truckInBase = baseSys.isPointInBaseArea(state.x, state.y, 24);
+            const assignedSlot = baseSys.getAssignedSlotIndex(state.id);
+            const recoveryQuote = baseSys.computeRecoveryQuote(state.x, state.y);
+            const canPhysicalSwap =
+              unlocked && !isActive && activeInBase && isStopped && (truckInBase || distPx <= 160);
             const canSandboxSwap = isSandbox && !isActive;
 
             const hubName = getHubDisplayName(state.locationHub);
@@ -278,7 +314,11 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                           Localização
                         </span>
                         <span className="font-medium text-slate-200 text-right truncate">
-                          {state.claimed ? `Estacionado · ${hubName}` : spec.locationLabel}
+                          {truckInBase
+                            ? `Na Base${assignedSlot !== null ? ` · Vaga #${assignedSlot + 1}` : ''}`
+                            : state.claimed
+                              ? `Estacionado · ${hubName}${assignedSlot !== null ? ` (Vaga #${assignedSlot + 1})` : ''}`
+                              : spec.locationLabel}
                         </span>
                       </div>
                       {!isActive && (
@@ -286,11 +326,11 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                           <span className="text-slate-400">Distância atual</span>
                           <span
                             className={
-                              withinSwapRange ? 'text-emerald-400 font-semibold' : 'text-slate-300'
+                              activeInBase && truckInBase ? 'text-emerald-400 font-semibold' : 'text-slate-300'
                             }
                           >
                             {distPx < 1000 ? `${Math.round(distPx)} px` : `${distKm} km`}
-                            {withinSwapRange ? ' · no raio de troca' : ''}
+                            {activeInBase && truckInBase ? ' · pronto na Base' : ''}
                           </span>
                         </div>
                       )}
@@ -400,8 +440,19 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                         }}
                         className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
                       >
-                        Ver no Mapa
+                        Localizar
                       </button>
+                      {!isSandbox && !truckInBase && baseSys.isOwned() && onRecoverTruckToBase && (
+                        <button
+                          type="button"
+                          data-testid={`btn-fleet-recover-${state.id}`}
+                          onClick={() => onRecoverTruckToBase(state.id)}
+                          className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 transition-colors whitespace-nowrap flex items-center gap-1 font-mono tabular-nums"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Recolher · {formatEur(recoveryQuote.costEur)}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!canPhysicalSwap && !canSandboxSwap}
@@ -419,9 +470,11 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                           ? 'Assumir Controlo'
                           : canSandboxSwap
                             ? 'Trocar Agora (Sandbox)'
-                            : withinSwapRange && !isStopped
-                              ? 'Pare totalmente para trocar'
-                              : 'Conduza até ao local'}
+                            : !activeInBase
+                              ? 'Conduzir até à Base'
+                              : !truckInBase
+                                ? 'Recolher camião à Base'
+                                : 'Pare totalmente para trocar'}
                       </button>
                     </>
                   ) : (

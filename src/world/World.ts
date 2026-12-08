@@ -4,6 +4,14 @@ import { WorldObjects } from './WorldObjects';
 import { RoadNetwork, RoadData } from '../systems/RoadNetwork';
 import { GarageSystem } from '../systems/GarageSystem';
 import { MissionSystem } from '../systems/MissionSystem';
+import { BaseSystem } from '../systems/BaseSystem';
+import {
+  DEFAULT_BASE_GATE_ANCHOR,
+  PLAYER_BASE_OBJECT_ID,
+  buildPlayerBaseCompoundSpec,
+  computeBaseCenterFromGateAnchor,
+  extractGateAnchorFromBaseObject,
+} from './BaseLayout';
 import { DEFAULT_WORLD_LAND_PATCHES } from './worldOverviewMath';
 // The authored world, versioned as data (edited in-game, exported, committed).
 import worldData from './rigworld.json';
@@ -34,7 +42,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 17;
+  private static readonly OFFICIAL_VERSION = 18;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -70,6 +78,7 @@ export class World {
     this.seedRoads();
     this.objects.seedWorld(this.terrain);
     this.objects.syncRoadMarkingsFromNetwork(this.roads);
+    this.syncPlayerBaseFromSystem(false);
     this.terrain.fromPaintJSON([]);
     GarageSystem.getInstance().syncFromWorld(this.objects);
     MissionSystem.getInstance().setCustomMissions([]);
@@ -264,6 +273,9 @@ export class World {
       const hasQuarryContinental =
         roads.some((r) => r?.id === 'rd_cont_mato_west') &&
         objects.some((o) => o?.id === 'wo_quarry_sign');
+      const hasPlayerBase = objects.some(
+        (o) => o?.id === PLAYER_BASE_OBJECT_ID || o?.params?.isPlayerBase === true,
+      );
 
       // Migração v17 (expansão continental 5x Mato/Floresta + Pedreira + Ártico Norte + Deserto Sul):
       // remove as antigas estradas/objetos do Leste próximo (rd_50..67, antigos arctic/desert/ferry)
@@ -307,6 +319,7 @@ export class World {
         !hasIslandRoads ||
         !hasMegaIslandRoads ||
         !hasQuarryContinental ||
+        !hasPlayerBase ||
         draftVer < World.OFFICIAL_VERSION
       ) {
         const official = worldData as RawDraftPayload;
@@ -399,8 +412,11 @@ export class World {
               (draftVer < 17 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads) &&
               typeof o?.id === 'string' &&
               (o.id.startsWith('wo_ferry_') || o.id.startsWith('wo_island_') || o.id.startsWith('wo_isl_'));
+            const isMissingPlayerBase =
+              !hasPlayerBase &&
+              (o?.id === PLAYER_BASE_OBJECT_ID || o?.params?.isPlayerBase === true);
             if (
-              (inNw || inEastBiome || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset || isFerryOrIslandAsset) &&
+              (inNw || inEastBiome || isMissingOfficialHubSign || isDrivingSchoolAsset || isHubHqAsset || isDealershipAsset || isDockPadAsset || isFerryOrIslandAsset || isMissingPlayerBase) &&
               typeof o?.id === 'string' &&
               !existingObjIds.has(o.id)
             ) {
@@ -500,6 +516,7 @@ export class World {
       if (typeof d.name === 'string') {
         this.name = /^ilha\s+atl[aâ]nt/i.test(d.name.trim()) ? 'RigWorld' : d.name;
       }
+      this.syncPlayerBaseFromSystem(false);
       GarageSystem.getInstance().syncFromWorld(this.objects);
       MissionSystem.getInstance().setCustomMissions(
         Array.isArray(d.customMissions) ? d.customMissions : [],
@@ -511,6 +528,49 @@ export class World {
     } catch (e) {
       console.error('Failed to load world data:', e);
       return false;
+    }
+  }
+
+  /**
+   * Synchronizes the physical Base compound (`wo_player_base`) with current BaseSystem progression
+   * and company branding, preserving its north-gate world anchor and invalidating static chunks.
+   */
+  public syncPlayerBaseFromSystem(invalidateTerrain: boolean = true): void {
+    const baseSys = BaseSystem.getInstance();
+    const existing = this.objects.findPlayerBaseObject(PLAYER_BASE_OBJECT_ID);
+    const anchor = existing
+      ? extractGateAnchorFromBaseObject(existing)
+      : { ...DEFAULT_BASE_GATE_ANCHOR };
+    baseSys.setGateAnchor(anchor);
+
+    const baseState = baseSys.getBaseState();
+    const company = baseSys.getCompanyProfile();
+    const spec = buildPlayerBaseCompoundSpec(baseState, company);
+    const center = computeBaseCenterFromGateAnchor(anchor.x, anchor.y, anchor.angle, spec.h);
+
+    this.objects.upsertPlayerBaseObject(
+      {
+        x: center.x,
+        y: center.y,
+        w: spec.w,
+        h: spec.h,
+        angle: anchor.angle,
+        parts: spec.parts,
+        params: {
+          isPlayerBase: true,
+          owned: baseState.owned,
+          yardLevel: baseState.yardLevel,
+          companyName: company.name,
+          companyTag: company.tag,
+          accentColor: company.accentColor,
+        },
+      },
+      PLAYER_BASE_OBJECT_ID,
+    );
+
+    if (invalidateTerrain) {
+      this.terrain.invalidateChunks();
+      this.version++;
     }
   }
 

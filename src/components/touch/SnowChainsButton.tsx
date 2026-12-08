@@ -19,7 +19,7 @@ export const SnowChainsButton: React.FC<SnowChainsButtonProps> = ({
   speedKmh,
   onToggleSnowChains,
 }) => {
-  if (!isOnIce || (hasStuddedTires && !snowChainsMounted)) return null;
+  if (!snowChainsMounted && (!isOnIce || hasStuddedTires)) return null;
 
   const tooFast = Math.abs(speedKmh) > 10;
 
@@ -61,11 +61,6 @@ export const SnowChainsButton: React.FC<SnowChainsButtonProps> = ({
       <span>
         {snowChainsMounted ? 'Correntes ON' : snowChainsOwned ? 'Correntes' : 'Sem Correntes'}
       </span>
-      {snowChainsOwned && tooFast && (
-        <span className="px-1 py-0.5 rounded bg-slate-950/75 text-[9px] font-mono text-sky-200 border border-sky-400/40">
-          &le;10
-        </span>
-      )}
     </button>
   );
 };

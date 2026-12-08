@@ -22,10 +22,11 @@ import {
   getUpgradePriceEur,
 } from './EconomyMath';
 import { SAVE_KEYS } from './SaveManager';
+import { BaseSystem } from './BaseSystem';
 
 export type GameMode = 'career' | 'sandbox';
 export type MissionRating = 'S' | 'A' | 'B' | 'C';
-export type ExpenseCategory = 'fuel' | 'repair' | 'upgrade' | 'truck' | 'ferry' | 'other';
+export type ExpenseCategory = 'fuel' | 'repair' | 'upgrade' | 'truck' | 'base' | 'ferry' | 'other';
 
 export interface CareerStats {
   missionsCompleted: number;
@@ -57,7 +58,7 @@ export function createInitialCareerStats(): CareerStats {
     ferryCrossings: 0,
     totalMissionBonusEur: 0,
     totalPenaltiesEur: 0,
-    expensesByCategory: { fuel: 0, repair: 0, upgrade: 0, truck: 0, ferry: 0, other: 0 },
+    expensesByCategory: { fuel: 0, repair: 0, upgrade: 0, truck: 0, base: 0, ferry: 0, other: 0 },
   };
 }
 
@@ -447,6 +448,7 @@ export class ReputationSystem {
   /** Test helper: resets singleton instance so storage reload can be tested cleanly. */
   public static resetInstanceForTests(): void {
     ReputationSystem.instance = null;
+    BaseSystem.resetInstanceForTests();
   }
 
   public getGameMode(): GameMode {
@@ -822,6 +824,11 @@ export class ReputationSystem {
     return this.careerFleet.filter((t) => t.claimed || t.isActive).map(cloneFleetTruck);
   }
 
+  /** Returns Career claimed truck IDs strictly from Career fleet regardless of current active mode. */
+  public getCareerClaimedTruckIds(): string[] {
+    return this.careerFleet.filter((t) => t.claimed || t.isActive).map((t) => t.id);
+  }
+
   public getTruckById(id: string): FleetTruckState | null {
     const found = this.getMutableFleet().find((t) => t.id === id);
     return found ? cloneFleetTruck(found) : null;
@@ -960,6 +967,14 @@ export class ReputationSystem {
     let spentEur = 0;
 
     if (this.gameMode !== 'sandbox' && !wasAlreadyClaimed) {
+      const baseSys = BaseSystem.getInstance();
+      const baseGate = baseSys.canAcquireNewTruckInCareer(this.getCareerClaimedTruckIds().length);
+      if (!baseGate.ok) {
+        return {
+          ok: false,
+          reason: baseGate.reason ?? 'Base indisponível ou sem vagas livres.',
+        };
+      }
       const price = Math.max(0, Math.round(spec.priceEur));
       if (this.careerMoneyEur < price) {
         return {
@@ -977,12 +992,31 @@ export class ReputationSystem {
     target.unlocked = true;
     target.claimed = true;
 
+    // Resolve authoritative Base delivery pose in Career mode when Base is owned
+    let resolvedDelivery = deliveryPos;
+    if (this.gameMode !== 'sandbox' && !wasAlreadyClaimed) {
+      const baseSys = BaseSystem.getInstance();
+      const slotIdx = baseSys.assignSlotForTruck(target.id);
+      if (slotIdx !== null) {
+        const slotPose = baseSys.getSlotWorldPose(slotIdx);
+        if (slotPose) {
+          resolvedDelivery = {
+            x: slotPose.x,
+            y: slotPose.y,
+            angle: slotPose.angle,
+            layer: slotPose.layer,
+            locationHub: deliveryPos.locationHub,
+          };
+        }
+      }
+    }
+
     if (!wasAlreadyClaimed) {
-      target.x = deliveryPos.x;
-      target.y = deliveryPos.y;
-      target.angle = deliveryPos.angle;
-      target.layer = deliveryPos.layer;
-      target.locationHub = deliveryPos.locationHub;
+      target.x = resolvedDelivery.x;
+      target.y = resolvedDelivery.y;
+      target.angle = resolvedDelivery.angle;
+      target.layer = resolvedDelivery.layer;
+      target.locationHub = resolvedDelivery.locationHub;
       target.fuel = spec.fuelCapacityL;
       target.damage = createCleanTruckDamage();
       target.wear = createCleanTruckWear();
@@ -1006,12 +1040,12 @@ export class ReputationSystem {
         current.fuel = currentSnapshot.fuel;
         current.isActive = false;
 
-        // Spawn newly driven truck smoothly at the delivery bay (or current spot if already claimed)
-        target.x = deliveryPos.x;
-        target.y = deliveryPos.y;
-        target.angle = deliveryPos.angle;
-        target.layer = deliveryPos.layer;
-        target.locationHub = deliveryPos.locationHub;
+        // Spawn newly driven truck smoothly at the delivery bay (or Base slot)
+        target.x = resolvedDelivery.x;
+        target.y = resolvedDelivery.y;
+        target.angle = resolvedDelivery.angle;
+        target.layer = resolvedDelivery.layer;
+        target.locationHub = resolvedDelivery.locationHub;
         target.isActive = true;
         this.setCurrentActiveId(target.id);
         previousTruck = cloneFleetTruck(current);
@@ -1031,6 +1065,53 @@ export class ReputationSystem {
       swapped,
       spentEur,
     };
+  }
+
+  /**
+   * Relocates an owned truck back to its assigned Base parking slot (with tow fee in Career).
+   * Blocks active trucks that are coupled to a trailer or carrying an active mission.
+   */
+  public recoverTruckToBase(
+    truckId: string,
+    targetPose: { x: number; y: number; angle: number; layer: 0 | 1; locationHub: HubId },
+    feeEur: number,
+    guard?: { hasCoupledTrailer?: boolean; hasActiveMission?: boolean },
+  ): { ok: boolean; reason?: string; spentEur: number } {
+    const fleet = this.getMutableFleet();
+    const truck = fleet.find((t) => t.id === truckId);
+    if (!truck || !truck.unlocked || (this.gameMode !== 'sandbox' && !truck.claimed)) {
+      return { ok: false, reason: 'Camião não pertence à frota.', spentEur: 0 };
+    }
+    if (truck.isActive && (guard?.hasCoupledTrailer || guard?.hasActiveMission)) {
+      return {
+        ok: false,
+        reason: 'Desacopla o atrelado e conclui/cancela a missão ativa antes de rebocar este camião para a Base.',
+        spentEur: 0,
+      };
+    }
+
+    const charged = this.gameMode === 'sandbox' ? 0 : Math.max(0, Math.round(feeEur));
+    if (charged > 0) {
+      if (!this.spendMoney(charged, 'base')) {
+        return {
+          ok: false,
+          reason: `Saldo insuficiente para reboque: precisa de ${formatEur(charged)} (saldo atual: ${formatEur(this.careerMoneyEur)}).`,
+          spentEur: 0,
+        };
+      }
+    }
+
+    truck.x = targetPose.x;
+    truck.y = targetPose.y;
+    truck.angle = targetPose.angle;
+    truck.layer = targetPose.layer;
+    truck.locationHub = targetPose.locationHub;
+
+    if (this.gameMode === 'career') {
+      this.saveToStorage();
+    }
+    this.notify();
+    return { ok: true, spentEur: charged };
   }
 
   /** Returns whether a truck already owns a given upgrade option (owned options re-equip for 0 €). */
@@ -1280,6 +1361,7 @@ export class ReputationSystem {
     safeRemoveStorage(STORAGE_KEYS.certificateProgress);
     safeRemoveStorage(STORAGE_KEYS.truckFleet);
     safeRemoveStorage(STORAGE_KEYS.activeTruckId);
+    BaseSystem.getInstance().resetCareerState();
     this.notify();
   }
 
@@ -1407,7 +1489,7 @@ export class ReputationSystem {
             base.totalPenaltiesEur = Math.max(0, Math.round(parsed.totalPenaltiesEur));
           }
           if (parsed.expensesByCategory && typeof parsed.expensesByCategory === 'object') {
-            for (const cat of ['fuel', 'repair', 'upgrade', 'truck', 'ferry', 'other'] as const) {
+            for (const cat of ['fuel', 'repair', 'upgrade', 'truck', 'base', 'ferry', 'other'] as const) {
               const v = Number(parsed.expensesByCategory[cat]);
               if (Number.isFinite(v) && v >= 0) base.expensesByCategory[cat] = Math.round(v);
             }

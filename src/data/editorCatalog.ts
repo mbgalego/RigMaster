@@ -66,6 +66,11 @@ import {
   Wind,
   Wrench,
 } from 'lucide-react';
+import {
+  DEFAULT_COMPANY_PROFILE,
+  createInitialCareerBaseState,
+} from '../systems/BaseCatalog';
+import { buildPlayerBaseCompoundSpec } from '../world/BaseLayout';
 
 export interface EditorCatalogItem {
   spec: AddObjectSpec;
@@ -342,6 +347,10 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'sign', w: 36, h: 36, variant: 'steep_downhill', label: 'Descida Acentuada' }, icon: TrendingDown },
       { spec: { type: 'traffic_light', w: 22, h: 22, params: { dir: 'n', group: 0 }, label: 'Semáforo' }, icon: Lamp },
       { spec: { type: 'lamp', w: 14, h: 14, label: 'Candeeiro' }, icon: Lamp },
+      { spec: { type: 'lamp', w: 14, h: 14, variant: 'double', label: 'Candeeiro Duplo' }, icon: Lamp },
+      { spec: { type: 'lamp', w: 14, h: 14, variant: 'historic', label: 'Candeeiro Clássico' }, icon: Lamp },
+      { spec: { type: 'lamp', w: 14, h: 14, variant: 'solar', label: 'Candeeiro Solar' }, icon: Sun },
+      { spec: { type: 'lamp', w: 22, h: 22, variant: 'floodlight', label: 'Holofote Estaleiro' }, icon: Sparkles },
     ],
   },
   {
@@ -351,6 +360,7 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
     items: [
       { spec: { type: 'crane', w: 110, h: 280, label: 'Guindaste' }, icon: Cog },
       { spec: { type: 'silo', w: 128, h: 128, label: 'Silo' }, icon: Cog },
+      { spec: { type: 'lamp', w: 22, h: 22, variant: 'floodlight', label: 'Holofote Estaleiro' }, icon: Sparkles },
     ],
   },
   {
@@ -574,5 +584,106 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'rock_outcrop', w: 108, h: 104, variant: 'desert_cactus', label: 'Rocha & Cactos' }, icon: Mountain },
       { spec: { type: 'garden_tree', w: 140, h: 140, variant: 'oasis_palms', label: 'Palmeiras Oásis' }, icon: Trees },
     ],
+  },
+  {
+    id: 'base_empresa',
+    label: 'Base Empresa',
+    icon: Warehouse,
+    items: (() => {
+      const p0 = buildPlayerBaseCompoundSpec(createInitialCareerBaseState(), DEFAULT_COMPANY_PROFILE);
+      const p1 = buildPlayerBaseCompoundSpec(
+        {
+          owned: true,
+          yardLevel: 1,
+          facilities: { dispatchOffice: false, workshopGarage: false, fuelPumps: false },
+          assignedSlots: {},
+        },
+        DEFAULT_COMPANY_PROFILE,
+      );
+      const p2 = buildPlayerBaseCompoundSpec(
+        {
+          owned: true,
+          yardLevel: 2,
+          facilities: { dispatchOffice: true, workshopGarage: false, fuelPumps: false },
+          assignedSlots: {},
+        },
+        DEFAULT_COMPANY_PROFILE,
+      );
+      const p3 = buildPlayerBaseCompoundSpec(
+        {
+          owned: true,
+          yardLevel: 3,
+          facilities: { dispatchOffice: true, workshopGarage: true, fuelPumps: false },
+          assignedSlots: {},
+        },
+        DEFAULT_COMPANY_PROFILE,
+      );
+      const p4 = buildPlayerBaseCompoundSpec(
+        {
+          owned: true,
+          yardLevel: 4,
+          facilities: { dispatchOffice: true, workshopGarage: true, fuelPumps: true },
+          assignedSlots: {},
+        },
+        DEFAULT_COMPANY_PROFILE,
+      );
+      return [
+        {
+          spec: {
+            type: 'compound',
+            w: p0.w,
+            h: p0.h,
+            variant: 'player_base',
+            params: { isPlayerBase: true, yardLevel: 0, parts: p0.parts },
+            label: 'Base Fase 0 (Terreno Livre)',
+          },
+          icon: MapPin,
+        },
+        {
+          spec: {
+            type: 'compound',
+            w: p1.w,
+            h: p1.h,
+            variant: 'player_base',
+            params: { isPlayerBase: true, yardLevel: 1, parts: p1.parts },
+            label: 'Base Nível 1 (3 Vagas)',
+          },
+          icon: SquareParking,
+        },
+        {
+          spec: {
+            type: 'compound',
+            w: p2.w,
+            h: p2.h,
+            variant: 'player_base',
+            params: { isPlayerBase: true, yardLevel: 2, parts: p2.parts },
+            label: 'Base Nível 2 (6 Vagas + Despacho)',
+          },
+          icon: Building,
+        },
+        {
+          spec: {
+            type: 'compound',
+            w: p3.w,
+            h: p3.h,
+            variant: 'player_base',
+            params: { isPlayerBase: true, yardLevel: 3, parts: p3.parts },
+            label: 'Base Nível 3 (12 Vagas + Garagem)',
+          },
+          icon: Wrench,
+        },
+        {
+          spec: {
+            type: 'compound',
+            w: p4.w,
+            h: p4.h,
+            variant: 'player_base',
+            params: { isPlayerBase: true, yardLevel: 4, parts: p4.parts },
+            label: 'Base Nível 4 (24 Vagas Completa)',
+          },
+          icon: Warehouse,
+        },
+      ];
+    })(),
   },
 ];

@@ -2,6 +2,7 @@ import { RoadNetwork, type RoadData } from './RoadNetwork';
 import type { World } from '../world/World';
 import type { GarageSystem } from './GarageSystem';
 import type { ReputationSystem } from './ReputationSystem';
+import { BaseSystem } from './BaseSystem';
 import { TRUCK_CATALOG } from './TruckCatalog';
 import {
   FERRY_ROUTES,
@@ -1866,6 +1867,27 @@ export function collectWorldPois(
     return garageSystem.getHub(hid)?.name ?? 'RigWorld';
   };
 
+  // 0. Player Company Base Headquarters (unowned plot or owned progressive HQ)
+  const baseSys = BaseSystem.getInstance();
+  const baseState = baseSys.getBaseState();
+  const company = baseSys.getCompanyProfile();
+  const baseGeom = baseSys.getWorldGeometry();
+  const baseOwned = baseState.owned && baseState.yardLevel > 0;
+  const baseCap = baseSys.getSlotCapacity();
+  const baseUsed = baseSys.getUsedSlotCount();
+  pois.push({
+    id: 'base:player_hq',
+    name: baseOwned ? company.name : 'Terreno Base · À Venda',
+    subtitle: baseOwned
+      ? `Sede da Empresa · Nível ${baseState.yardLevel} (${baseUsed}/${baseCap} vagas)`
+      : `Terreno para Base da Empresa · ${hubLabelFor(baseGeom.gateZone.x, baseGeom.gateZone.y)}`,
+    category: 'special',
+    x: baseGeom.gateZone.x,
+    y: baseGeom.gateZone.y,
+    color: baseOwned ? company.accentColor : '#fbbf24',
+    badge: baseOwned ? company.tag : 'BASE',
+  });
+
   // 1. Regional Hubs (target the HUB's Dispatch HQ reception bay when present)
   const dispatchByHub = new Map(world.hubDispatchZones.map((z) => [z.hubId, z]));
   for (const hub of garageSystem.getHubs()) {
@@ -1995,7 +2017,7 @@ export function collectWorldPois(
     return clusters.map((c) => ({ x: Math.round(c.sumX / c.count), y: Math.round(c.sumY / c.count), count: c.count }));
   };
 
-  const gasPumps = world.objects.objects.filter((o) => o.type === 'gas_pump');
+  const gasPumps = world.objects.gasPumps.filter((o) => !o.params?.isBaseFuel);
   clusterPoints(gasPumps, 600).forEach((st, idx) => {
     const area = hubLabelFor(st.x, st.y);
     pois.push({
@@ -2009,7 +2031,7 @@ export function collectWorldPois(
     });
   });
 
-  clusterPoints(world.repairBays, 600).forEach((bay, idx) => {
+  clusterPoints(world.repairBays.filter((b) => !b.isBaseGarage), 600).forEach((bay, idx) => {
     const area = hubLabelFor(bay.x, bay.y);
     pois.push({
       id: `service:repair:${idx}`,
@@ -2048,7 +2070,13 @@ export function collectWorldPois(
       if (ft.id === activeTruckId || ft.isActive) continue;
       const spec = TRUCK_CATALOG[ft.type];
       if (!spec) continue;
-      const area = hubLabelFor(ft.x, ft.y);
+      const atBase = baseOwned && baseSys.isPointInBaseArea(ft.x, ft.y, 16);
+      const slotIdx = atBase ? baseSys.getAssignedSlotIndex(ft.id) : null;
+      const area = atBase
+        ? slotIdx !== null
+          ? `${company.name} (Vaga ${slotIdx + 1})`
+          : company.name
+        : hubLabelFor(ft.x, ft.y);
       pois.push({
         id: `fleet:${ft.id}`,
         name: spec.name,

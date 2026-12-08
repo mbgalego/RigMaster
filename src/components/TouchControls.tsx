@@ -137,7 +137,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <SteeringWheel visible={visible} onSteerChange={updateSteer} />
       </div>
 
-      {/* DIREITA: CORRENTES (SÓ EM GELO) + MARCHA + PEDAIS LARGOS */}
+      {/* DIREITA: CORRENTES (EM GELO OU QUANDO MONTADAS) + MARCHA + PEDAIS LARGOS */}
       <div className="flex flex-col items-end gap-2.5 pointer-events-auto">
         <SnowChainsButton
           isOnIce={isOnIce}

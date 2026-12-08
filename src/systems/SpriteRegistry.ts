@@ -99,7 +99,11 @@ export type BuildingAssetKey =
   | 'building_downtown_commercial_block'
   | 'building_downtown_apartments_2'
   | 'building_downtown_office_modern'
-  | 'building_downtown_library';
+  | 'building_downtown_library'
+  | 'building_archway'
+  | 'building_hub_hq_quarry'
+  | 'building_hub_hq_floresta'
+  | 'building_hub_hq_planalto';
 
 export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_warehouse_big',
@@ -162,6 +166,10 @@ export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_downtown_apartments_2',
   'building_downtown_office_modern',
   'building_downtown_library',
+  'building_archway',
+  'building_hub_hq_quarry',
+  'building_hub_hq_floresta',
+  'building_hub_hq_planalto',
 ] as const;
 
 export type PropAssetKey =
@@ -215,7 +223,33 @@ export type PropAssetKey =
   | 'prop_pine_snow_1'
   | 'prop_pine_snow_2'
   | 'prop_desert_rock_cactus'
-  | 'prop_desert_oasis_palms';
+  | 'prop_desert_oasis_palms'
+  // Estruturas industriais, portuárias e docas
+  | 'prop_crane'
+  | 'prop_silo'
+  | 'prop_wind_turbine_base'
+  | 'prop_dock_wall'
+  | 'prop_dock'
+  | 'prop_exam_dock'
+  // Muros & Vedações (9 variantes)
+  | 'prop_wall_concrete'
+  | 'prop_wall_brick'
+  | 'prop_wall_stone'
+  | 'prop_wall_whitewash'
+  | 'prop_wall_iron_fence'
+  | 'prop_wall_sound_barrier'
+  | 'prop_wall_hedge'
+  | 'prop_wall_wood_fence'
+  | 'prop_wall_chain_fence'
+  // Barreiras Rodoviárias (5 variantes)
+  | 'prop_barrier_jersey_concrete'
+  | 'prop_barrier_guardrail'
+  | 'prop_barrier_water_red_white'
+  | 'prop_barrier_hazard_striped'
+  | 'prop_barrier_bollards'
+  // Iluminação & Semáforos
+  | 'prop_lamp_street'
+  | 'prop_traffic_light';
 
 export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_container_base',
@@ -266,6 +300,28 @@ export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_pine_snow_2',
   'prop_desert_rock_cactus',
   'prop_desert_oasis_palms',
+  'prop_crane',
+  'prop_silo',
+  'prop_wind_turbine_base',
+  'prop_dock_wall',
+  'prop_dock',
+  'prop_exam_dock',
+  'prop_wall_concrete',
+  'prop_wall_brick',
+  'prop_wall_stone',
+  'prop_wall_whitewash',
+  'prop_wall_iron_fence',
+  'prop_wall_sound_barrier',
+  'prop_wall_hedge',
+  'prop_wall_wood_fence',
+  'prop_wall_chain_fence',
+  'prop_barrier_jersey_concrete',
+  'prop_barrier_guardrail',
+  'prop_barrier_water_red_white',
+  'prop_barrier_hazard_striped',
+  'prop_barrier_bollards',
+  'prop_lamp_street',
+  'prop_traffic_light',
 ] as const;
 
 export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
@@ -310,6 +366,30 @@ export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
   'prop_pine_snow_2',
   'prop_desert_rock_cactus',
   'prop_desert_oasis_palms',
+  'prop_crane',
+  'prop_silo',
+  'prop_wind_turbine_base',
+  'prop_dock_wall',
+  'prop_wall_concrete',
+  'prop_wall_brick',
+  'prop_wall_stone',
+  'prop_wall_whitewash',
+  'prop_wall_iron_fence',
+  'prop_wall_sound_barrier',
+  'prop_wall_hedge',
+  'prop_wall_wood_fence',
+  'prop_wall_chain_fence',
+  'prop_barrier_jersey_concrete',
+  'prop_barrier_guardrail',
+  'prop_barrier_water_red_white',
+  'prop_barrier_hazard_striped',
+  'prop_barrier_bollards',
+  'prop_lamp_street',
+] as const;
+
+export const STATIC_PROP_FLAT_KEYS: readonly PropAssetKey[] = [
+  'prop_dock',
+  'prop_exam_dock',
 ] as const;
 
 export type TrafficAssetKey =
@@ -490,6 +570,10 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_downtown_apartments_2', url: '/assets/sprites/buildings/downtown_apartments_2.webp', category: 'building' },
   { key: 'building_downtown_office_modern', url: '/assets/sprites/buildings/downtown_office_modern.webp', category: 'building' },
   { key: 'building_downtown_library', url: '/assets/sprites/buildings/downtown_library.webp', category: 'building' },
+  { key: 'building_archway', url: '/assets/sprites/buildings/archway.webp', category: 'building' },
+  { key: 'building_hub_hq_quarry', url: '/assets/sprites/buildings/hub_hq_quarry.webp', category: 'building' },
+  { key: 'building_hub_hq_floresta', url: '/assets/sprites/buildings/hub_hq_floresta.webp', category: 'building' },
+  { key: 'building_hub_hq_planalto', url: '/assets/sprites/buildings/hub_hq_planalto.webp', category: 'building' },
 
   // Phase D3.2 — Containers, Vegetation, Rocks & Industrial/Service Station Props (12/12 — RGBA WebP)
   { key: 'prop_container_base', url: '/assets/sprites/props/container_base.webp', category: 'prop', critical: true },
@@ -546,6 +630,36 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_pine_snow_2', url: '/assets/sprites/props/pine_snow_2.webp', category: 'prop' },
   { key: 'prop_desert_rock_cactus', url: '/assets/sprites/props/desert_rock_cactus.webp', category: 'prop' },
   { key: 'prop_desert_oasis_palms', url: '/assets/sprites/props/desert_oasis_palms.webp', category: 'prop' },
+
+  // Estruturas Industriais, Portuárias & Docas (6/6 — RGBA WebP)
+  { key: 'prop_crane', url: '/assets/sprites/props/crane.webp', category: 'prop' },
+  { key: 'prop_silo', url: '/assets/sprites/props/silo.webp', category: 'prop' },
+  { key: 'prop_wind_turbine_base', url: '/assets/sprites/props/wind_turbine_base.webp', category: 'prop' },
+  { key: 'prop_dock_wall', url: '/assets/sprites/props/dock_wall.webp', category: 'prop' },
+  { key: 'prop_dock', url: '/assets/sprites/props/dock.webp', category: 'prop' },
+  { key: 'prop_exam_dock', url: '/assets/sprites/props/exam_dock.webp', category: 'prop' },
+
+  // Muros & Vedações (9/9 — RGBA WebP)
+  { key: 'prop_wall_concrete', url: '/assets/sprites/props/wall_concrete.webp', category: 'prop' },
+  { key: 'prop_wall_brick', url: '/assets/sprites/props/wall_brick.webp', category: 'prop' },
+  { key: 'prop_wall_stone', url: '/assets/sprites/props/wall_stone.webp', category: 'prop' },
+  { key: 'prop_wall_whitewash', url: '/assets/sprites/props/wall_whitewash.webp', category: 'prop' },
+  { key: 'prop_wall_iron_fence', url: '/assets/sprites/props/wall_iron_fence.webp', category: 'prop' },
+  { key: 'prop_wall_sound_barrier', url: '/assets/sprites/props/wall_sound_barrier.webp', category: 'prop' },
+  { key: 'prop_wall_hedge', url: '/assets/sprites/props/wall_hedge.webp', category: 'prop' },
+  { key: 'prop_wall_wood_fence', url: '/assets/sprites/props/wall_wood_fence.webp', category: 'prop' },
+  { key: 'prop_wall_chain_fence', url: '/assets/sprites/props/wall_chain_fence.webp', category: 'prop' },
+
+  // Barreiras Rodoviárias (5/5 — RGBA WebP)
+  { key: 'prop_barrier_jersey_concrete', url: '/assets/sprites/props/barrier_jersey_concrete.webp', category: 'prop' },
+  { key: 'prop_barrier_guardrail', url: '/assets/sprites/props/barrier_guardrail.webp', category: 'prop' },
+  { key: 'prop_barrier_water_red_white', url: '/assets/sprites/props/barrier_water_red_white.webp', category: 'prop' },
+  { key: 'prop_barrier_hazard_striped', url: '/assets/sprites/props/barrier_hazard_striped.webp', category: 'prop' },
+  { key: 'prop_barrier_bollards', url: '/assets/sprites/props/barrier_bollards.webp', category: 'prop' },
+
+  // Iluminação & Semáforos (2/7 — RGBA WebP)
+  { key: 'prop_lamp_street', url: '/assets/sprites/props/lamp_street.webp', category: 'prop' },
+  { key: 'prop_traffic_light', url: '/assets/sprites/props/traffic_light.webp', category: 'prop' },
 
   // Phase D4 — AI Traffic Vehicles (4/4 — 100% complete! Neutral RGBA WebPs facing UP / North for GPU tinting)
   { key: 'traffic_car_compact', url: '/assets/sprites/vehicles/traffic/car_compact.webp', category: 'traffic', critical: true },
@@ -941,6 +1055,8 @@ export class SpriteRegistry {
         return 'building_crop_wheat';
       case 'driving_school':
         return 'building_driving_school';
+      case 'archway':
+        return 'building_archway';
       case 'hub_hq_harbor':
         return 'building_hub_hq_harbor';
       case 'hub_hq_shipyard':
@@ -952,11 +1068,11 @@ export class SpriteRegistry {
       case 'hub_hq_serra':
         return 'building_hub_hq_serra';
       case 'hub_hq_quarry':
-        return 'building_warehouse_big';
+        return 'building_hub_hq_quarry';
       case 'hub_hq_floresta':
-        return 'building_hub_hq_serra';
+        return 'building_hub_hq_floresta';
       case 'hub_hq_planalto':
-        return 'building_hub_hq_industrial';
+        return 'building_hub_hq_planalto';
       case 'dealership_euro':
         return 'building_dealership_euro';
       case 'dealership_nordic':
@@ -995,6 +1111,49 @@ export class SpriteRegistry {
         return 'building_downtown_library';
       default:
         return null;
+    }
+  }
+
+  /** Resolves a `wall` object variant to its modular `prop_wall_*` asset key. */
+  public static getWallPropKey(variant?: string): PropAssetKey {
+    switch (variant ?? 'concrete') {
+      case 'brick':
+        return 'prop_wall_brick';
+      case 'stone':
+        return 'prop_wall_stone';
+      case 'whitewash':
+        return 'prop_wall_whitewash';
+      case 'iron_fence':
+        return 'prop_wall_iron_fence';
+      case 'sound_barrier':
+        return 'prop_wall_sound_barrier';
+      case 'hedge':
+        return 'prop_wall_hedge';
+      case 'wood_fence':
+        return 'prop_wall_wood_fence';
+      case 'chain_fence':
+        return 'prop_wall_chain_fence';
+      case 'concrete':
+      default:
+        return 'prop_wall_concrete';
+    }
+  }
+
+  /** Resolves a `jersey_barrier` object variant to its modular `prop_barrier_*` asset key. */
+  public static getBarrierPropKey(variant?: string): PropAssetKey {
+    switch (variant ?? 'concrete') {
+      case 'guardrail':
+        return 'prop_barrier_guardrail';
+      case 'water_red_white':
+        return 'prop_barrier_water_red_white';
+      case 'hazard_striped':
+        return 'prop_barrier_hazard_striped';
+      case 'bollards':
+        return 'prop_barrier_bollards';
+      case 'concrete':
+      case 'concrete_jersey':
+      default:
+        return 'prop_barrier_jersey_concrete';
     }
   }
 

@@ -31,6 +31,24 @@ import { MissionSystem, RATING_MULTIPLIERS } from '../src/systems/MissionSystem'
 import { TimeOfDaySystem } from '../src/systems/TimeOfDaySystem';
 import { CREATE_CATALOG } from '../src/data/editorCatalog';
 import rigworldData from '../src/world/rigworld.json';
+import { BaseSystem } from '../src/systems/BaseSystem';
+import {
+  BASE_FACILITY_SPECS,
+  BASE_FUEL_DISCOUNT,
+  BASE_REPAIR_DISCOUNT,
+  BASE_YARD_TIERS,
+  computeBaseRecoveryCostEur,
+} from '../src/systems/BaseCatalog';
+import { computeRepairBreakdown } from '../src/systems/EconomyMath';
+import { SAVE_KEYS, SaveManager } from '../src/systems/SaveManager';
+import {
+  DEFAULT_BASE_GATE_ANCHOR,
+  buildPlayerBaseCompoundSpec,
+  computeBaseCenterFromGateAnchor,
+  extractGateAnchorFromBaseObject,
+  isPointInsideWorldZone,
+  resolvePlayerBaseWorldGeometry,
+} from '../src/world/BaseLayout';
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail: string = '') => {
@@ -456,12 +474,15 @@ check(
 }
 
 
-// 12. Career Owned-Only Fleet vs Sandbox Full Fleet & Dealership Acquisition
+// 12. Career Owned-Only Fleet vs Sandbox Full Fleet & Dealership Acquisition (requires Base Yard L1)
 {
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   store.clear();
   const repStand = ReputationSystem.getInstance();
   repStand.resetCareerProgress();
+  const baseStand = BaseSystem.getInstance();
+  baseStand.resetCareerState();
 
   const initialAcquired = repStand.getAcquiredFleet();
   const initialParked = repStand.getParkedTrucks();
@@ -479,7 +500,8 @@ check(
     `acquired=${initialAcquired.length}, parked=${initialParked.length}`,
   );
 
-  repStand.setCareerMoneyForTests(150_000);
+  repStand.setCareerMoneyForTests(180_000);
+  const yardBuy = baseStand.purchaseBaseOrExpandYard();
   const acqRes = repStand.acquireTruckFromDealership(
     'mercedes_actros_4x2',
     { x: 2600, y: 3180, angle: 0, layer: 0, locationHub: 'harbor' },
@@ -500,6 +522,7 @@ check(
 
   // Reload persistence check for acquired trucks
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   const repStandReloaded = ReputationSystem.getInstance();
   const reloadedAcquired = repStandReloaded.getAcquiredFleet();
 
@@ -510,8 +533,9 @@ check(
   const careerAfterSandbox = repStandReloaded.getAcquiredFleet().length;
 
   check(
-    'Aquisição no Stand adiciona à frota, ativa camião, estaciona o anterior e persiste após reload (Sandbox mantém 23)',
-    acqRes.ok &&
+    'Aquisição no Stand (com Base Nível 1) adiciona à frota, ativa camião, estaciona o anterior e persiste após reload (Sandbox mantém 23)',
+    yardBuy.ok &&
+      acqRes.ok &&
       acquiredAfter.length === 2 &&
       parkedAfter.length === 1 &&
       parkedAfter[0].type === 'iveco_daily_4x2' &&
@@ -519,7 +543,7 @@ check(
       repStandReloaded.getActiveTruck().type === 'mercedes_actros_4x2' &&
       sandboxCount === 23 &&
       careerAfterSandbox === 2,
-    `acquired=${acquiredAfter.length}, reloaded=${reloadedAcquired.length}, sandbox=${sandboxCount}, careerAfter=${careerAfterSandbox}`,
+    `yard=${yardBuy.ok}, acquired=${acquiredAfter.length}, reloaded=${reloadedAcquired.length}, sandbox=${sandboxCount}, careerAfter=${careerAfterSandbox}`,
   );
 }
 
@@ -563,9 +587,12 @@ check(
 // 15. Career gating separates tractors vs rigid trucks strictly
 {
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   store.clear();
   const repGate = ReputationSystem.getInstance();
   repGate.resetCareerProgress();
+  const baseGate = BaseSystem.getInstance();
+  baseGate.resetCareerState();
   const mSys = MissionSystem.getInstance();
 
   // Starter tractor (iveco_daily_4x2) must see zero rigid missions
@@ -574,9 +601,10 @@ check(
   );
   const tractorHasRigid = tractorOffers.some((o) => o.vehicleMode === 'rigid');
 
-  // Acquire and switch to concrete_mixer_8x4
+  // Acquire Base Yard L1 + switch to concrete_mixer_8x4
   repGate.addHubReputation('industrial', 2500);
-  repGate.setCareerMoneyForTests(250_000);
+  repGate.setCareerMoneyForTests(280_000);
+  baseGate.purchaseBaseOrExpandYard();
   const snapDummy = {
     x: 0,
     y: 0,
@@ -610,13 +638,17 @@ check(
 // 16. Rigid multi-stop urban route lifecycle (load -> stop 1 -> stop 2 -> complete)
 {
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   store.clear();
   const repMulti = ReputationSystem.getInstance();
   repMulti.resetCareerProgress();
+  const baseMulti = BaseSystem.getInstance();
+  baseMulti.resetCareerState();
   const mSys = MissionSystem.getInstance();
   mSys.cancelActiveMission();
 
-  repMulti.setCareerMoneyForTests(100_000);
+  repMulti.setCareerMoneyForTests(140_000);
+  baseMulti.purchaseBaseOrExpandYard();
   repMulti.acquireTruckFromDealership(
     'school_rigid_4x2',
     { x: 0, y: 0, angle: 0, layer: 0, locationHub: 'harbor' },
@@ -729,11 +761,15 @@ check(
 // 17. Rigid tipper reverse-unload requirement (blocks forward dump, completes after R)
 {
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   store.clear();
   const repTip = ReputationSystem.getInstance();
   repTip.resetCareerProgress();
+  const baseTip = BaseSystem.getInstance();
+  baseTip.resetCareerState();
   repTip.addHubReputation('industrial', 600);
-  repTip.setCareerMoneyForTests(150_000);
+  repTip.setCareerMoneyForTests(180_000);
+  baseTip.purchaseBaseOrExpandYard();
   const mSys = MissionSystem.getInstance();
   mSys.cancelActiveMission();
 
@@ -892,9 +928,12 @@ check(
 // 19. Economic System: Starting Balance, Mission EUR Payout, Stand Purchase Budget, Paid Upgrades & Sandbox Isolation
 {
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   store.clear();
   const repEco = ReputationSystem.getInstance();
   repEco.resetCareerProgress();
+  const baseEco = BaseSystem.getInstance();
+  baseEco.resetCareerState();
   const mSys = MissionSystem.getInstance();
   mSys.cancelActiveMission();
 
@@ -905,7 +944,7 @@ check(
   const comp = mSys.completeActiveMission(1.2, false);
   const balanceAfterMission = repEco.getMoney();
 
-  // Trying to buy Mercedes Actros (€86,000) without enough funds fails and preserves balance
+  // Trying to buy Mercedes Actros (€86,000) without Base/funds fails and preserves balance
   const snapEco = {
     x: 0,
     y: 0,
@@ -932,8 +971,9 @@ check(
   const upReequip = repEco.purchaseAndInstallUpgrade(ivecoId, 'engine', 'stage1');
   const balanceAfterReequip = repEco.getMoney();
 
-  // Crediting funds allows Stand truck purchase and deducts exact priceEur
-  repEco.addMoney(100_000);
+  // Crediting funds + owning Base Yard L1 allows Stand truck purchase and deducts exact priceEur
+  repEco.addMoney(130_000);
+  const baseBuyEco = baseEco.purchaseBaseOrExpandYard();
   const beforeStandBuy = repEco.getMoney();
   const okBuy = repEco.acquireTruckFromDealership(
     'mercedes_actros_4x2',
@@ -945,6 +985,7 @@ check(
 
   // Persistence across reload + Sandbox zero-pollution check
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   const repEcoReloaded = ReputationSystem.getInstance();
   const reloadedBalance = repEcoReloaded.getMoney();
   const reloadedOwnsStage1 = repEcoReloaded.isUpgradeOwned(ivecoId, 'engine', 'stage1');
@@ -956,7 +997,7 @@ check(
   const careerAfterSb = repEcoReloaded.getMoney();
 
   check(
-    'Sistema Económico: saldo inicial 18k€, missões pagam €, Stands exigem saldo, upgrades cobram 1× e Sandbox preserva Carreira',
+    'Sistema Económico: saldo inicial 18k€, missões pagam €, Stands exigem Base+saldo, upgrades cobram 1× e Sandbox preserva Carreira',
     startBalance === 18_000 &&
       comp !== null &&
       comp.payoutEur > 0 &&
@@ -971,6 +1012,7 @@ check(
       upReequip.ok &&
       upReequip.spentEur === 0 &&
       balanceAfterReequip === balanceAfterUp &&
+      baseBuyEco.ok &&
       okBuy.ok &&
       okBuy.spentEur === TRUCK_CATALOG.mercedes_actros_4x2.priceEur &&
       afterStandBuy === beforeStandBuy - TRUCK_CATALOG.mercedes_actros_4x2.priceEur &&
@@ -1042,11 +1084,14 @@ check(
 // 26. M1: Rigid vocational missions match TRUCK_CATALOG requiredLicense and unlock with ONLY 'H' (without 'CE')
 {
   ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
   store.clear();
   const licM1 = LicenseSystem.getInstance();
   licM1.resetLicensesForTests(['C', 'H']); // Explicitly keep 'CE' & 'X' LOCKED
   const repM1 = ReputationSystem.getInstance();
   repM1.resetCareerProgress();
+  const baseM1 = BaseSystem.getInstance();
+  baseM1.resetCareerState();
   const mM1 = MissionSystem.getInstance();
   mM1.cancelActiveMission();
 
@@ -1062,7 +1107,8 @@ check(
   repM1.addHubReputation('harbor', 3000);
   repM1.addHubReputation('serra', 3000);
   repM1.addHubReputation('historic', 3000);
-  repM1.setCareerMoneyForTests(600_000);
+  repM1.setCareerMoneyForTests(650_000);
+  baseM1.purchaseBaseOrExpandYard(); // Yard L1 (3 slots: iveco + mixer + tatra)
 
   const dummySnap = {
     x: 0,
@@ -1116,6 +1162,370 @@ check(
       tatraSeesBoth &&
       tatraAcc.ok,
     `ceUnlocked=${licM1.isUnlocked('CE')}, matchCatalog=${allRigidLicensesMatchCatalog}, mixer=${mixerAcq.ok}/${mixerSeesBoth}/${mixerAcc.ok}, tatra=${tatraAcq.ok}/${tatraSeesBoth}/${tatraAcc.ok}`,
+  );
+}
+
+// 27. Base & Empresa: Yard progression Phase 0 -> L1..L4, 'base' expense category & zero recurring costs
+{
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  store.clear();
+  const repBase = ReputationSystem.getInstance();
+  repBase.resetCareerProgress();
+  const baseSys = BaseSystem.getInstance();
+  baseSys.resetCareerState();
+
+  const initOwned = baseSys.isOwned();
+  const initLv = baseSys.getYardLevel();
+  const initCap = baseSys.getSlotCapacity();
+  const preFacilityBlocked = baseSys.purchaseFacility('dispatchOffice');
+  const poorYardBlocked = baseSys.purchaseBaseOrExpandYard(); // needs 22.000 €, has 18.000 €
+
+  repBase.setCareerMoneyForTests(250_000);
+  const l1 = baseSys.purchaseBaseOrExpandYard();
+  const l2 = baseSys.purchaseBaseOrExpandYard();
+  const l3 = baseSys.purchaseBaseOrExpandYard();
+  const l4 = baseSys.purchaseBaseOrExpandYard();
+  const l5 = baseSys.purchaseBaseOrExpandYard();
+
+  const expectedSpent =
+    BASE_YARD_TIERS[1].upgradeCostEur +
+    BASE_YARD_TIERS[2].upgradeCostEur +
+    BASE_YARD_TIERS[3].upgradeCostEur +
+    BASE_YARD_TIERS[4].upgradeCostEur;
+  const stats = repBase.getCareerStats();
+
+  check(
+    'Base & Empresa: evolução progressiva Fase 0 → Nível 1..4 (0→3→6→12→24 vagas), bloqueios e categoria "base"',
+    !initOwned &&
+      initLv === 0 &&
+      initCap === 0 &&
+      !preFacilityBlocked.ok &&
+      !poorYardBlocked.ok &&
+      l1.ok &&
+      l1.newLevel === 1 &&
+      l2.ok &&
+      l2.newLevel === 2 &&
+      l3.ok &&
+      l3.newLevel === 3 &&
+      l4.ok &&
+      l4.newLevel === 4 &&
+      !l5.ok &&
+      baseSys.getSlotCapacity() === 24 &&
+      stats.expensesByCategory.base === expectedSpent &&
+      repBase.getMoney() === 250_000 - expectedSpent,
+    `cap=${baseSys.getSlotCapacity()}, spent=${stats.expensesByCategory.base}/${expectedSpent}, bal=${repBase.getMoney()}`,
+  );
+}
+
+// 28. Base & Empresa: Free-order facilities & -55% private Garage/Fuel discounts
+{
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  store.clear();
+  const repFac = ReputationSystem.getInstance();
+  repFac.resetCareerProgress();
+  const baseFac = BaseSystem.getInstance();
+  baseFac.resetCareerState();
+
+  repFac.setCareerMoneyForTests(200_000);
+  baseFac.purchaseBaseOrExpandYard(); // L1
+
+  // Build in reverse order: fuelPumps -> workshopGarage -> dispatchOffice
+  const fFuel = baseFac.purchaseFacility('fuelPumps');
+  const dupFuel = baseFac.purchaseFacility('fuelPumps');
+  const fGarage = baseFac.purchaseFacility('workshopGarage');
+  const fDispatch = baseFac.purchaseFacility('dispatchOffice');
+
+  const repairInput = {
+    truckType: 'scania_r_4x2' as const,
+    damage: { ...createCleanTruckDamage(), chassis: 40, engine: 50 },
+    wear: { ...createCleanTruckWear(), brakes: 45, tires: 55 },
+  };
+  const normalQuote = computeRepairBreakdown({ ...repairInput, discountRate: 0 });
+  const baseQuote = computeRepairBreakdown({
+    ...repairInput,
+    discountRate: baseFac.getRepairDiscountRate(),
+  });
+
+  const expectedFacCost =
+    BASE_YARD_TIERS[1].upgradeCostEur +
+    BASE_FACILITY_SPECS.fuelPumps.costEur +
+    BASE_FACILITY_SPECS.workshopGarage.costEur +
+    BASE_FACILITY_SPECS.dispatchOffice.costEur;
+
+  check(
+    'Base & Empresa: instalações em ordem livre, despacho habilitado e descontos privados de -55% na oficina e combustível',
+    fFuel.ok &&
+      !dupFuel.ok &&
+      fGarage.ok &&
+      fDispatch.ok &&
+      baseFac.canStartMissionsFromBase() &&
+      baseFac.hasWorkshopGarage() &&
+      baseFac.hasFuelPumps() &&
+      Math.abs(baseFac.getRepairDiscountRate() - BASE_REPAIR_DISCOUNT) < 0.001 &&
+      Math.abs(baseFac.getFuelDiscountRate() - BASE_FUEL_DISCOUNT) < 0.001 &&
+      baseQuote.totalCostEur > 0 &&
+      baseQuote.totalCostEur < normalQuote.totalCostEur * 0.5 &&
+      repFac.getCareerStats().expensesByCategory.base === expectedFacCost,
+    `normal=${normalQuote.totalCostEur}€, base=${baseQuote.totalCostEur}€, discount=${baseQuote.discountEur}€`,
+  );
+}
+
+// 29. Base & Empresa: Career fleet slots & Stand delivery pose pinned to assigned Base slot
+{
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  store.clear();
+  const repSlot = ReputationSystem.getInstance();
+  repSlot.resetCareerProgress();
+  const baseSlot = BaseSystem.getInstance();
+  baseSlot.resetCareerState();
+
+  repSlot.setCareerMoneyForTests(400_000);
+  // Buying 2nd truck without Base fails in Career
+  const noBaseBuy = repSlot.acquireTruckFromDealership(
+    'mercedes_actros_4x2',
+    { x: 999, y: 999, angle: 0, layer: 0, locationHub: 'harbor' },
+    false,
+  );
+  baseSlot.purchaseBaseOrExpandYard(); // 3 slots (Iveco already occupies slot 0)
+  const slotIveco = baseSlot.getAssignedSlotIndex(repSlot.getActiveTruck().id);
+
+  const buy2 = repSlot.acquireTruckFromDealership(
+    'mercedes_actros_4x2',
+    { x: 999, y: 999, angle: 0, layer: 0, locationHub: 'harbor' },
+    false,
+  );
+  const buy3 = repSlot.acquireTruckFromDealership(
+    'school_rigid_4x2',
+    { x: 999, y: 999, angle: 0, layer: 0, locationHub: 'harbor' },
+    false,
+  );
+  // 4th truck blocked because L1 capacity is 3/3
+  const buy4Blocked = repSlot.acquireTruckFromDealership(
+    'scania_r_4x2',
+    { x: 999, y: 999, angle: 0, layer: 0, locationHub: 'harbor' },
+    false,
+  );
+
+  // Expand to L2 (6 slots) -> 4th truck succeeds and lands on Base slot #3
+  const expandL2 = baseSlot.purchaseBaseOrExpandYard();
+  const buy4Ok = repSlot.acquireTruckFromDealership(
+    'scania_r_4x2',
+    { x: 999, y: 999, angle: 0, layer: 0, locationHub: 'harbor' },
+    false,
+  );
+  const slot4 = buy4Ok.truck ? baseSlot.getAssignedSlotIndex(buy4Ok.truck.id) : null;
+  const slot4Pose = slot4 !== null ? baseSlot.getSlotWorldPose(slot4) : null;
+
+  check(
+    'Base & Empresa: capacidade de vagas limita compras nos Stands e entrega sempre na vaga atribuída da Base',
+    !noBaseBuy.ok &&
+      slotIveco === 0 &&
+      buy2.ok &&
+      buy3.ok &&
+      !buy4Blocked.ok &&
+      expandL2.ok &&
+      buy4Ok.ok &&
+      slot4 === 3 &&
+      slot4Pose !== null &&
+      buy4Ok.truck!.x === slot4Pose.x &&
+      buy4Ok.truck!.y === slot4Pose.y,
+    `slotIveco=${slotIveco}, blocked4=${!buy4Blocked.ok}, slot4=${slot4}, pose=(${slot4Pose?.x},${slot4Pose?.y})`,
+  );
+}
+
+// 30. Base & Empresa: Tow recovery fee calculation, guards & parked truck relocation
+{
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  store.clear();
+  const repTow = ReputationSystem.getInstance();
+  repTow.resetCareerProgress();
+  const baseTow = BaseSystem.getInstance();
+  baseTow.resetCareerState();
+
+  repTow.setCareerMoneyForTests(200_000);
+  baseTow.purchaseBaseOrExpandYard();
+  const acq2 = repTow.acquireTruckFromDealership(
+    'mercedes_actros_4x2',
+    { x: 1000, y: 1000, angle: 0, layer: 0, locationHub: 'harbor' },
+    false,
+  );
+  const activeId = repTow.getActiveTruck().id;
+  const parkedId = acq2.truck!.id;
+  const targetSlotPose = baseTow.getSlotWorldPose(1)!;
+
+  // Guard blocks active truck recovery while trailer/mission active
+  const blockedActiveTow = repTow.recoverTruckToBase(
+    activeId,
+    { x: targetSlotPose.x, y: targetSlotPose.y, angle: targetSlotPose.angle, layer: 0, locationHub: 'harbor' },
+    1500,
+    { hasCoupledTrailer: true, hasActiveMission: false },
+  );
+
+  // Compute quote at 50 km -> max(1200, 500 + 50*25) = 1750 €
+  const feeNear = computeBaseRecoveryCostEur(500, 'career');
+  const feeFar = computeBaseRecoveryCostEur(50_000, 'career');
+  const feeSb = computeBaseRecoveryCostEur(50_000, 'sandbox');
+
+  const balBeforeTow = repTow.getMoney();
+  const towParked = repTow.recoverTruckToBase(
+    parkedId,
+    { x: targetSlotPose.x, y: targetSlotPose.y, angle: targetSlotPose.angle, layer: 0, locationHub: 'harbor' },
+    feeFar,
+  );
+  const parkedReloaded = repTow.getTruckById(parkedId)!;
+
+  check(
+    'Base & Empresa: reboque para a Base calcula tarifa, bloqueia reboque ativo com atrelado/missão e recoloca camião estacionado',
+    !blockedActiveTow.ok &&
+      feeNear === 1200 &&
+      feeFar === 1750 &&
+      feeSb === 0 &&
+      towParked.ok &&
+      towParked.spentEur === 1750 &&
+      repTow.getMoney() === balBeforeTow - 1750 &&
+      parkedReloaded.x === targetSlotPose.x &&
+      parkedReloaded.y === targetSlotPose.y,
+    `feeNear=${feeNear}, feeFar=${feeFar}, feeSb=${feeSb}, balDelta=${balBeforeTow - repTow.getMoney()}`,
+  );
+}
+
+// 31. Base & Empresa: Sandbox L4 isolation, company profile branding, SaveManager roundtrip & Career reset
+{
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  store.clear();
+  const repIso = ReputationSystem.getInstance();
+  repIso.resetCareerProgress();
+  const baseIso = BaseSystem.getInstance();
+  baseIso.resetCareerState();
+
+  repIso.setCareerMoneyForTests(80_000);
+  baseIso.purchaseBaseOrExpandYard(); // L1 in Career
+  baseIso.updateCompanyProfile({ name: 'Lusitânia Cargo', tag: 'lcg', accentColor: '#f59e0b' });
+
+  // Sandbox unlocks L4 + 24 slots + all 3 facilities at 0 € without touching Career persistence
+  repIso.setGameMode('sandbox');
+  const sbLv = baseIso.getYardLevel();
+  const sbCap = baseIso.getSlotCapacity();
+  const sbHasAll = baseIso.canStartMissionsFromBase() && baseIso.hasWorkshopGarage() && baseIso.hasFuelPumps();
+  const sbBlockedUpgrade = baseIso.purchaseBaseOrExpandYard();
+  repIso.setGameMode('career');
+  const careerLvAfterSb = baseIso.getYardLevel();
+  const careerProfile = baseIso.getCompanyProfile();
+
+  // SaveManager export / clear / import roundtrip
+  const exportedJson = SaveManager.exportProgressJSON();
+  store.clear();
+  SaveManager.resetForTests();
+  const importRes = SaveManager.importProgressJSON(exportedJson);
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  const restoredBase = BaseSystem.getInstance();
+  const restoredYardLv = restoredBase.getYardLevel();
+  const restoredCompany = restoredBase.getCompanyProfile();
+
+  // Reset career wipes companyBase
+  restoredBase.resetCareerState();
+  const afterResetYardLv = restoredBase.getYardLevel();
+  const afterResetRaw = store.get(SAVE_KEYS.companyBase);
+
+  check(
+    'Base & Empresa: Sandbox Nível 4 isolado, branding sanitizado, SaveManager export/import e reset limpo',
+    sbLv === 4 &&
+      sbCap === 24 &&
+      sbHasAll &&
+      !sbBlockedUpgrade.ok &&
+      careerLvAfterSb === 1 &&
+      careerProfile.name === 'Lusitânia Cargo' &&
+      careerProfile.tag === 'LCG' &&
+      careerProfile.accentColor === '#f59e0b' &&
+      importRes.ok &&
+      restoredYardLv === 1 &&
+      restoredCompany.tag === 'LCG' &&
+      afterResetYardLv === 0 &&
+      afterResetRaw === undefined,
+    `sb=${sbLv}/${sbCap}, careerAfter=${careerLvAfterSb}, restoredLv=${restoredYardLv}, restoredTag=${restoredCompany.tag}, import=${importRes.restoredKeys}`,
+  );
+}
+
+// 32. Base & Empresa: Legacy >1-truck Career save migrates seamlessly to sized Base Yard
+{
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  store.clear();
+
+  // Seed legacy Career save with 4 claimed trucks and NO companyBase key
+  const repLeg = ReputationSystem.getInstance();
+  repLeg.resetCareerProgress();
+  repLeg.saveToStorage();
+  const rawFleet = JSON.parse(store.get(SAVE_KEYS.truckFleet) || '[]') as Array<{ claimed?: boolean; unlocked?: boolean }>;
+  for (let i = 0; i < 4 && i < rawFleet.length; i++) {
+    rawFleet[i].claimed = true;
+    rawFleet[i].unlocked = true;
+  }
+  store.set(SAVE_KEYS.truckFleet, JSON.stringify(rawFleet));
+  store.delete(SAVE_KEYS.companyBase);
+
+  ReputationSystem.resetInstanceForTests();
+  BaseSystem.resetInstanceForTests();
+  const baseMigrated = BaseSystem.getInstance();
+
+  check(
+    'Base & Empresa: migração automática de saves antigos com >1 camião atribui Pátio compatível (4 camiões → Nível 2 / 6 vagas)',
+    baseMigrated.isOwned() &&
+      baseMigrated.getYardLevel() === 2 &&
+      baseMigrated.getSlotCapacity() === 6 &&
+      baseMigrated.getUsedSlotCount() === 4,
+    `owned=${baseMigrated.isOwned()}, lv=${baseMigrated.getYardLevel()}, used=${baseMigrated.getUsedSlotCount()}/${baseMigrated.getSlotCapacity()}`,
+  );
+}
+
+// 33. BaseLayout: Progressive compound geometry preserves north gate anchor & separates Base parking pads
+{
+  const baseStateL0 = {
+    owned: false,
+    yardLevel: 0 as const,
+    facilities: { dispatchOffice: false, workshopGarage: false, fuelPumps: false },
+    assignedSlots: {},
+  };
+  const baseStateL4 = {
+    owned: true,
+    yardLevel: 4 as const,
+    facilities: { dispatchOffice: true, workshopGarage: true, fuelPumps: true },
+    assignedSlots: {},
+  };
+  const company = { name: 'Frota Norte', tag: 'FNT', accentColor: '#10b981' };
+
+  const spec0 = buildPlayerBaseCompoundSpec(baseStateL0, company);
+  const c0 = computeBaseCenterFromGateAnchor(DEFAULT_BASE_GATE_ANCHOR.x, DEFAULT_BASE_GATE_ANCHOR.y, 0, spec0.h);
+  const extracted0 = extractGateAnchorFromBaseObject({ x: c0.x, y: c0.y, h: spec0.h, angle: 0 });
+
+  const spec4 = buildPlayerBaseCompoundSpec(baseStateL4, company);
+  const c4 = computeBaseCenterFromGateAnchor(extracted0.x, extracted0.y, extracted0.angle, spec4.h);
+  const extracted4 = extractGateAnchorFromBaseObject({ x: c4.x, y: c4.y, h: spec4.h, angle: extracted0.angle });
+  const worldGeom4 = resolvePlayerBaseWorldGeometry(baseStateL4, company, extracted4);
+
+  const slotParts = spec4.parts.filter((p) => p.type === 'parking_pad' && p.params?.isBaseSlot === true);
+  const baseFuelParts = spec4.parts.filter((p) => p.type === 'gas_pump' && p.params?.isBaseFuel === true);
+  const baseGarageParts = spec4.parts.filter((p) => p.type === 'building' && p.params?.isBaseGarage === true);
+  const insideGate = worldGeom4.gateZone ? isPointInsideWorldZone(worldGeom4.gateZone.x, worldGeom4.gateZone.y, worldGeom4.gateZone, 4) : false;
+
+  check(
+    'BaseLayout: troca progressiva preserva âncora norte e marca 24 vagas, bomba e garagem privadas da Base',
+    Math.abs(extracted0.y - DEFAULT_BASE_GATE_ANCHOR.y) <= 1 &&
+      Math.abs(extracted4.x - DEFAULT_BASE_GATE_ANCHOR.x) <= 1 &&
+      Math.abs(extracted4.y - DEFAULT_BASE_GATE_ANCHOR.y) <= 1 &&
+      spec4.parkingSlotsLocal.length === 24 &&
+      worldGeom4.parkingSlots.length === 24 &&
+      slotParts.length === 25 && // 24 bay pads + 1 fuel apron pad tagged isBaseSlot
+      baseFuelParts.length === 1 &&
+      baseGarageParts.length === 1 &&
+      insideGate,
+    `gate0=(${extracted0.x},${extracted0.y}), gate4=(${extracted4.x},${extracted4.y}), slotParts=${slotParts.length}, pumps=${baseFuelParts.length}, garages=${baseGarageParts.length}`,
   );
 }
 

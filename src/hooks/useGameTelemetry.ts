@@ -65,9 +65,22 @@ export function createInitialTelemetry(): GameTelemetry {
     drivingSchoolPos: null,
     nearbyHubDispatch: null,
     nearbyDealership: null,
+    nearbyBaseGate: null,
+    nearbyBaseDispatch: null,
     nearbyFerry: null,
     activeFerryCrossing: null,
     gameMode: 'career',
+    isAtBase: false,
+    companyName: 'Transportes Atlântico',
+    companyTag: 'ATL',
+    companyAccentColor: '#38bdf8',
+    baseOwned: false,
+    baseYardLevel: 0,
+    baseSlotsUsed: 1,
+    baseSlotCapacity: 0,
+    baseHasDispatch: false,
+    baseHasGarage: false,
+    baseHasFuel: false,
     activeTruckId: 'iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
     activeTruckName: 'Iveco Daily 4×2',
@@ -140,6 +153,8 @@ export function cloneTelemetrySnapshot(t: GameTelemetry): GameTelemetry {
     drivingSchoolPos: t.drivingSchoolPos ? { ...t.drivingSchoolPos } : null,
     nearbyHubDispatch: t.nearbyHubDispatch ? { ...t.nearbyHubDispatch } : null,
     nearbyDealership: t.nearbyDealership ? { ...t.nearbyDealership } : null,
+    nearbyBaseGate: t.nearbyBaseGate ? { ...t.nearbyBaseGate } : null,
+    nearbyBaseDispatch: t.nearbyBaseDispatch ? { ...t.nearbyBaseDispatch } : null,
     nearbyFerry: t.nearbyFerry ? { ...t.nearbyFerry } : null,
     activeFerryCrossing: t.activeFerryCrossing ? { ...t.activeFerryCrossing } : null,
     activeTruckUpgrades: { ...t.activeTruckUpgrades },
@@ -232,7 +247,18 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     Math.round(prev.gradePercent) !== Math.round(next.gradePercent) ||
     prev.repairDiscountRate !== next.repairDiscountRate ||
     prev.fuelDiscountRate !== next.fuelDiscountRate ||
-    prev.currentHubId !== next.currentHubId
+    prev.currentHubId !== next.currentHubId ||
+    prev.isAtBase !== next.isAtBase ||
+    prev.companyName !== next.companyName ||
+    prev.companyTag !== next.companyTag ||
+    prev.companyAccentColor !== next.companyAccentColor ||
+    prev.baseOwned !== next.baseOwned ||
+    prev.baseYardLevel !== next.baseYardLevel ||
+    prev.baseSlotsUsed !== next.baseSlotsUsed ||
+    prev.baseSlotCapacity !== next.baseSlotCapacity ||
+    prev.baseHasDispatch !== next.baseHasDispatch ||
+    prev.baseHasGarage !== next.baseHasGarage ||
+    prev.baseHasFuel !== next.baseHasFuel
   ) {
     return true;
   }
@@ -276,7 +302,9 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     (prev.nearbyPump === null) !== (next.nearbyPump === null) ||
     (prev.nearbyPump &&
       next.nearbyPump &&
-      (prev.nearbyPump.x !== next.nearbyPump.x || prev.nearbyPump.y !== next.nearbyPump.y))
+      (prev.nearbyPump.x !== next.nearbyPump.x ||
+        prev.nearbyPump.y !== next.nearbyPump.y ||
+        Boolean(prev.nearbyPump.isBaseFuel) !== Boolean(next.nearbyPump.isBaseFuel)))
   ) {
     return true;
   }
@@ -284,7 +312,9 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     (prev.nearbyRepairBay === null) !== (next.nearbyRepairBay === null) ||
     (prev.nearbyRepairBay &&
       next.nearbyRepairBay &&
-      (prev.nearbyRepairBay.x !== next.nearbyRepairBay.x || prev.nearbyRepairBay.y !== next.nearbyRepairBay.y))
+      (prev.nearbyRepairBay.x !== next.nearbyRepairBay.x ||
+        prev.nearbyRepairBay.y !== next.nearbyRepairBay.y ||
+        Boolean(prev.nearbyRepairBay.isBaseGarage) !== Boolean(next.nearbyRepairBay.isBaseGarage)))
   ) {
     return true;
   }
@@ -322,6 +352,27 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
       (prev.nearbyDealership.dealershipId !== next.nearbyDealership.dealershipId ||
         prev.nearbyDealership.x !== next.nearbyDealership.x ||
         prev.nearbyDealership.y !== next.nearbyDealership.y))
+  ) {
+    return true;
+  }
+  if (
+    (prev.nearbyBaseGate === null) !== (next.nearbyBaseGate === null) ||
+    (prev.nearbyBaseGate &&
+      next.nearbyBaseGate &&
+      (prev.nearbyBaseGate.owned !== next.nearbyBaseGate.owned ||
+        prev.nearbyBaseGate.yardLevel !== next.nearbyBaseGate.yardLevel ||
+        prev.nearbyBaseGate.x !== next.nearbyBaseGate.x ||
+        prev.nearbyBaseGate.y !== next.nearbyBaseGate.y))
+  ) {
+    return true;
+  }
+  if (
+    (prev.nearbyBaseDispatch === null) !== (next.nearbyBaseDispatch === null) ||
+    (prev.nearbyBaseDispatch &&
+      next.nearbyBaseDispatch &&
+      (prev.nearbyBaseDispatch.x !== next.nearbyBaseDispatch.x ||
+        prev.nearbyBaseDispatch.y !== next.nearbyBaseDispatch.y ||
+        prev.nearbyBaseDispatch.companyTag !== next.nearbyBaseDispatch.companyTag))
   ) {
     return true;
   }

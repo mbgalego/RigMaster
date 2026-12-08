@@ -46,6 +46,9 @@ await page.evaluate(() => {
     'rigmaster_activeTruckId',
     'rigmaster_gameMode',
     'rigmaster_hubProgress',
+    'rigmaster_companyBase',
+    'rigmaster_economy',
+    'rigmaster_playerStats',
   ];
   for (const k of keys) localStorage.removeItem(k);
 });
@@ -521,17 +524,31 @@ check(
   JSON.stringify({ sandboxHudVisible, sandboxHudHiddenAfterCareer }),
 );
 
-// 11. Phase 3 UI: Missions & Certificates modal -> accept mission -> HUD banner -> completion popup
+// 11. Phase 3/Base UI: Missions Menu (browse-only in Career per Rule 2.1) + HUB Dispatch accept -> HUD banner -> completion popup
 await page.getByRole('button', { name: /Menu/i }).click();
 await page.getByTestId('btn-open-missions').click();
 await page.waitForSelector('[data-testid="missions-modal"]', { timeout: 8000 });
+const careerMenuBlocked = await page.getByTestId('btn-accept-mission-harbor_city_dist').isDisabled();
 // Switch to Certificates tab & verify ADR_Basic card is shown
 await page.getByRole('button', { name: /Certificados/i }).click();
 const adrCardVisible = await page.getByTestId('cert-card-ADR_Basic').isVisible();
-// Back to Missions tab and accept harbor_city_dist
-await page.getByRole('button', { name: /^Missões$/i }).click();
-await page.getByRole('button', { name: /Porto Comercial/i }).click();
-await page.getByTestId('mission-row-harbor_city_dist').getByRole('button', { name: /Aceitar Missão/i }).click();
+await page.keyboard.press('Escape');
+await page.waitForTimeout(150);
+
+// Move active truck to Harbor Dispatch HQ zone and accept mission from HUB Dispatch UI
+await page.evaluate(() => {
+  const rig = window.__rig;
+  const hq = rig.world.hubDispatchZones.find((z) => z.hubId === 'harbor');
+  if (hq) {
+    rig.matter.body.setPosition(rig.truck.body, { x: hq.x, y: hq.y });
+    rig.matter.body.setVelocity(rig.truck.body, { x: 0, y: 0 });
+    rig.truck.vLong = 0;
+    rig.update(0, 16);
+    rig.events.emit('open-hub-missions', 'harbor');
+  }
+});
+await page.waitForSelector('[data-testid="missions-modal"]', { timeout: 8000 });
+await page.getByTestId('btn-accept-mission-harbor_city_dist').click();
 await page.waitForSelector('[data-testid="active-mission-banner"]', { timeout: 8000 });
 const bannerVisible = await page.getByTestId('active-mission-banner').isVisible();
 // Complete mission cleanly and verify summary modal opens and closes on "Continuar"
@@ -555,9 +572,9 @@ await page.getByTestId('mission-completion-modal').getByRole('button', { name: /
 await page.waitForTimeout(200);
 const completionClosed = !(await page.getByTestId('mission-completion-modal').isVisible());
 check(
-  'UI Missões & Certificados: modal, banner HUD ativo e ecrã de resumo com rating/reputação',
-  adrCardVisible && bannerVisible && completionText.includes('Missão Concluída') && completionText.includes('rep') && completionClosed,
-  JSON.stringify({ adrCardVisible, bannerVisible, completionClosed }),
+  'UI Missões & Certificados: Menu só planeia em Carreira (Regra 2.1), Despacho HUB aceita, banner ativo e resumo final',
+  careerMenuBlocked && adrCardVisible && bannerVisible && completionText.includes('Missão Concluída') && completionText.includes('rep') && completionClosed,
+  JSON.stringify({ careerMenuBlocked, adrCardVisible, bannerVisible, completionClosed }),
 );
 
 // 12. Phase 3 UI: Fleet modal (6 trucks) + Workshop Upgrades modal (comparator & live install in Sandbox)

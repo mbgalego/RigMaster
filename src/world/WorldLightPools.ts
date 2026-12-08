@@ -20,7 +20,7 @@ import { SpriteRegistry } from '../systems/SpriteRegistry';
 
 const TEX_KEY = 'world_light_pool_radial';
 const TEX_SIZE = 128;
-const VIEW_MARGIN = 420; // > max radius (310px) so light pools enter smoothly from offscreen
+const VIEW_MARGIN = 580; // > max floodlight radius (520px) so light pools enter smoothly from offscreen
 
 export interface HubGlowSpot {
   x: number;
@@ -249,32 +249,30 @@ export class WorldLightPools {
       const o = emitters[i];
       if (o.type === 'lamp') {
         if (!nightActive) continue;
-        const bulb = WorldObjects.getLampBulbPos(o);
-        // 1. Uniform warm streetlamp pool on asphalt (skipped when LightOcclusionSystem renders raycast-clipped pool)
+        const prof = WorldObjects.getLampLightProfile(o);
+        // 1. Ground light pool (skipped when LightOcclusionSystem renders raycast-clipped pool)
         if (!occludedEmitterIds?.has(o.id)) {
           const gImg = this.acquireGroundSprite(gIdx++);
-          const radius = 265;
-          const alpha = 0.48 * lf;
+          const alpha = prof.baseAlpha * lf;
           gImg
-            .setPosition(bulb.x, bulb.y)
-            .setDisplaySize(radius * 2, radius * 2)
-            .setTint(0xffc966)
+            .setPosition(prof.poolPos.x, prof.poolPos.y)
+            .setDisplaySize(prof.poolRadius * 2, prof.poolRadius * 2)
+            .setTint(prof.poolColor)
             .setAlpha(alpha)
             .setVisible(true);
-          bindings.push({ img: gImg, kind: 'lamp', baseAlpha: 0.48, dayFloor: 0 });
+          bindings.push({ img: gImg, kind: 'lamp', baseAlpha: prof.baseAlpha, dayFloor: 0 });
         }
         lampCount++;
 
-        // 2. Subtle overhead luminaire spill over cabs/trailers passing directly beneath
+        // 2. Overhead luminaire spill over cabs/trailers passing directly beneath
         const oImg = this.acquireOverheadSprite(oIdx++);
-        const oRadius = 135;
         oImg
-          .setPosition(bulb.x, bulb.y)
-          .setDisplaySize(oRadius * 2, oRadius * 2)
-          .setTint(0xffd88a)
-          .setAlpha(0.15 * lf)
+          .setPosition(prof.poolPos.x, prof.poolPos.y)
+          .setDisplaySize(prof.overheadRadius * 2, prof.overheadRadius * 2)
+          .setTint(prof.bulbColor)
+          .setAlpha(prof.overheadAlpha * lf)
           .setVisible(true);
-        bindings.push({ img: oImg, kind: 'lamp', baseAlpha: 0.15, dayFloor: 0 });
+        bindings.push({ img: oImg, kind: 'lamp', baseAlpha: prof.overheadAlpha, dayFloor: 0 });
       } else if (o.type === 'gas_canopy') {
         if (!nightActive) continue;
         const core = getGasCanopyCore(o);
@@ -349,11 +347,18 @@ export class WorldLightPools {
         const st = objects.lightState((o.params?.group ?? 0) as 0 | 1);
         const col = st.red ? 0xff3b30 : st.amber ? 0xffb020 : 0x34d058;
         const gImg = this.acquireGroundSprite(gIdx++);
+        const hasSignalSprite = SpriteRegistry.hasTexture(this.scene, 'prop_traffic_light');
+        const cos = Math.cos(o.angle);
+        const sin = Math.sin(o.angle);
+        const lx = hasSignalSprite ? -48 : 0;
+        const ly = hasSignalSprite ? 6 : 0;
+        const px = o.x + lx * cos - ly * sin;
+        const py = o.y + lx * sin + ly * cos;
         const radius = 135;
         const dayFloor = 0.14;
         const baseAlpha = 0.34;
         gImg
-          .setPosition(o.x, o.y)
+          .setPosition(px, py)
           .setDisplaySize(radius * 2, radius * 2)
           .setTint(col)
           .setAlpha(dayFloor + baseAlpha * lf)

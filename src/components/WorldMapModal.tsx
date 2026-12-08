@@ -12,6 +12,7 @@ import {
   type GpsPoiCategory,
 } from '../systems/GpsSystem';
 import { FERRY_ROUTES, FERRY_TERMINAL_CATALOG } from '../systems/FerrySystem';
+import { BaseSystem } from '../systems/BaseSystem';
 import { World } from '../world/World';
 import {
   ensureWorldMapBackdropAsync,
@@ -164,6 +165,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const [hubsVersion, setHubsVersion] = useState(0);
   useEffect(() => GarageSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
+  useEffect(() => BaseSystem.getInstance().subscribe(() => setHubsVersion((v) => v + 1)), []);
 
   // Subscribe to throttled weather cell pushes while the Strategic World Map is open
   useEffect(() => {
@@ -181,9 +183,17 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const activeForcedWeather = GarageSystem.getInstance().getActiveModifier();
 
   const hubs = useMemo(() => GarageSystem.getInstance().getHubs(), [open, hubsVersion]);
-
   const worldVersion = open && scene?.world ? scene.world.version : -1;
   const roadVersion = open && scene?.world?.roads ? scene.world.roads.version : -1;
+  const playerBaseInfo = useMemo(() => {
+    const baseSys = BaseSystem.getInstance();
+    return {
+      owned: baseSys.isOwned(),
+      yardLevel: baseSys.getYardLevel(),
+      company: baseSys.getCompanyProfile(),
+      geom: baseSys.getWorldGeometry(),
+    };
+  }, [open, hubsVersion, worldVersion]);
   const roadPaths = useMemo(() => {
     if (!open || !scene?.world?.roads) return [];
     const roads = scene.world.roads.roads ?? [];
@@ -1205,6 +1215,76 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </g>
               ))}
 
+              {/* Player Company Base HQ Marker */}
+              {(() => {
+                const { owned, company, geom } = playerBaseInfo;
+                const bx = geom.gateZone.x;
+                const by = geom.gateZone.y;
+                const badgeText = owned ? company.tag : 'B';
+                const accentHex = Number.parseInt(company.accentColor.replace('#', ''), 16) || 0x38bdf8;
+                return (
+                  <g
+                    data-testid="world-map-player-base"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      if (suppressClickRef.current) return;
+                      onSetGpsDestination({
+                        x: Math.round(bx),
+                        y: Math.round(by),
+                        label: owned ? company.name : 'Terreno Base (À Venda)',
+                        subtitle: owned
+                          ? `Sede · ${company.tag} (${geom.w}×${geom.h})`
+                          : 'Pátio Inicial (22.000 €)',
+                        kind: 'poi',
+                        colorHex: accentHex,
+                        poiId: 'base:player_hq',
+                      });
+                      setGpsTick((t) => t + 1);
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <title>
+                      {owned ? `Sede · ${company.name} [${company.tag}]` : 'Terreno Base da Empresa (À Venda)'}
+                    </title>
+                    <rect
+                      x={bx - 10 * ls}
+                      y={by - 10 * ls}
+                      width={20 * ls}
+                      height={20 * ls}
+                      rx={3.5 * ls}
+                      fill={owned ? '#082f49' : '#0f172a'}
+                      stroke={company.accentColor}
+                      strokeWidth={2.2 * ls}
+                    />
+                    <text
+                      x={bx}
+                      y={by + 3.2 * ls}
+                      textAnchor="middle"
+                      fill={company.accentColor}
+                      fontSize={(badgeText.length > 2 ? 7.2 : 8.5) * ls}
+                      fontWeight="900"
+                      fontFamily="monospace"
+                    >
+                      {badgeText}
+                    </text>
+                    <text
+                      x={bx}
+                      y={by - 14 * ls}
+                      textAnchor="middle"
+                      fill={company.accentColor}
+                      fontSize={10.5 * ls}
+                      fontWeight="800"
+                      style={{ paintOrder: 'stroke' }}
+                      stroke="#0b1927"
+                      strokeWidth={3.4 * ls}
+                      strokeLinejoin="round"
+                    >
+                      {owned ? `Sede · ${company.tag}` : 'Terreno Base'}
+                    </text>
+                  </g>
+                );
+              })()}
+
               {/* Truck Dealerships (Stands) markers */}
               {dealershipZones.map((stand) => (
                 <g
@@ -1882,6 +1962,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <div>Traço âmbar — Viadutos (Piso 1)</div>
                   <div>Faixa dupla / tripla com centro âmbar — Autoestrada (2×2 / 2×3 vias)</div>
                   <div>Verde / Âmbar — Oficinas / Bombas</div>
+                  <div>Quadrado colorido [TAG / B] — Sede &amp; Base da Empresa</div>
                   <div>Ícone azul/amarelo [E] — Escola de Camionagem</div>
                   <div>Círculo ciano [F] + linha tracejada — Terminais &amp; Rotas Ferry Ro-Ro</div>
                   <div>Losango colorido [S] — Stands de Camiões (5)</div>

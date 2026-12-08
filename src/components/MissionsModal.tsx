@@ -29,8 +29,13 @@ interface MissionsModalProps {
   open: boolean;
   onClose: () => void;
   currentHubId: HubId;
-  /** When opened physically at a HUB Dispatch HQ building in Career mode, locks offers to that HUB. */
+  /** When opened physically at a HUB Dispatch HQ building in Career mode, locks accepts to that HUB. */
   dispatchHubId?: HubId | null;
+  /** Origin of modal open: 'menu' (browse/plan only in Career), 'hub' (HUB dispatch), or 'base' (player Base dispatch). */
+  dispatchSource?: 'menu' | 'hub' | 'base';
+  baseHasDispatch?: boolean;
+  onOpenBase?: () => void;
+  onGpsToBase?: () => void;
   activeTruckType: TruckType;
   gameMode: GameMode;
   money: number;
@@ -49,6 +54,10 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   onClose,
   currentHubId,
   dispatchHubId = null,
+  dispatchSource,
+  baseHasDispatch = false,
+  onOpenBase,
+  onGpsToBase,
   activeTruckType,
   gameMode,
   money,
@@ -61,6 +70,8 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   onToggleSnowChains,
   speedKmh = 0,
 }) => {
+  const effectiveDispatchSource: 'menu' | 'hub' | 'base' =
+    dispatchSource ?? (dispatchHubId ? 'hub' : 'menu');
   const [section, setSection] = useState<'missions' | 'certificates'>('missions');
   const [showLocked, setShowLocked] = useState<boolean>(false);
   const [routeScope, setRouteScope] = useState<'all' | 'mainland' | 'ferry'>('all');
@@ -150,10 +161,21 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
         break;
       case 'none':
       default:
+        if (!isSandbox && effectiveDispatchSource === 'hub' && dispatchHubId) {
+          sorted.sort((a, b) => {
+            const aMatch = a.originHub === dispatchHubId ? 0 : 1;
+            const bMatch = b.originHub === dispatchHubId ? 0 : 1;
+            return aMatch - bMatch;
+          });
+        }
         break;
     }
     return sorted;
-  }, [routeFilteredMissions, missionSort]);
+  }, [routeFilteredMissions, missionSort, isSandbox, effectiveDispatchSource, dispatchHubId]);
+
+  const dispatchHubName = dispatchHubId
+    ? (hubs.find((h) => h.id === dispatchHubId)?.name ?? dispatchHubId)
+    : null;
 
   const lockedCount = Math.max(0, allHubMissions.length - availableMissions.length);
 
@@ -445,6 +467,78 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                 </div>
               );
             })()}
+
+            {/* Career Dispatch Mode Strip (Menu browse vs HUB Dispatch vs Base Dispatch) */}
+            {!isSandbox && (
+              <div
+                data-testid="missions-dispatch-banner"
+                className={`px-3.5 sm:px-6 py-2.5 border-b text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0 ${
+                  effectiveDispatchSource === 'menu'
+                    ? 'bg-amber-950/25 border-amber-500/35 text-amber-100'
+                    : effectiveDispatchSource === 'base'
+                      ? 'bg-emerald-950/25 border-emerald-500/35 text-emerald-100'
+                      : 'bg-cyan-950/25 border-cyan-500/35 text-cyan-100'
+                }`}
+              >
+                <div className="min-w-0">
+                  {effectiveDispatchSource === 'menu' ? (
+                    <>
+                      <span className="font-semibold text-amber-300">Consulta &amp; Planeamento</span>
+                      <span className="text-slate-300">
+                        {' '}
+                        · No modo Carreira, conduz até ao Despacho de um HUB ou ao Escritório de Despacho da tua Base para aceitar missões.
+                      </span>
+                    </>
+                  ) : effectiveDispatchSource === 'base' ? (
+                    <>
+                      <span className="font-semibold text-emerald-300">Despacho da Sede Ativo</span>
+                      <span className="text-slate-300">
+                        {' '}
+                        · Podes aceitar qualquer missão elegível diretamente a partir da tua Base.
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-cyan-300">Balcão de Despacho · {dispatchHubName}</span>
+                      <span className="text-slate-300">
+                        {' '}
+                        · Podes iniciar contratos com origem em {dispatchHubName}. Missões de outros HUBs requerem deslocação ou Despacho na Base.
+                      </span>
+                    </>
+                  )}
+                </div>
+                {effectiveDispatchSource === 'menu' && (
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {baseHasDispatch && onGpsToBase && (
+                      <button
+                        type="button"
+                        data-testid="btn-missions-gps-base"
+                        onClick={() => {
+                          onGpsToBase();
+                          onClose();
+                        }}
+                        className="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors whitespace-nowrap"
+                      >
+                        GPS p/ Base
+                      </button>
+                    )}
+                    {onOpenBase && (
+                      <button
+                        type="button"
+                        data-testid="btn-missions-open-base"
+                        onClick={() => {
+                          onClose();
+                          onOpenBase();
+                        }}
+                        className="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-amber-200 border border-amber-500/40 transition-colors whitespace-nowrap"
+                      >
+                        {baseHasDispatch ? 'Abrir Base' : 'Despacho na Base'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Route Scope Filter (All / Mainland / Ferry Islands) */}
             {baseDisplayedMissions.length > 0 && ferryMissionCount > 0 && (
@@ -834,31 +928,51 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           >
                             Cancelar Missão
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!isAvailable || Boolean(activeMission)}
-                            title={activeMission ? 'Cancele a missão ativa antes de aceitar outra' : undefined}
-                            onClick={() => {
-                              if (activeMission) return;
-                              onAcceptMission(offer.id);
-                              onClose();
-                            }}
-                            className={`w-full sm:w-auto px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                              isAvailable && !activeMission
-                                ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
-                                : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
-                            }`}
-                          >
-                            {!isAvailable
-                              ? lockReasons.length === 1 && isNightMissionTemplate(offer) && !isNightWindow
-                                ? 'Abre às 22h'
-                                : 'Bloqueada'
-                              : activeMission
-                                ? 'Missão ativa'
-                                : 'Aceitar Missão'}
-                          </button>
-                        )}
+                        ) : (() => {
+                          const canDispatchHere =
+                            isSandbox ||
+                            effectiveDispatchSource === 'base' ||
+                            (effectiveDispatchSource === 'hub' && offer.originHub === dispatchHubId);
+                          const canAccept = isAvailable && canDispatchHere && !activeMission;
+                          const dispatchBlockedLabel =
+                            effectiveDispatchSource === 'hub'
+                              ? `Despacho em ${offer.originHubName}`
+                              : 'Ir ao Despacho';
+                          return (
+                            <button
+                              type="button"
+                              data-testid={`btn-accept-mission-${offer.id}`}
+                              disabled={!canAccept}
+                              title={
+                                activeMission
+                                  ? 'Cancele a missão ativa antes de aceitar outra'
+                                  : !canDispatchHere
+                                    ? `Em Carreira, aceita em ${offer.originHubName} ou no Despacho da Base`
+                                    : undefined
+                              }
+                              onClick={() => {
+                                if (!canAccept) return;
+                                onAcceptMission(offer.id);
+                                onClose();
+                              }}
+                              className={`w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                                canAccept
+                                  ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+                                  : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
+                              }`}
+                            >
+                              {!isAvailable
+                                ? lockReasons.length === 1 && isNightMissionTemplate(offer) && !isNightWindow
+                                  ? 'Abre às 22h'
+                                  : 'Bloqueada'
+                                : activeMission
+                                  ? 'Missão ativa'
+                                  : !canDispatchHere
+                                    ? dispatchBlockedLabel
+                                    : 'Aceitar Missão'}
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   );

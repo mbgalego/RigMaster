@@ -100,7 +100,7 @@ import {
   radToDeg,
 } from '../src/physics/kingpinMath';
 import { SaveManager, SAVE_KEYS, PREFERENCE_KEYS, SAVE_SCHEMA_VERSION } from '../src/systems/SaveManager';
-import { GpsSystem, resolveCrossWaterFerryStep } from '../src/systems/GpsSystem';
+import { GpsSystem, collectWorldPois, resolveCrossWaterFerryStep } from '../src/systems/GpsSystem';
 import { SCHOOL_TRUCK_LIST } from '../src/systems/SchoolTruckCatalog';
 import {
   TRUCK_CATALOG,
@@ -2835,8 +2835,8 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const clockAdvanced = Math.abs(afterHour - expectedHour) < 0.02;
 
     check(
-      'FerrySystem: rigworld.json v17 contains all 9 connected ferry terminals, 15 hubs, 5 island road loops & crossing clock advance',
-      rawWorldV16.version === 17 &&
+      'FerrySystem: rigworld.json v17+ contains all 9 connected ferry terminals, 15 hubs, 5 island road loops & crossing clock advance',
+      (rawWorldV16.version ?? 0) >= 17 &&
         allTerminalsPresent &&
         allTerminalsHaveRoutes &&
         hasAllIslandRings &&
@@ -5260,6 +5260,75 @@ async function runAsyncRegressionTests(): Promise<void> {
           bakesAfterMissing === 17,
         `bakes=${bakesInitial}->${bakesAfterFirstSolidTex}->${bakesAfterUnrelated}->${bakesAfterMissing}`,
       );
+
+      // 35. WorldObjects.upsertPlayerBaseObject progressive compound swap & private bay/pump isolation
+      const { WorldObjects } = await import('../src/world/WorldObjects');
+      const {
+        DEFAULT_BASE_GATE_ANCHOR,
+        PLAYER_BASE_OBJECT_ID,
+        buildPlayerBaseCompoundSpec,
+        computeBaseCenterFromGateAnchor,
+        extractGateAnchorFromBaseObject,
+      } = await import('../src/world/BaseLayout');
+
+      const objMgr = new WorldObjects(mockScene);
+      const baseL0 = {
+        owned: false,
+        yardLevel: 0 as const,
+        facilities: { dispatchOffice: false, workshopGarage: false, fuelPumps: false },
+        assignedSlots: {},
+      };
+      const baseL4 = {
+        owned: true,
+        yardLevel: 4 as const,
+        facilities: { dispatchOffice: true, workshopGarage: true, fuelPumps: true },
+        assignedSlots: {},
+      };
+      const co = { name: 'Frota Norte', tag: 'FNT', accentColor: '#10b981' };
+      const spec0 = buildPlayerBaseCompoundSpec(baseL0, co);
+      const c0 = computeBaseCenterFromGateAnchor(DEFAULT_BASE_GATE_ANCHOR.x, DEFAULT_BASE_GATE_ANCHOR.y, 0, spec0.h);
+      objMgr.upsertPlayerBaseObject(
+        {
+          x: c0.x,
+          y: c0.y,
+          w: spec0.w,
+          h: spec0.h,
+          angle: 0,
+          parts: spec0.parts,
+          params: { isPlayerBase: true, owned: false, yardLevel: 0 },
+        },
+        PLAYER_BASE_OBJECT_ID,
+      );
+      const gate0 = extractGateAnchorFromBaseObject(objMgr.findPlayerBaseObject(PLAYER_BASE_OBJECT_ID)!);
+
+      const spec4 = buildPlayerBaseCompoundSpec(baseL4, co);
+      const c4 = computeBaseCenterFromGateAnchor(gate0.x, gate0.y, gate0.angle, spec4.h);
+      objMgr.upsertPlayerBaseObject(
+        {
+          x: c4.x,
+          y: c4.y,
+          w: spec4.w,
+          h: spec4.h,
+          angle: gate0.angle,
+          parts: spec4.parts,
+          params: { isPlayerBase: true, owned: true, yardLevel: 4 },
+        },
+        PLAYER_BASE_OBJECT_ID,
+      );
+      const gate4 = extractGateAnchorFromBaseObject(objMgr.findPlayerBaseObject(PLAYER_BASE_OBJECT_ID)!);
+      const basePumps = objMgr.gasPumps.filter((p) => p.params?.isBaseFuel === true);
+      const baseGarages = objMgr.repairBays.filter((b) => b.isBaseGarage === true);
+      objMgr.destroy();
+
+      check(
+        'WorldObjects (Base): upsertPlayerBaseObject preserva âncora norte, desdobra bomba/garagem e exclui vagas de cargas',
+        Math.abs(gate4.x - DEFAULT_BASE_GATE_ANCHOR.x) <= 1 &&
+          Math.abs(gate4.y - DEFAULT_BASE_GATE_ANCHOR.y) <= 1 &&
+          objMgr.parkingPads.length === 0 &&
+          basePumps.length === 1 &&
+          baseGarages.length === 1,
+        `gate4=(${gate4.x},${gate4.y}), pads=${objMgr.parkingPads.length}, pumps=${basePumps.length}, garages=${baseGarages.length}`,
+      );
     } finally {
       g.HTMLCanvasElement = origHtmlCanvas;
       g.HTMLImageElement = origHtmlImg;
@@ -5273,6 +5342,62 @@ async function runAsyncRegressionTests(): Promise<void> {
     g.document = origDoc;
     g.Worker = origWorker;
   }
+}
+
+// 34. Player Company & Progressive Base (world v18, editorCatalog, GPS POI & UI contracts)
+{
+  const rawWorldV18 = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+    version?: number;
+    objects?: Array<{ id?: string; type?: string; params?: Record<string, unknown> }>;
+  };
+  const baseObj = (rawWorldV18.objects ?? []).find((o) => o.id === 'wo_player_base');
+  const baseCat = CREATE_CATALOG.find((c) => c.id === 'base_empresa');
+
+  const fakeWorldForPois: any = {
+    hubDispatchZones: [],
+    drivingSchoolZones: [],
+    dealershipZones: [],
+    objects: { objects: [], gasPumps: [] },
+    repairBays: [],
+    ferryBerths: [],
+  };
+  const pois = collectWorldPois(fakeWorldForPois, GarageSystem.getInstance(), ReputationSystem.getInstance(), 't1');
+  const hqPoi = pois.find((p) => p.id === 'base:player_hq');
+
+  const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+  const missionsSrc = fs.readFileSync('src/components/MissionsModal.tsx', 'utf8');
+  const dealerSrc = fs.readFileSync('src/components/DealershipModal.tsx', 'utf8');
+  const hudSrc = fs.readFileSync('src/components/GameHUD.tsx', 'utf8');
+  const mapSrc = fs.readFileSync('src/components/WorldMapModal.tsx', 'utf8');
+  const hasBaseModalFile = fs.existsSync('src/components/BaseModal.tsx');
+
+  check(
+    'Base & Empresa: rigworld.json v18 (wo_player_base), catálogo do Editor, POI GPS e contratos de UI',
+    (rawWorldV18.version ?? 0) >= 18 &&
+      baseObj?.type === 'compound' &&
+      baseObj?.params?.isPlayerBase === true &&
+      (baseCat?.items.length ?? 0) >= 5 &&
+      Boolean(hqPoi) &&
+      hasBaseModalFile &&
+      appSrc.includes('btn-open-base') &&
+      missionsSrc.includes('missions-dispatch-banner') &&
+      dealerSrc.includes('dealership-base-banner') &&
+      hudSrc.includes('base-gate-prompt') &&
+      hudSrc.includes('base-dispatch-prompt') &&
+      mapSrc.includes('world-map-player-base'),
+    `ver=${rawWorldV18.version}, baseObj=${Boolean(baseObj)}, catItems=${baseCat?.items.length ?? 0}, poi=${Boolean(hqPoi)}`,
+  );
+
+  // 35. SnowChainsButton stays visible off-ice while mounted & omits <=10 button badge
+  const touchChainsSrc = fs.readFileSync('src/components/touch/SnowChainsButton.tsx', 'utf8');
+  check(
+    'SnowChains UI: mantém indicador Correntes ON fora do gelo e remove badge <=10 do botão',
+    touchChainsSrc.includes('!snowChainsMounted && (!isOnIce || hasStuddedTires)') &&
+      !touchChainsSrc.includes('&le;10') &&
+      !touchChainsSrc.includes('≤10') &&
+      hudSrc.includes('telemetry.snowChainsMounted'),
+    'touchChains contract verified',
+  );
 }
 
 await runAsyncRegressionTests();

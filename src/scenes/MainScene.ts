@@ -35,6 +35,14 @@ import {
   type GameMode,
   type TruckWearState,
 } from '../systems/ReputationSystem';
+import { BaseSystem } from '../systems/BaseSystem';
+import {
+  BASE_YARD_TIERS,
+  type BaseFacilityId,
+  type BaseYardLevel,
+  type CompanyProfileState,
+} from '../systems/BaseCatalog';
+import { extractGateAnchorFromBaseObject, isPointInsideWorldZone } from '../world/BaseLayout';
 import {
   MissionSystem,
   TRAILER_TYPE_LABELS,
@@ -127,6 +135,7 @@ export class MainScene extends Phaser.Scene {
   public timeOfDaySystem!: TimeOfDaySystem;
   public weatherSystem!: WeatherSystem;
   public reputationSystem!: ReputationSystem;
+  public baseSystem!: BaseSystem;
   public missionSystem!: MissionSystem;
   public parkedTruckManager!: ParkedTruckManager;
 
@@ -195,11 +204,11 @@ export class MainScene extends Phaser.Scene {
 
   // Gas pump & Garage repair bay interaction
   /** Nearest gas pump within highlight range (set each frame in update). */
-  private nearbyPump: { x: number; y: number } | null = null;
+  private nearbyPump: { x: number; y: number; isBaseFuel?: boolean } | null = null;
   /** The pump currently being refuelled (visual feedback). */
   private refuellingPump: { x: number; y: number } | null = null;
   /** Nearest garage repair bay within range. */
-  private nearbyRepairBay: { x: number; y: number; garageId: string } | null = null;
+  private nearbyRepairBay: { x: number; y: number; garageId: string; isBaseGarage?: boolean } | null = null;
   /** The repair bay currently servicing the vehicle. */
   private repairingBay: { x: number; y: number } | null = null;
   /** Nearest driving school reception zone within interaction range. */
@@ -224,6 +233,24 @@ export class MainScene extends Phaser.Scene {
     y: number;
     dist: number;
     buildingId: string;
+  } | null = null;
+  /** Player Base entrance gate zone within interaction range. */
+  private nearbyBaseGate: {
+    owned: boolean;
+    yardLevel: BaseYardLevel;
+    slotCapacity: number;
+    x: number;
+    y: number;
+    dist: number;
+  } | null = null;
+  /** Player Base Dispatch Office reception zone within interaction range. */
+  private nearbyBaseDispatch: {
+    x: number;
+    y: number;
+    dist: number;
+    companyName: string;
+    companyTag: string;
+    accentColor: string;
   } | null = null;
   /** Nearest Ro-Ro Ferry berth when the truck is approaching or parked on the car deck. */
   private nearbyFerry: {
@@ -361,6 +388,7 @@ export class MainScene extends Phaser.Scene {
   private drivingSchoolTexts: Map<string, Phaser.GameObjects.Text> = new Map();
   private hubDispatchTexts: Map<string, Phaser.GameObjects.Text> = new Map();
   private dealershipTexts: Map<string, Phaser.GameObjects.Text> = new Map();
+  private baseBannerTexts: Map<string, Phaser.GameObjects.Text> = new Map();
 
   // Minimap (rendered in dedicated MinimapScene with locked zoom = 1)
   private minimapVisible: boolean = true;
@@ -438,8 +466,8 @@ export class MainScene extends Phaser.Scene {
     isRefuelling: boolean;
     isRepairing: boolean;
     fuelPrice: number;
-    nearbyPump: { x: number; y: number } | null;
-    nearbyRepairBay: { x: number; y: number } | null;
+    nearbyPump: { x: number; y: number; isBaseFuel?: boolean } | null;
+    nearbyRepairBay: { x: number; y: number; isBaseGarage?: boolean } | null;
     nearbyDrivingSchool: { x: number; y: number; dist: number } | null;
     drivingSchoolPos: { x: number; y: number; dist: number } | null;
     nearbyHubDispatch: {
@@ -458,6 +486,22 @@ export class MainScene extends Phaser.Scene {
       x: number;
       y: number;
       dist: number;
+    } | null;
+    nearbyBaseGate: {
+      owned: boolean;
+      yardLevel: BaseYardLevel;
+      slotCapacity: number;
+      x: number;
+      y: number;
+      dist: number;
+    } | null;
+    nearbyBaseDispatch: {
+      x: number;
+      y: number;
+      dist: number;
+      companyName: string;
+      companyTag: string;
+      accentColor: string;
     } | null;
     nearbyFerry: {
       terminalId: FerryTerminalId;
@@ -485,6 +529,17 @@ export class MainScene extends Phaser.Scene {
       progress: number;
     } | null;
     gameMode: GameMode;
+    isAtBase: boolean;
+    companyName: string;
+    companyTag: string;
+    companyAccentColor: string;
+    baseOwned: boolean;
+    baseYardLevel: BaseYardLevel;
+    baseSlotsUsed: number;
+    baseSlotCapacity: number;
+    baseHasDispatch: boolean;
+    baseHasGarage: boolean;
+    baseHasFuel: boolean;
     activeTruckId: string;
     activeTruckType: TruckType;
     activeTruckName: string;
@@ -582,9 +637,22 @@ export class MainScene extends Phaser.Scene {
     drivingSchoolPos: null,
     nearbyHubDispatch: null,
     nearbyDealership: null,
+    nearbyBaseGate: null,
+    nearbyBaseDispatch: null,
     nearbyFerry: null,
     activeFerryCrossing: null,
     gameMode: 'career',
+    isAtBase: false,
+    companyName: 'Transportes Atlântico',
+    companyTag: 'ATL',
+    companyAccentColor: '#38bdf8',
+    baseOwned: false,
+    baseYardLevel: 0,
+    baseSlotsUsed: 1,
+    baseSlotCapacity: 0,
+    baseHasDispatch: false,
+    baseHasGarage: false,
+    baseHasFuel: false,
     activeTruckId: 'truck_iveco_daily_4x2',
     activeTruckType: 'iveco_daily_4x2',
     activeTruckName: 'Iveco Daily 4×2',
@@ -701,6 +769,7 @@ export class MainScene extends Phaser.Scene {
     this.timeOfDaySystem = TimeOfDaySystem.getInstance();
     this.weatherSystem = WeatherSystem.getInstance();
     this.reputationSystem = ReputationSystem.getInstance();
+    this.baseSystem = BaseSystem.getInstance();
     this.missionSystem = MissionSystem.getInstance();
     // Debug hook para testes headless (scripts/smoke-test.mjs usa window.__rig)
     (window as Window & { __rig?: MainScene }).__rig = this;
@@ -732,6 +801,7 @@ export class MainScene extends Phaser.Scene {
           ? {
               ctx: scratches.flatCtx,
               patterns: scratches.flatPatterns,
+              images: scratches.flatImages,
               markUsed: () => {
                 hasFlatTex = true;
               },
@@ -775,8 +845,8 @@ export class MainScene extends Phaser.Scene {
         hasSolidTex,
       };
     });
-    // Traffic light LEDs stay emissive (unlit) at depth 4
-    this.lightsGraphics = this.add.graphics().setDepth(4).setLighting(false);
+    // Traffic light LEDs stay emissive (unlit) at depth 14.5 above cantilevered overhead signal housings
+    this.lightsGraphics = this.add.graphics().setDepth(14.5).setLighting(false);
     // Seamless batched additive light pools (ground at 4.2 + overhead luminaire spill at 14.2)
     this.worldLightPools = new WorldLightPools(this);
     // Hybrid 2D raycast occlusion & shadow volumes (cached streetlamps at 4.25 + real-time headlights at 4.30/4.35)
@@ -929,6 +999,10 @@ export class MainScene extends Phaser.Scene {
         txt.destroy();
       }
       this.dealershipTexts.clear();
+      for (const txt of this.baseBannerTexts.values()) {
+        txt.destroy();
+      }
+      this.baseBannerTexts.clear();
       this.world?.destroy();
       this.trafficSystem?.destroy();
       this.trafficSystem = null;
@@ -1116,6 +1190,28 @@ export class MainScene extends Phaser.Scene {
         return;
       }
 
+      // Tap / click on Base Dispatch or Base Gate zone
+      const baseGeom = this.baseSystem.getWorldGeometry();
+      if (baseGeom.dispatchZone && this.baseSystem.canStartMissionsFromBase()) {
+        const dz = baseGeom.dispatchZone;
+        if (isPointInsideWorldZone(worldPt.x, worldPt.y, dz, 36 / cam.zoom)) {
+          if (this.truck.layer === 0 && isPointInsideWorldZone(tx, ty, dz, 10)) {
+            this.events.emit('open-base-missions');
+          } else {
+            this.setCouplingNotice('Entre na área de receção do Despacho da Base para abrir missões', 'info');
+          }
+          return;
+        }
+      }
+      if (isPointInsideWorldZone(worldPt.x, worldPt.y, baseGeom.gateZone, 36 / cam.zoom)) {
+        if (this.truck.layer === 0 && isPointInsideWorldZone(tx, ty, baseGeom.gateZone, 14)) {
+          this.events.emit('open-base-modal');
+        } else {
+          this.events.emit('open-base-modal');
+        }
+        return;
+      }
+
       // Tap / click on an unlocked parked fleet truck to take control
       const tappedTruck = this.parkedTruckManager?.findAtPoint(worldPt.x, worldPt.y, 64);
       if (tappedTruck) {
@@ -1170,7 +1266,7 @@ export class MainScene extends Phaser.Scene {
         this.tryRefuel();
       });
 
-      // Repair at a garage service bay, open Ferry terminal, Driving School exams, HUB Dispatch missions, or Dealership Stand with E
+      // Repair at a garage service bay, open Ferry terminal, Driving School exams, HUB/Base Dispatch, Dealership Stand, or Base Gate with E
       this.input.keyboard.on('keydown-E', (event: KeyboardEvent) => {
         if (this.isTypingInInput(event) || this.isEditorMode || this.activeFerryCrossing) return;
         if (this.nearbyFerry?.readyToBoard) {
@@ -1183,6 +1279,10 @@ export class MainScene extends Phaser.Scene {
           this.events.emit('open-dealership', this.nearbyDealership.dealershipId);
         } else if (this.nearbyHubDispatch) {
           this.events.emit('open-hub-missions', this.nearbyHubDispatch.hubId);
+        } else if (this.nearbyBaseDispatch) {
+          this.events.emit('open-base-missions');
+        } else if (this.nearbyBaseGate) {
+          this.events.emit('open-base-modal');
         } else {
           this.tryRepair();
         }
@@ -1609,6 +1709,93 @@ export class MainScene extends Phaser.Scene {
       if (!activeIds.has(id)) {
         txt.destroy();
         this.dealershipTexts.delete(id);
+      }
+    }
+  }
+
+  /** Renders dynamic floating banners for the player's Company Base & its active facilities. */
+  private drawBaseSigns(view: Phaser.Geom.Rectangle) {
+    const geom = this.baseSystem.getWorldGeometry();
+    const baseState = this.baseSystem.getBaseState();
+    const company = this.baseSystem.getCompanyProfile();
+    const M = 280;
+    const vx0 = view.x - M;
+    const vy0 = view.y - M;
+    const vx1 = view.x + view.width + M;
+    const vy1 = view.y + view.height + M;
+
+    const specs: Array<{ key: string; x: number; y: number; label: string; color: string }> = [
+      {
+        key: 'gate',
+        x: geom.gateZone.x,
+        y: geom.gateZone.y - 68,
+        label: baseState.owned
+          ? `[${company.tag}] ${company.name.toUpperCase()} · Nv.${baseState.yardLevel}`
+          : 'TERRENO BASE À VENDA · 22.000 €',
+        color: baseState.owned ? company.accentColor : '#fbbf24',
+      },
+    ];
+    if (geom.dispatchZone) {
+      specs.push({
+        key: 'dispatch',
+        x: geom.dispatchZone.x,
+        y: geom.dispatchZone.y - 120,
+        label: `DESPACHO · ${company.tag}`,
+        color: '#22d3ee',
+      });
+    }
+    if (geom.garageBay) {
+      specs.push({
+        key: 'garage',
+        x: geom.garageBay.x,
+        y: geom.garageBay.y - 134,
+        label: `GARAGEM ${company.tag} (−55%)`,
+        color: '#34d399',
+      });
+    }
+    if (geom.fuelZone) {
+      specs.push({
+        key: 'fuel',
+        x: geom.fuelZone.x,
+        y: geom.fuelZone.y - 78,
+        label: `BOMBAS ${company.tag} (−55%)`,
+        color: '#f59e0b',
+      });
+    }
+
+    const activeKeys = new Set<string>();
+    for (const s of specs) {
+      activeKeys.add(s.key);
+      const inView = s.x >= vx0 && s.x <= vx1 && s.y >= vy0 && s.y <= vy1;
+      const existing = this.baseBannerTexts.get(s.key);
+      if (!inView) {
+        if (existing && existing.visible) existing.setVisible(false);
+        continue;
+      }
+      if (!existing) {
+        const txt = this.add.text(s.x, s.y, s.label, {
+          fontFamily: 'monospace',
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: s.color,
+          backgroundColor: '#020617dd',
+          padding: { x: 8, y: 4 },
+          stroke: '#020617',
+          strokeThickness: 3,
+        }).setOrigin(0.5).setDepth(13);
+        this.baseBannerTexts.set(s.key, txt);
+      } else {
+        if (existing.text !== s.label) existing.setText(s.label);
+        if (existing.style.color !== s.color) existing.setColor(s.color);
+        if (existing.x !== s.x || existing.y !== s.y) existing.setPosition(s.x, s.y);
+        if (!existing.visible) existing.setVisible(true);
+      }
+    }
+
+    for (const [k, txt] of this.baseBannerTexts.entries()) {
+      if (!activeKeys.has(k)) {
+        txt.destroy();
+        this.baseBannerTexts.delete(k);
       }
     }
   }
@@ -2179,18 +2366,24 @@ export class MainScene extends Phaser.Scene {
     // Find the nearest gas pump within reach first (never alter physics before validating)
     const tx = this.truck.body.position.x;
     const ty = this.truck.body.position.y;
-    let nearest: { x: number; y: number } | null = null;
+    let nearest: { x: number; y: number; isBaseFuel: boolean } | null = null;
     let nearestDist = pumpX !== undefined ? 0 : 90; // reach distance
 
     if (pumpX !== undefined) {
-      nearest = { x: pumpX, y: pumpY! };
+      const matched = this.world.objects.gasPumps.find(
+        (o) => Phaser.Math.Distance.Between(pumpX, pumpY!, o.x, o.y) <= 16,
+      );
+      nearest = {
+        x: pumpX,
+        y: pumpY!,
+        isBaseFuel: Boolean(matched?.params?.isBaseFuel),
+      };
     } else {
-      for (const o of this.world.objects.objects) {
-        if (o.type !== 'gas_pump') continue;
+      for (const o of this.world.objects.gasPumps) {
         const d = Phaser.Math.Distance.Between(tx, ty, o.x, o.y);
         if (d < nearestDist) {
           nearestDist = d;
-          nearest = { x: o.x, y: o.y };
+          nearest = { x: o.x, y: o.y, isBaseFuel: Boolean(o.params?.isBaseFuel) };
         }
       }
     }
@@ -2214,7 +2407,9 @@ export class MainScene extends Phaser.Scene {
     const baseUnitPrice = getFuelUnitPrice(this.truck.truckType);
     const pumpHubId = this.garageSystem.findHubForPosition(nearest.x, nearest.y);
     const fuelDiscount = !this.reputationSystem.isSandbox()
-      ? this.garageSystem.getFuelDiscountRate(pumpHubId)
+      ? nearest.isBaseFuel
+        ? this.baseSystem.getFuelDiscountRate()
+        : this.garageSystem.getFuelDiscountRate(pumpHubId)
       : 0;
     const unitPrice = baseUnitPrice * (1 - fuelDiscount);
     const unitLabel = getFuelUnitLabel(this.truck.truckType);
@@ -2252,7 +2447,10 @@ export class MainScene extends Phaser.Scene {
         this.reputationSystem.spendMoney(cost, 'fuel');
         this.reputationSystem.recordFuelPurchased(added);
         const partial = added < needed - 1;
-        const discountTag = fuelDiscount > 0 ? ` (−${Math.round(fuelDiscount * 100)}% HUB)` : '';
+        const discountTag =
+          fuelDiscount > 0
+            ? ` (−${Math.round(fuelDiscount * 100)}% ${nearest.isBaseFuel ? 'Base' : 'HUB'})`
+            : '';
         noticeText = partial
           ? `Abastecido (parcial): +${Math.round(added)} ${unitLabel} · −${formatEur(cost)}${discountTag}`
           : `Abastecido: +${Math.round(added)} ${unitLabel} · −${formatEur(cost)}${discountTag}`;
@@ -2397,7 +2595,9 @@ export class MainScene extends Phaser.Scene {
 
     const repairDiscountRate =
       !isSandbox && bay
-        ? this.garageSystem.getRepairDiscountRate(this.garageSystem.findHubForPosition(bay.x, bay.y))
+        ? bay.isBaseGarage
+          ? this.baseSystem.getRepairDiscountRate()
+          : this.garageSystem.getRepairDiscountRate(this.garageSystem.findHubForPosition(bay.x, bay.y))
         : 0;
 
     const breakdown = computeRepairBreakdown({
@@ -2448,7 +2648,9 @@ export class MainScene extends Phaser.Scene {
     this.repairingBay = bay ? { x: bay.x, y: bay.y } : null;
     const countLabel = toRepair.length === 1 ? '1 peça' : `${toRepair.length} peças`;
     const discountTag =
-      !isSandbox && repairDiscountRate > 0 ? ` (−${Math.round(repairDiscountRate * 100)}% HUB)` : '';
+      !isSandbox && repairDiscountRate > 0
+        ? ` (−${Math.round(repairDiscountRate * 100)}% ${bay?.isBaseGarage ? 'Base' : 'HUB'})`
+        : '';
     const priceText = isSandbox ? 'Gratuito (Sandbox)' : `−${formatEur(totalCost)}${discountTag}`;
     this.setCouplingNotice(`Reparação concluída (${countLabel}) · ${priceText}`, 'success');
     this.audio.playRepair();
@@ -2596,6 +2798,17 @@ export class MainScene extends Phaser.Scene {
 
     const tx = this.truck.body.position.x;
     const ty = this.truck.body.position.y;
+    if (!this.reputationSystem.isSandbox()) {
+      if (!this.baseSystem.isOwned()) {
+        this.setCouplingNotice('Compra o Pátio Base para estacionar e trocar de camião', 'blocked', 4200);
+        return false;
+      }
+      if (!this.baseSystem.isPointInBaseArea(tx, ty, 64)) {
+        this.setCouplingNotice('Em modo Carreira, a troca de camião faz-se dentro da tua Base', 'info', 4200);
+        return false;
+      }
+    }
+
     let resolvedTargetId = targetTruckId;
     if (!resolvedTargetId) {
       const nearby = this.parkedTruckManager?.findNearby(
@@ -2677,6 +2890,8 @@ export class MainScene extends Phaser.Scene {
       this.world.dealershipZones[0] ??
       null;
 
+    const effectiveSwapNow = isSandbox ? swapNow : false;
+
     if (!isSandbox) {
       if (this.truck.layer !== 0 || !this.nearbyDealership || this.nearbyDealership.dealershipId !== dealershipId) {
         this.setCouplingNotice('Conduza até à receção deste Stand para adquirir camiões', 'info');
@@ -2686,13 +2901,12 @@ export class MainScene extends Phaser.Scene {
         this.setCouplingNotice(`Requer Carta ${spec.requiredLicense} na Escola de Camionagem`, 'blocked');
         return false;
       }
-      if (swapNow) {
-        const bodySpeedPxS = Math.hypot(this.truck.body.velocity.x, this.truck.body.velocity.y) * 60;
-        const liveSpeedKmh = Math.max(Math.abs(this.truck.vLong), bodySpeedPxS) / SPEED_PX_PER_KMH;
-        if (liveSpeedKmh > MainScene.REPAIR_MAX_SPEED_KMH) {
-          this.setCouplingNotice('Pare totalmente para receber e conduzir o novo camião', 'info');
-          return false;
-        }
+      const gate = this.baseSystem.canAcquireNewTruckInCareer(
+        this.reputationSystem.getCareerClaimedTruckIds().length,
+      );
+      if (!gate.ok) {
+        this.setCouplingNotice(gate.reason || 'Base sem vagas disponíveis', 'blocked', 4800);
+        return false;
       }
     }
 
@@ -2701,7 +2915,7 @@ export class MainScene extends Phaser.Scene {
     const currentHub = this.garageSystem.findHubForPosition(tx, ty);
     const snapshot = this.truck.exportFleetSnapshot(currentHub);
 
-    // Choose a clean delivery spot that won't overlap the player's current truck
+    // Choose a clean delivery spot for Sandbox remote delivery (Career always resolves Base slot inside ReputationSystem)
     let deliveryX = standZone ? standZone.deliveryX : tx + 72;
     let deliveryY = standZone ? standZone.deliveryY : ty;
     let deliveryAngle = standZone ? standZone.deliveryAngle : this.truck.body.angle;
@@ -2730,7 +2944,7 @@ export class MainScene extends Phaser.Scene {
     const res = this.reputationSystem.acquireTruckFromDealership(
       truckType,
       { x: deliveryX, y: deliveryY, angle: deliveryAngle, layer: 0, locationHub: deliveryHub },
-      swapNow,
+      effectiveSwapNow,
       snapshot,
     );
 
@@ -2764,10 +2978,16 @@ export class MainScene extends Phaser.Scene {
       );
     } else {
       this.parkedTruckManager?.syncWithFleet();
+      const slotIdx = !isSandbox ? this.baseSystem.getAssignedSlotIndex(res.truck.id) : null;
+      const whereLabel = isSandbox
+        ? 'estacionado no Stand'
+        : slotIdx !== null
+          ? `entregue na Base (Vaga ${slotIdx + 1})`
+          : 'entregue na Base';
       this.setCouplingNotice(
-        `${spec.name} comprado${priceTag} e estacionado no Stand!`,
+        `${spec.name} comprado${priceTag} e ${whereLabel}!`,
         'success',
-        4000,
+        4500,
       );
     }
 
@@ -3159,18 +3379,27 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** Starts a hub mission, ensures its pickup trailer exists at the origin hub, and syncs state. */
-  public acceptMission(missionId: string): boolean {
+  public acceptMission(
+    missionId: string,
+    options?: { dispatchSource?: 'menu' | 'hub' | 'base' },
+  ): boolean {
     if (!this.truck || this.isEditorMode) return false;
     if (this.licenseSystem?.getActiveExam().active) {
       this.setCouplingNotice('Termina ou cancela o exame antes de aceitar uma missão', 'blocked');
       return false;
     }
-    if (this.reputationSystem.getGameMode() !== 'sandbox') {
+    if (options?.dispatchSource !== undefined && this.reputationSystem.getGameMode() !== 'sandbox') {
       const tpl = this.missionSystem.getAllTemplates().find((t) => t.id === missionId);
-      if (tpl && this.nearbyHubDispatch?.hubId !== tpl.originHub) {
+      const atHubDispatch =
+        options.dispatchSource === 'hub' &&
+        Boolean(tpl && this.nearbyHubDispatch?.hubId === tpl.originHub);
+      const atBaseDispatch =
+        options.dispatchSource === 'base' &&
+        Boolean(this.nearbyBaseDispatch && this.baseSystem.canStartMissionsFromBase());
+      if (tpl && !atHubDispatch && !atBaseDispatch) {
         const hubName = this.garageSystem.getHub(tpl.originHub)?.name ?? tpl.originHub;
         this.setCouplingNotice(
-          `Conduza até ao edifício de despacho de ${hubName} para aceitar esta missão`,
+          `Conduza até ao Despacho de ${hubName} ou ao Despacho da tua Base para aceitar esta missão`,
           'blocked',
         );
         return false;
@@ -3246,16 +3475,169 @@ export class MainScene extends Phaser.Scene {
     if (mode === 'career' && !this.timeOfDaySystem.isAutoCycle() && !this.timeOfDaySystem.isRealTime()) {
       this.timeOfDaySystem.setAutoCycle(true);
     }
+    this.syncPlayerBaseWorld(true);
     const active = this.reputationSystem.getActiveTruck();
     this.truck?.applyFleetState(active);
     this.parkedTruckManager?.syncWithFleet();
     this.setCouplingNotice(
       mode === 'sandbox'
-        ? 'Modo Sandbox ativo — frota, upgrades e missões desbloqueados (Carreira preservada)'
+        ? 'Modo Sandbox ativo — frota, Base Nível 4 e missões desbloqueados (Carreira preservada)'
         : 'Modo Carreira restaurado',
       'info',
       5000,
     );
+  }
+
+  /** Rebuilds the physical Base compound in the world and refreshes parked fleet visuals. */
+  public syncPlayerBaseWorld(invalidateTerrain: boolean = true): void {
+    if (!this.world) return;
+    this.world.syncPlayerBaseFromSystem(invalidateTerrain);
+    this.parkedTruckManager?.syncWithFleet();
+  }
+
+  public purchaseBaseOrExpand(): {
+    ok: boolean;
+    spentEur: number;
+    newLevel?: BaseYardLevel;
+    reason?: string;
+  } {
+    if (!this.truck || this.isEditorMode) {
+      return { ok: false, spentEur: 0, reason: 'Indisponível no editor.' };
+    }
+    if (this.licenseSystem?.getActiveExam().active) {
+      return { ok: false, spentEur: 0, reason: 'Indisponível durante exame ativo.' };
+    }
+    const res = this.baseSystem.purchaseBaseOrExpandYard();
+    if (!res.ok) {
+      this.setCouplingNotice(res.reason || 'Não foi possível adquirir/expandir o pátio.', 'blocked');
+      return res;
+    }
+    this.syncPlayerBaseWorld(true);
+    this.audio.playRefuelEnd();
+    const tier = res.newLevel ? BASE_YARD_TIERS[res.newLevel] : null;
+    this.setCouplingNotice(
+      tier
+        ? `Base atualizada: ${tier.label} (${tier.slots} vagas)!`
+        : 'Base da empresa atualizada!',
+      'success',
+      4500,
+    );
+    return res;
+  }
+
+  public purchaseBaseFacility(facilityId: BaseFacilityId): {
+    ok: boolean;
+    spentEur: number;
+    reason?: string;
+  } {
+    if (!this.truck || this.isEditorMode) {
+      return { ok: false, spentEur: 0, reason: 'Indisponível no editor.' };
+    }
+    if (this.licenseSystem?.getActiveExam().active) {
+      return { ok: false, spentEur: 0, reason: 'Indisponível durante exame ativo.' };
+    }
+    const res = this.baseSystem.purchaseFacility(facilityId);
+    if (!res.ok) {
+      this.setCouplingNotice(res.reason || 'Não foi possível construir esta instalação.', 'blocked');
+      return res;
+    }
+    this.syncPlayerBaseWorld(true);
+    this.audio.playRepair();
+    const labelMap: Record<BaseFacilityId, string> = {
+      dispatchOffice: 'Escritório de Despacho operacional na Base!',
+      workshopGarage: 'Garagem Própria construída (−55% em reparações)!',
+      fuelPumps: 'Bombas Privadas operacionais (−55% em combustível)!',
+    };
+    this.setCouplingNotice(labelMap[facilityId], 'success', 4500);
+    return res;
+  }
+
+  public updateCompanyProfile(patch: Partial<CompanyProfileState>): CompanyProfileState {
+    const updated = this.baseSystem.updateCompanyProfile(patch);
+    this.syncPlayerBaseWorld(true);
+    return updated;
+  }
+
+  /** Relocates an owned fleet truck (or the idle active tractor) to its assigned Base parking slot. */
+  public recoverTruckToBase(truckId: string): { ok: boolean; spentEur: number; reason?: string } {
+    if (!this.truck || this.isEditorMode) {
+      return { ok: false, spentEur: 0, reason: 'Indisponível no editor.' };
+    }
+    if (this.licenseSystem?.getActiveExam().active) {
+      return { ok: false, spentEur: 0, reason: 'Indisponível durante exame ativo.' };
+    }
+    if (!this.baseSystem.isOwned()) {
+      return { ok: false, spentEur: 0, reason: 'Compra primeiro o Pátio Base.' };
+    }
+
+    const active = this.reputationSystem.getActiveTruck();
+    const isActiveTarget = active.id === truckId;
+    if (isActiveTarget) {
+      this.syncActiveTruckStateToFleet(false);
+    }
+
+    const fleetTarget = this.reputationSystem.getFleet().find((t) => t.id === truckId);
+    if (!fleetTarget) {
+      return { ok: false, spentEur: 0, reason: 'Camião não encontrado.' };
+    }
+
+    const srcX = isActiveTarget ? this.truck.body.position.x : fleetTarget.x;
+    const srcY = isActiveTarget ? this.truck.body.position.y : fleetTarget.y;
+    const alreadyInBase = this.baseSystem.isPointInBaseArea(srcX, srcY, 12);
+    const quote = alreadyInBase ? { distPx: 0, costEur: 0 } : this.baseSystem.computeRecoveryQuote(srcX, srcY);
+
+    const slotIdx = this.baseSystem.assignSlotForTruck(truckId);
+    if (slotIdx === null) {
+      return { ok: false, spentEur: 0, reason: 'Sem vaga atribuída disponível na Base.' };
+    }
+    const slotPose = this.baseSystem.getSlotWorldPose(slotIdx);
+    if (!slotPose) {
+      return { ok: false, spentEur: 0, reason: 'Geometria da vaga da Base indisponível.' };
+    }
+
+    const destHub = this.garageSystem.findHubForPosition(slotPose.x, slotPose.y);
+    const res = this.reputationSystem.recoverTruckToBase(
+      truckId,
+      {
+        x: slotPose.x,
+        y: slotPose.y,
+        angle: slotPose.angle,
+        layer: slotPose.layer,
+        locationHub: destHub,
+      },
+      quote.costEur,
+      {
+        hasCoupledTrailer: Boolean(this.trailer || this.pupTrailer),
+        hasActiveMission: Boolean(this.missionSystem.getActiveMission()),
+      },
+    );
+    if (!res.ok) {
+      this.setCouplingNotice(res.reason || 'Não foi possível recolher o camião.', 'blocked');
+      return res;
+    }
+
+    if (isActiveTarget) {
+      this.truck.setPosition(slotPose.x, slotPose.y, slotPose.angle);
+      this.truck.setElevation(0, 0, false);
+      this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
+      this.matter.body.setAngularVelocity(this.truck.body, 0);
+      this.truck.vLong = 0;
+      this.truck.currentSpeed = 0;
+      this.resetCameraLookAhead();
+      this.cameras.main.centerOn(slotPose.x, slotPose.y);
+      this.world.updateActiveChunks(slotPose.x, slotPose.y, this.getCameraView(this.cameras.main));
+      this.syncActiveTruckStateToFleet(true);
+    }
+    this.parkedTruckManager?.syncWithFleet();
+    this.playAirBrakeHiss();
+    const spec = TRUCK_CATALOG[fleetTarget.type];
+    const costNote = res.spentEur > 0 ? ` · Reboque −${formatEur(res.spentEur)}` : '';
+    this.setCouplingNotice(
+      `${spec?.name ?? 'Camião'} estacionado na Vaga ${slotIdx + 1} da Base${costNote}`,
+      'success',
+      4200,
+    );
+    return res;
   }
 
   private spawnImpactFeedback(ev: ImpactEvent, isFragileCargo: boolean) {
@@ -3786,6 +4168,10 @@ export class MainScene extends Phaser.Scene {
       // Qualquer saída do editor grava as alterações (auto-save no fim da sessão),
       // a menos que o utilizador tenha cancelado (commit=false → restaura snapshot).
       this.world.endEditorSession(commit);
+      const baseObj = this.world.objects.findPlayerBaseObject();
+      if (baseObj) {
+        this.baseSystem.setGateAnchor(extractGateAnchorFromBaseObject(baseObj));
+      }
       this.scene.stop('EditorScene');
       this.cameras.main.setBounds(
         World.WORLD_MIN_X,
@@ -3982,6 +4368,7 @@ export class MainScene extends Phaser.Scene {
     this.drawDrivingSchoolSigns(liveView);
     this.drawHubDispatchSigns(liveView);
     this.drawDealershipSigns(liveView);
+    this.drawBaseSigns(liveView);
 
     this.renderStaticWorldAndRoads(cam, liveView);
     // Gas pump highlight (nearby / refuelling)
@@ -4040,6 +4427,10 @@ export class MainScene extends Phaser.Scene {
       const lampFactor = this.isEditorMode ? 0 : timeSnap.lampFactor;
       const midX = liveView.x + liveView.width * 0.5;
       const midY = liveView.y + liveView.height * 0.5;
+
+      // 0. Overhead cantilevered streetlamp & traffic-light sprites (depth 14, above vehicles)
+      this.world.objects.renderOverheadLamps(liveView, 420);
+      this.world.objects.renderOverheadTrafficLights(liveView, 380);
 
       // 1. Traffic lights: redraw ONLY on phase flip, >200px move, zoom change, or object edit
       const objVer = this.world.objects.version;
@@ -4124,6 +4515,7 @@ export class MainScene extends Phaser.Scene {
       this.lightsGraphics?.clear();
       this.overheadGraphics?.clear();
       this.overheadLightsGraphics?.setVisible(false);
+      this.world.objects.hideOverheadSprites();
       this.worldLightPools?.hideAll();
       this.lightOcclusionSystem?.hideAll();
       this.lastObjRender.x = Number.NaN;
@@ -4550,6 +4942,8 @@ export class MainScene extends Phaser.Scene {
       this.nearbyDrivingSchool = null;
       this.nearbyHubDispatch = null;
       this.nearbyDealership = null;
+      this.nearbyBaseGate = null;
+      this.nearbyBaseDispatch = null;
       this.nearbyFerry = null;
       this.nearbySwapTruck = null;
       const tx = this.truck.body.position.x;
@@ -4560,12 +4954,17 @@ export class MainScene extends Phaser.Scene {
         const d = Phaser.Math.Distance.Between(tx, ty, o.x, o.y);
         if (d < nearestDist) {
           nearestDist = d;
-          this.nearbyPump = { x: o.x, y: o.y };
+          this.nearbyPump = { x: o.x, y: o.y, isBaseFuel: Boolean(o.params?.isBaseFuel) };
         }
       }
       const reachableBay = this.findReachableRepairBay();
       if (reachableBay) {
-        this.nearbyRepairBay = { x: reachableBay.x, y: reachableBay.y, garageId: reachableBay.garageId };
+        this.nearbyRepairBay = {
+          x: reachableBay.x,
+          y: reachableBay.y,
+          garageId: reachableBay.garageId,
+          isBaseGarage: Boolean(reachableBay.isBaseGarage),
+        };
       }
       let nearestSchoolPos: { x: number; y: number; dist: number } | null = null;
       let nearestSchoolDist = Infinity;
@@ -4620,6 +5019,35 @@ export class MainScene extends Phaser.Scene {
             y: stand.y,
             dist: Math.round(d),
             buildingId: stand.buildingId,
+          };
+        }
+      }
+      if (this.truck.layer === 0) {
+        const baseGeom = this.baseSystem.getWorldGeometry();
+        const baseState = this.baseSystem.getBaseState();
+        const company = this.baseSystem.getCompanyProfile();
+        if (isPointInsideWorldZone(tx, ty, baseGeom.gateZone, 14)) {
+          this.nearbyBaseGate = {
+            owned: baseState.owned,
+            yardLevel: baseState.yardLevel,
+            slotCapacity: BASE_YARD_TIERS[baseState.yardLevel].slots,
+            x: baseGeom.gateZone.x,
+            y: baseGeom.gateZone.y,
+            dist: Math.round(Phaser.Math.Distance.Between(tx, ty, baseGeom.gateZone.x, baseGeom.gateZone.y)),
+          };
+        }
+        if (
+          baseGeom.dispatchZone &&
+          this.baseSystem.canStartMissionsFromBase() &&
+          isPointInsideWorldZone(tx, ty, baseGeom.dispatchZone, 10)
+        ) {
+          this.nearbyBaseDispatch = {
+            x: baseGeom.dispatchZone.x,
+            y: baseGeom.dispatchZone.y,
+            dist: Math.round(Phaser.Math.Distance.Between(tx, ty, baseGeom.dispatchZone.x, baseGeom.dispatchZone.y)),
+            companyName: company.name,
+            companyTag: company.tag,
+            accentColor: company.accentColor,
           };
         }
       }
@@ -4939,6 +5367,11 @@ export class MainScene extends Phaser.Scene {
         ? Math.round(this.truck.rigidCargoHealth)
         : Math.round(minCargoHealth);
 
+      const activeBaseState = this.baseSystem.getBaseState();
+      const activeCompany = this.baseSystem.getCompanyProfile();
+      const isAtBase =
+        this.baseSystem.isOwned() && this.baseSystem.isPointInBaseArea(tx, ty, 36);
+
       // Update Telemetry Cache
       this.telemetry = {
         speedKmh: this.truck.speedKmh,
@@ -4993,8 +5426,14 @@ export class MainScene extends Phaser.Scene {
         isRefuelling: this.isRefuelling,
         isRepairing: this.isRepairing,
         fuelPrice: getFuelUnitPrice(this.truck.truckType),
-        nearbyPump: this.nearbyPump,
-        nearbyRepairBay: this.nearbyRepairBay ? { x: this.nearbyRepairBay.x, y: this.nearbyRepairBay.y } : null,
+        nearbyPump: this.nearbyPump ? { ...this.nearbyPump } : null,
+        nearbyRepairBay: this.nearbyRepairBay
+          ? {
+              x: this.nearbyRepairBay.x,
+              y: this.nearbyRepairBay.y,
+              isBaseGarage: Boolean(this.nearbyRepairBay.isBaseGarage),
+            }
+          : null,
         nearbyDrivingSchool: this.nearbyDrivingSchool
           ? { x: this.nearbyDrivingSchool.x, y: this.nearbyDrivingSchool.y, dist: this.nearbyDrivingSchool.dist }
           : null,
@@ -5020,9 +5459,22 @@ export class MainScene extends Phaser.Scene {
               dist: this.nearbyDealership.dist,
             }
           : null,
+        nearbyBaseGate: this.nearbyBaseGate ? { ...this.nearbyBaseGate } : null,
+        nearbyBaseDispatch: this.nearbyBaseDispatch ? { ...this.nearbyBaseDispatch } : null,
         nearbyFerry: this.nearbyFerry ? { ...this.nearbyFerry } : null,
         activeFerryCrossing: null,
         gameMode: this.reputationSystem.getGameMode(),
+        isAtBase,
+        companyName: activeCompany.name,
+        companyTag: activeCompany.tag,
+        companyAccentColor: activeCompany.accentColor,
+        baseOwned: activeBaseState.owned && activeBaseState.yardLevel > 0,
+        baseYardLevel: activeBaseState.owned ? activeBaseState.yardLevel : 0,
+        baseSlotsUsed: this.baseSystem.getUsedSlotCount(),
+        baseSlotCapacity: this.baseSystem.getSlotCapacity(),
+        baseHasDispatch: this.baseSystem.canStartMissionsFromBase(),
+        baseHasGarage: this.baseSystem.hasWorkshopGarage(),
+        baseHasFuel: this.baseSystem.hasFuelPumps(),
         activeTruckId: activeFleetRec.id,
         activeTruckType: this.truck.truckType,
         activeTruckName: activeTruckSpec.name,
@@ -5053,14 +5505,18 @@ export class MainScene extends Phaser.Scene {
         gradePercent: Math.round(this.truck.terrainGrade * 1000) / 10,
         nearbySwapTruck: this.nearbySwapTruck,
         repairDiscountRate: this.nearbyRepairBay
-          ? this.garageSystem.getRepairDiscountRate(
-              this.garageSystem.findHubForPosition(this.nearbyRepairBay.x, this.nearbyRepairBay.y),
-            )
+          ? this.nearbyRepairBay.isBaseGarage
+            ? this.baseSystem.getRepairDiscountRate()
+            : this.garageSystem.getRepairDiscountRate(
+                this.garageSystem.findHubForPosition(this.nearbyRepairBay.x, this.nearbyRepairBay.y),
+              )
           : 0,
         fuelDiscountRate: this.nearbyPump
-          ? this.garageSystem.getFuelDiscountRate(
-              this.garageSystem.findHubForPosition(this.nearbyPump.x, this.nearbyPump.y),
-            )
+          ? this.nearbyPump.isBaseFuel
+            ? this.baseSystem.getFuelDiscountRate()
+            : this.garageSystem.getFuelDiscountRate(
+                this.garageSystem.findHubForPosition(this.nearbyPump.x, this.nearbyPump.y),
+              )
           : 0,
         currentHubId,
         hubReputation: this.reputationSystem.getAllHubReputation(),
@@ -5152,10 +5608,13 @@ export class MainScene extends Phaser.Scene {
             this,
             () => {
               this.staticWorldChunks?.refreshLoadedTextures();
-              // Upgrade any vector fallbacks (trailers & parked fleet trucks) to sprites
-              // now that their deferred Tier-2 textures have finished streaming.
+              // Upgrade any vector fallbacks (trailers, parked fleet trucks, streetlamps, traffic lights)
+              // to sprites now that their deferred Tier-2 textures have finished streaming.
               TrailerManager.getInstance().refreshTextures();
               this.parkedTruckManager?.refreshTextures();
+              this.lastObjRender.x = Number.NaN;
+              this.lastTrafficRender.x = Number.NaN;
+              this.lastLampBulbRender.x = Number.NaN;
             },
             () => {
               // Lazily pre-build the static lamp occlusion atlas once after Tier-2 finishes while idle
@@ -7036,6 +7495,55 @@ export class MainScene extends Phaser.Scene {
         g.beginPath();
         g.arc(stand.x, stand.y, ringR, 0, Math.PI * 2);
         g.strokePath();
+      }
+
+      // Player Base Gate & Dispatch Office zone highlights
+      const baseGeom = this.baseSystem.getWorldGeometry();
+      const baseState = this.baseSystem.getBaseState();
+      const company = this.baseSystem.getCompanyProfile();
+      const accentNum = Number.parseInt(company.accentColor.replace('#', ''), 16) || 0x38bdf8;
+      const drawBaseZoneHighlight = (
+        zone: { x: number; y: number; w: number; h: number; angle: number },
+        isNear: boolean,
+        baseHex: number,
+      ) => {
+        if (
+          zone.x + 240 < view.x - M ||
+          zone.x - 240 > view.x + view.width + M ||
+          zone.y + 240 < view.y - M ||
+          zone.y - 240 > view.y + view.height + M
+        ) {
+          return;
+        }
+        ensureCleared();
+        const hw = zone.w * 0.5;
+        const hh = zone.h * 0.5;
+        const c = Math.cos(zone.angle);
+        const s = Math.sin(zone.angle);
+        const toW = (lx: number, ly: number) => ({
+          x: zone.x + lx * c - ly * s,
+          y: zone.y + lx * s + ly * c,
+        });
+        const corners = [toW(-hw, -hh), toW(hw, -hh), toW(hw, hh), toW(-hw, hh)];
+        const pulse = Math.sin(this.pumpPulsePhase * Math.PI * 2) * 0.5 + 0.5;
+        const col = isNear ? 0xffffff : baseHex;
+        const alpha = isNear ? 0.88 + pulse * 0.12 : 0.45 + pulse * 0.2;
+        g.lineStyle(isNear ? 3.5 : 2, col, alpha);
+        g.beginPath();
+        g.moveTo(corners[0].x, corners[0].y);
+        g.lineTo(corners[1].x, corners[1].y);
+        g.lineTo(corners[2].x, corners[2].y);
+        g.lineTo(corners[3].x, corners[3].y);
+        g.closePath();
+        g.strokePath();
+      };
+      drawBaseZoneHighlight(
+        baseGeom.gateZone,
+        Boolean(this.nearbyBaseGate),
+        baseState.owned ? accentNum : 0xfbbf24,
+      );
+      if (baseGeom.dispatchZone && this.baseSystem.canStartMissionsFromBase()) {
+        drawBaseZoneHighlight(baseGeom.dispatchZone, Boolean(this.nearbyBaseDispatch), 0x22d3ee);
       }
 
       // Ro-Ro Ferry car-deck boarding zone highlights & readiness feedback

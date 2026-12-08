@@ -35,6 +35,7 @@ interface WorkshopUpgradesModalProps {
   trailerHealth: number;
   pupTrailerHealth: number | null;
   inRepairBay: boolean;
+  isBaseGarage?: boolean;
   speedKmh: number;
   repairDiscountRate?: number;
   onInstallUpgrade: (slot: UpgradeSlot, value: string) => void;
@@ -60,6 +61,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
   trailerHealth,
   pupTrailerHealth,
   inRepairBay,
+  isBaseGarage = false,
   speedKmh,
   repairDiscountRate = 0,
   onInstallUpgrade,
@@ -255,7 +257,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
                   data-testid="workshop-hub-discount-badge"
                   className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold"
                 >
-                  −{Math.round(breakdown.discountRate * 100)}% HUB Dominado
+                  −{Math.round(breakdown.discountRate * 100)}% {isBaseGarage || breakdown.discountRate >= 0.5 ? 'Garagem da Base' : 'HUB Dominado'}
                 </span>
               </>
             )}

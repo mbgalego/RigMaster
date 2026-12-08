@@ -35,6 +35,8 @@ import { prewarmWorldMapBackdrop } from './world/WorldMapBackdropCache';
 import type { DealershipId, TruckType, UpgradeSlot } from './systems/TruckCatalog';
 import type { GpsPoiCategory } from './systems/GpsSystem';
 import { ReputationSystem, type GameMode } from './systems/ReputationSystem';
+import { BaseSystem } from './systems/BaseSystem';
+import type { BaseFacilityId, CompanyProfileState } from './systems/BaseCatalog';
 import { MissionSystem } from './systems/MissionSystem';
 import { SpriteRegistry } from './systems/SpriteRegistry';
 import { BootProgress, type BootProgressState } from './systems/BootProgress';
@@ -51,6 +53,7 @@ import {
   hasCustomSpriteStyle,
 } from './systems/SpriteStylePresets';
 
+const BaseModal = lazy(() => import('./components/BaseModal').then((m) => ({ default: m.BaseModal })));
 const MissionsModal = lazy(() => import('./components/MissionsModal').then((m) => ({ default: m.MissionsModal })));
 const FleetGarageModal = lazy(() => import('./components/FleetGarageModal').then((m) => ({ default: m.FleetGarageModal })));
 const DealershipModal = lazy(() => import('./components/DealershipModal').then((m) => ({ default: m.DealershipModal })));
@@ -125,6 +128,7 @@ import {
   Settings,
   User,
   Grid3x3,
+  Building2,
 } from 'lucide-react';
 
 interface CollapsibleMenuSectionProps {
@@ -190,11 +194,13 @@ export default function App() {
   }, []);
 
   // Modals & Panels
+  const [showBaseModal, setShowBaseModal] = useState<boolean>(false);
   const [showLicenseModal, setShowLicenseModal] = useState<boolean>(false);
   const [showGarageModal, setShowGarageModal] = useState<boolean>(false);
   const [showProfileModal, setShowProfileModal] = useState<boolean>(false);
   const [showMissionsModal, setShowMissionsModal] = useState<boolean>(false);
   const [missionsDispatchHubId, setMissionsDispatchHubId] = useState<HubId | null>(null);
+  const [missionsDispatchSource, setMissionsDispatchSource] = useState<'menu' | 'hub' | 'base'>('menu');
   const [showMissionEditorModal, setShowMissionEditorModal] = useState<boolean>(false);
   const [missionEditorHubId, setMissionEditorHubId] = useState<string | null>(null);
   const [customMissionCount, setCustomMissionCount] = useState<number>(0);
@@ -294,6 +300,8 @@ export default function App() {
   const prevNearbyDrivingSchool = useRef(telemetry.nearbyDrivingSchool);
   const prevNearbyHubDispatch = useRef(telemetry.nearbyHubDispatch);
   const prevNearbyDealership = useRef(telemetry.nearbyDealership);
+  const prevNearbyBaseGate = useRef(telemetry.nearbyBaseGate);
+  const prevNearbyBaseDispatch = useRef(telemetry.nearbyBaseDispatch);
   const prevJackknifed = useRef(telemetry.isJackknifed);
   const prevCargoHealth = useRef(telemetry.cargoHealth);
   const prevEngineHealth = useRef(telemetry.truckDamage.engine);
@@ -370,6 +378,36 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [telemetry.nearbyDealership]);
 
+  // Nearby Player Base Gate → toast
+  useEffect(() => {
+    const cur = telemetry.nearbyBaseGate;
+    if (cur && !prevNearbyBaseGate.current) {
+      addToast(
+        cur.owned
+          ? `Base · ${telemetry.companyName} — prima E para gerir a sede`
+          : 'Terreno Base à venda (22.000 €) — prima E ou toque para comprar',
+        'info',
+        3600,
+      );
+    }
+    prevNearbyBaseGate.current = cur;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telemetry.nearbyBaseGate, telemetry.companyName]);
+
+  // Nearby Player Base Dispatch Office → toast
+  useEffect(() => {
+    const cur = telemetry.nearbyBaseDispatch;
+    if (cur && !prevNearbyBaseDispatch.current) {
+      addToast(
+        `Despacho da Sede · ${cur.companyTag} — prima E para iniciar qualquer missão`,
+        'info',
+        3600,
+      );
+    }
+    prevNearbyBaseDispatch.current = cur;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telemetry.nearbyBaseDispatch]);
+
   // Jackknife → toast
   useEffect(() => {
     if (!prevJackknifed.current && telemetry.isJackknifed) {
@@ -415,6 +453,7 @@ export default function App() {
   // otherwise clicks/taps on HTML buttons (e.g. "Continuar" do exame) are swallowed by the game.
   const modalOpen = Boolean(
     !bootState.ready ||
+      showBaseModal ||
       showLicenseModal ||
       showGarageModal ||
       showProfileModal ||
@@ -446,6 +485,7 @@ export default function App() {
 
   // Global keyboard shortcuts: Escape closes active modals (even when focused inside inputs), M/G toggles World Map
   const handleEscapeShortcut = useCallback(() => {
+    setShowBaseModal(false);
     setShowMissionsModal(false);
     setShowMissionEditorModal(false);
     setShowFleetModal(false);
@@ -524,6 +564,17 @@ export default function App() {
     const onOpenHubMissions = (hubId: HubId) => {
       setIsMenuOpen(false);
       setMissionsDispatchHubId(hubId);
+      setMissionsDispatchSource('hub');
+      setShowMissionsModal(true);
+    };
+    const onOpenBaseModal = () => {
+      setIsMenuOpen(false);
+      setShowBaseModal(true);
+    };
+    const onOpenBaseMissions = () => {
+      setIsMenuOpen(false);
+      setMissionsDispatchHubId(null);
+      setMissionsDispatchSource('base');
       setShowMissionsModal(true);
     };
     const onOpenDealership = (dealershipId: DealershipId) => {
@@ -554,6 +605,8 @@ export default function App() {
       unsubSceneZoom = null;
       boundScene?.events.off('open-driving-school', onOpenDrivingSchool);
       boundScene?.events.off('open-hub-missions', onOpenHubMissions);
+      boundScene?.events.off('open-base-modal', onOpenBaseModal);
+      boundScene?.events.off('open-base-missions', onOpenBaseMissions);
       boundScene?.events.off('open-dealership', onOpenDealership);
       boundScene?.events.off('open-ferry', onOpenFerry);
       boundScene?.events.off('open-workshop', onOpenWorkshop);
@@ -567,6 +620,8 @@ export default function App() {
 
       scene.events.on('open-driving-school', onOpenDrivingSchool);
       scene.events.on('open-hub-missions', onOpenHubMissions);
+      scene.events.on('open-base-modal', onOpenBaseModal);
+      scene.events.on('open-base-missions', onOpenBaseMissions);
       scene.events.on('open-dealership', onOpenDealership);
       scene.events.on('open-ferry', onOpenFerry);
       scene.events.on('open-workshop', onOpenWorkshop);
@@ -886,7 +941,7 @@ export default function App() {
   const handleAcceptMission = (missionId: string) => {
     const scene = getMainScene();
     if (!scene) return;
-    const ok = scene.acceptMission(missionId);
+    const ok = scene.acceptMission(missionId, { dispatchSource: missionsDispatchSource });
     if (!ok) {
       addToast('Não foi possível aceitar esta missão com a configuração atual', 'blocked');
     }
@@ -1411,21 +1466,40 @@ export default function App() {
                       <User className="w-4 h-4 text-cyan-400 shrink-0" />
                       <span>Perfil do Jogador</span>
                     </button>
-                    {telemetry.gameMode === 'sandbox' && (
-                      <button
-                        type="button"
-                        data-testid="btn-open-missions"
-                        onClick={() => {
-                          setMissionsDispatchHubId(null);
-                          setShowMissionsModal(true);
-                          setIsMenuOpen(false);
-                        }}
-                        className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
-                      >
-                        <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span>Missões & Certificados</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      data-testid="btn-open-base"
+                      onClick={() => {
+                        setShowBaseModal(true);
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Building2
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: telemetry.companyAccentColor }}
+                        />
+                        <span className="truncate">Empresa &amp; Base ({telemetry.companyTag})</span>
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                        {telemetry.baseOwned ? `Nv.${telemetry.baseYardLevel}` : 'À venda'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-open-missions"
+                      onClick={() => {
+                        setMissionsDispatchHubId(null);
+                        setMissionsDispatchSource('menu');
+                        setShowMissionsModal(true);
+                        setIsMenuOpen(false);
+                      }}
+                      className="text-left px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 flex items-center gap-2"
+                    >
+                      <ClipboardList className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Missões &amp; Certificados</span>
+                    </button>
                     <button
                       type="button"
                       data-testid="btn-open-fleet"
@@ -1822,6 +1896,17 @@ export default function App() {
         onOpenHubDispatch={(hubId) => {
           setIsMenuOpen(false);
           setMissionsDispatchHubId(hubId as HubId);
+          setMissionsDispatchSource('hub');
+          setShowMissionsModal(true);
+        }}
+        onOpenBaseModal={() => {
+          setIsMenuOpen(false);
+          setShowBaseModal(true);
+        }}
+        onOpenBaseDispatch={() => {
+          setIsMenuOpen(false);
+          setMissionsDispatchHubId(null);
+          setMissionsDispatchSource('base');
           setShowMissionsModal(true);
         }}
         onOpenDealership={(dealershipId) => {
@@ -3229,6 +3314,63 @@ export default function App() {
           />
         )}
 
+        {showBaseModal && (
+          <BaseModal
+            open={showBaseModal}
+            onClose={() => setShowBaseModal(false)}
+            gameMode={telemetry.gameMode}
+            money={telemetry.money}
+            activeTruckId={telemetry.activeTruckId}
+            activeTruckPos={{
+              x: getMainScene()?.truck?.body?.position?.x ?? 5760,
+              y: getMainScene()?.truck?.body?.position?.y ?? 4700,
+            }}
+            speedKmh={telemetry.speedKmh}
+            isAtBase={telemetry.isAtBase}
+            hasCoupledTrailer={telemetry.hasCoupledTrailer}
+            hasActiveMission={Boolean(telemetry.activeMission)}
+            hasActiveExam={Boolean(activeExam?.active)}
+            onPurchaseOrExpandYard={() => getMainScene()?.purchaseBaseOrExpand()}
+            onPurchaseFacility={(fid: BaseFacilityId) => getMainScene()?.purchaseBaseFacility(fid)}
+            onUpdateCompanyProfile={(patch: Partial<CompanyProfileState>) => {
+              getMainScene()?.updateCompanyProfile(patch);
+            }}
+            onRecoverTruckToBase={(truckId) => getMainScene()?.recoverTruckToBase(truckId)}
+            onSwapTruck={handleSwapTruck}
+            onOpenBaseDispatch={() => {
+              setMissionsDispatchHubId(null);
+              setMissionsDispatchSource('base');
+              setShowMissionsModal(true);
+            }}
+            onOpenDealershipsMap={() => {
+              setMapFocusTruckId(null);
+              setMapFocusPoint(null);
+              setMapInitialPoiFilter('dealership');
+              setShowWorldMapModal(true);
+            }}
+            onOpenWorldMap={(focusId) => {
+              setMapFocusTruckId(focusId ?? null);
+              setMapFocusPoint(null);
+              setMapInitialPoiFilter('all');
+              setShowWorldMapModal(true);
+            }}
+            onSetGpsToBase={() => {
+              const geom = BaseSystem.getInstance().getWorldGeometry();
+              const accentHex =
+                Number.parseInt(telemetry.companyAccentColor.replace('#', ''), 16) || 0x38bdf8;
+              getMainScene()?.setManualGpsDestination({
+                x: Math.round(geom.gateZone.x),
+                y: Math.round(geom.gateZone.y),
+                label: telemetry.baseOwned ? telemetry.companyName : 'Terreno Base (À Venda)',
+                subtitle: 'Sede & Base da Empresa',
+                kind: 'poi',
+                poiId: 'base:player_hq',
+                colorHex: accentHex,
+              });
+            }}
+          />
+        )}
+
         {showProfileModal && (
           <PlayerProfileModal
             open={showProfileModal}
@@ -3243,7 +3385,9 @@ export default function App() {
             onResetCareer={() => {
               setShowProfileModal(false);
               ReputationSystem.getInstance().resetCareerProgress();
+              BaseSystem.getInstance().resetCareerState();
               GarageSystem.getInstance().resetAllHubs();
+              getMainScene()?.syncPlayerBaseWorld(true);
               getMainScene()?.resetVehicleToSpawn(true);
               addToast('Progresso da Carreira reiniciado', 'info', 3000);
             }}
@@ -3278,9 +3422,27 @@ export default function App() {
             onClose={() => {
               setShowMissionsModal(false);
               setMissionsDispatchHubId(null);
+              setMissionsDispatchSource('menu');
             }}
             currentHubId={telemetry.currentHubId}
             dispatchHubId={missionsDispatchHubId}
+            dispatchSource={missionsDispatchSource}
+            baseHasDispatch={telemetry.baseHasDispatch}
+            onOpenBase={() => setShowBaseModal(true)}
+            onGpsToBase={() => {
+              const geom = BaseSystem.getInstance().getWorldGeometry();
+              const accentHex =
+                Number.parseInt(telemetry.companyAccentColor.replace('#', ''), 16) || 0x38bdf8;
+              getMainScene()?.setManualGpsDestination({
+                x: Math.round(geom.gateZone.x),
+                y: Math.round(geom.gateZone.y),
+                label: telemetry.companyName,
+                subtitle: 'Sede & Despacho da Base',
+                kind: 'poi',
+                poiId: 'base:player_hq',
+                colorHex: accentHex,
+              });
+            }}
             activeTruckType={telemetry.activeTruckType}
             gameMode={telemetry.gameMode}
             money={telemetry.money}
@@ -3329,6 +3491,8 @@ export default function App() {
             speedKmh={telemetry.speedKmh}
             hubReputation={telemetry.hubReputation}
             onSwapTruck={handleSwapTruck}
+            onRecoverTruckToBase={(truckId) => getMainScene()?.recoverTruckToBase(truckId)}
+            onOpenBase={() => setShowBaseModal(true)}
             onOpenWorkshop={() => {
               setWorkshopInitialTab('upgrades');
               setShowWorkshopModal(true);
@@ -3359,6 +3523,7 @@ export default function App() {
             onAcquireTruck={handleAcquireTruckFromDealership}
             onSwapTruck={handleSwapTruck}
             onOpenFleet={() => setShowFleetModal(true)}
+            onOpenBase={() => setShowBaseModal(true)}
             onOpenWorldMapStands={() => {
               setMapFocusTruckId(null);
               setMapFocusPoint(null);
@@ -3402,6 +3567,7 @@ export default function App() {
             trailerHealth={telemetry.trailerHealth}
             pupTrailerHealth={telemetry.pupTrailerHealth}
             inRepairBay={Boolean(telemetry.nearbyRepairBay)}
+            isBaseGarage={telemetry.isAtBase && telemetry.baseHasGarage}
             speedKmh={telemetry.speedKmh}
             repairDiscountRate={telemetry.repairDiscountRate}
             onInstallUpgrade={handleInstallUpgrade}

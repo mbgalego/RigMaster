@@ -216,6 +216,12 @@ const SPRITE_STYLED_TYPES = new Set<string>([
   'ferry_staging_area',
   'mooring_bollard',
   'quay_fender',
+  'crane',
+  'silo',
+  'wind_turbine',
+  'dock_wall',
+  'wall',
+  'jersey_barrier',
 ]);
 
 const NON_ROOF_BUILDING_VARIANTS = new Set<string>([

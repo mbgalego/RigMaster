@@ -888,6 +888,7 @@ export class GarageSystem {
     }
 
     for (const bay of objects.repairBays) {
+      if (bay.isBaseGarage) continue;
       let bestHub: HubData | null = null;
       let bestDist = Infinity;
       for (const hub of allHubs) {

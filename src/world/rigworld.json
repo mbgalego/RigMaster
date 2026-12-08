@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "worldMinX": -16384,
   "worldMinY": -65536,
   "worldW": 131072,
@@ -16474,6 +16474,117 @@
       "w": 128,
       "h": 84,
       "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_player_base",
+      "type": "compound",
+      "x": 6660,
+      "y": 5366,
+      "angle": 0,
+      "w": 440,
+      "h": 300,
+      "variant": "player_base",
+      "params": {
+        "isPlayerBase": true,
+        "owned": false,
+        "yardLevel": 0,
+        "companyName": "Transportes Atlântico",
+        "companyTag": "ATL",
+        "accentColor": "#06b6d4",
+        "parts": [
+          {
+            "type": "pad_dirt",
+            "x": 0,
+            "y": 0,
+            "w": 440,
+            "h": 300,
+            "angle": 0
+          },
+          {
+            "type": "road_entry",
+            "x": 0,
+            "y": -150,
+            "w": 148,
+            "h": 64,
+            "angle": 0,
+            "params": {
+              "lanes": 1
+            }
+          },
+          {
+            "type": "wall",
+            "x": -151,
+            "y": -144,
+            "w": 138,
+            "h": 12,
+            "angle": 0,
+            "variant": "chain_fence"
+          },
+          {
+            "type": "wall",
+            "x": 151,
+            "y": -144,
+            "w": 138,
+            "h": 12,
+            "angle": 0,
+            "variant": "chain_fence"
+          },
+          {
+            "type": "wall",
+            "x": -214,
+            "y": 0,
+            "w": 12,
+            "h": 276,
+            "angle": 0,
+            "variant": "chain_fence"
+          },
+          {
+            "type": "wall",
+            "x": 214,
+            "y": 0,
+            "w": 12,
+            "h": 276,
+            "angle": 0,
+            "variant": "chain_fence"
+          },
+          {
+            "type": "wall",
+            "x": 0,
+            "y": 144,
+            "w": 440,
+            "h": 12,
+            "angle": 0,
+            "variant": "chain_fence"
+          },
+          {
+            "type": "lamp",
+            "x": -92,
+            "y": -132,
+            "w": 14,
+            "h": 14,
+            "angle": 0
+          },
+          {
+            "type": "lamp",
+            "x": 92,
+            "y": -132,
+            "w": 14,
+            "h": 14,
+            "angle": 0
+          },
+          {
+            "type": "price_sign",
+            "x": -135,
+            "y": -88,
+            "w": 44,
+            "h": 96,
+            "angle": 0,
+            "params": {
+              "isBaseSaleSign": true
+            }
+          }
+        ]
+      }
     }
   ]
 }
