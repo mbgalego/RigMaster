@@ -106,6 +106,20 @@ import {
   getFuelUnitPrice,
   type RepairPartId,
 } from '../systems/EconomyMath';
+import {
+  MAX_DRIVER_POINTS,
+  computeProgressiveTrafficFine,
+  computeTruckFrontProbe,
+  evaluateRedLightCrossings,
+  type RedLightViolationEvent,
+} from '../systems/TrafficEnforcementMath';
+import {
+  SAND_TOW_FEE_EUR,
+  WATER_SUBMERGE_TOW_SEC,
+  WATER_TOW_FEE_EUR,
+  classifyTerrainHazard,
+  type WaterState,
+} from '../world/TerrainHazardMath';
 
 export type VehicleConfigType =
   | 'solo'
@@ -403,6 +417,25 @@ export class MainScene extends Phaser.Scene {
   private lastEngineOffNoticeAt: number = -5000;
   private prevTruckOutOfFuel: boolean = false;
 
+  // Traffic enforcement & terrain hazard tracking
+  private prevTruckFrontPos: { x: number; y: number } | null = null;
+  private finedSignalKeys: Set<string> = new Set();
+  private trafficFineSeq: number = 0;
+  private lastTrafficFineEvent: {
+    seq: number;
+    fineEur: number;
+    pointsAfter: number;
+    pointsLost: number;
+    offenseTierAfter: number;
+    multiplier: number;
+    isSandbox: boolean;
+    atMs: number;
+  } | null = null;
+  private waterSubmergeTimerSec: number = 0;
+  private prevWaterState: WaterState = 'none';
+  private lastSandParticleAt: number = 0;
+  private lastWaterParticleAt: number = 0;
+
   // Push-based HUD subscriptions (replaces React setInterval polling — P2-03)
   private telemetryListeners = new Set<(snap: MainScene['telemetry']) => void>();
   private editorModeListeners = new Set<(isEditor: boolean) => void>();
@@ -562,6 +595,22 @@ export class MainScene extends Phaser.Scene {
     desertCoolingActive: boolean;
     altitudeM: number;
     gradePercent: number;
+    driverPoints: number;
+    maxDriverPoints: number;
+    trafficOffenseTier: number;
+    lastTrafficFine: {
+      seq: number;
+      fineEur: number;
+      pointsAfter: number;
+      pointsLost: number;
+      offenseTierAfter: number;
+      multiplier: number;
+      isSandbox: boolean;
+      atMs: number;
+    } | null;
+    waterState: WaterState;
+    sandSinkRatio: number;
+    isBoggedInSand: boolean;
     nearbySwapTruck: { id: string; type: TruckType; name: string; dist: number } | null;
     repairDiscountRate: number;
     fuelDiscountRate: number;
@@ -675,6 +724,13 @@ export class MainScene extends Phaser.Scene {
     desertCoolingActive: false,
     altitudeM: 0,
     gradePercent: 0,
+    driverPoints: MAX_DRIVER_POINTS,
+    maxDriverPoints: MAX_DRIVER_POINTS,
+    trafficOffenseTier: 0,
+    lastTrafficFine: null,
+    waterState: 'none',
+    sandSinkRatio: 0,
+    isBoggedInSand: false,
     nearbySwapTruck: null,
     repairDiscountRate: 0,
     fuelDiscountRate: 0,
@@ -1248,7 +1304,7 @@ export class MainScene extends Phaser.Scene {
         this.togglePhysicsDebug();
       });
 
-      // Reset Truck Spawn with R
+      // Reset Truck Spawn / Emergency Tow with R
       this.input.keyboard.on('keydown-R', (event: KeyboardEvent) => {
         if (this.isTypingInInput(event) || this.isEditorMode) return;
         this.resetVehicleToSpawn();
@@ -1894,7 +1950,11 @@ export class MainScene extends Phaser.Scene {
       this.truck.repairToFull();
     }
     this.truck.resetTelemetry();
+    this.truck.resetHazardState();
     this.truck.trailerRollingDragFactor = 1.0;
+    this.prevTruckFrontPos = null;
+    this.waterSubmergeTimerSec = 0;
+    this.prevWaterState = 'none';
     this.jackknifeWearTimer = 0;
     this.currentGForce = 0;
     this.peakGForce = 0;
@@ -2149,6 +2209,19 @@ export class MainScene extends Phaser.Scene {
   }
 
   public resetVehicleToSpawn(allowDuringExam: boolean = false) {
+    // Allow emergency hazard tow even during an active Career mission when bogged in sand or water
+    if (
+      !allowDuringExam &&
+      this.truck &&
+      (this.truck.isBoggedInSand || this.truck.waterState !== 'none') &&
+      this.reputationSystem?.getGameMode() !== 'sandbox'
+    ) {
+      this.recoverFromSandOrWaterHazard(
+        this.truck.waterState === 'submerged' || this.truck.waterState === 'shallow' ? 'water' : 'sand',
+      );
+      return;
+    }
+
     if (!allowDuringExam && this.licenseSystem?.getActiveExam().active) {
       this.setCouplingNotice('Reposição (R) bloqueada durante exame ativo', 'blocked');
       return;
@@ -2187,6 +2260,10 @@ export class MainScene extends Phaser.Scene {
     const backwardY = Math.cos(targetAngleRad);
 
     this.truck.setPosition(targetX, targetY, targetAngleRad);
+    this.truck.resetHazardState();
+    this.prevTruckFrontPos = null;
+    this.waterSubmergeTimerSec = 0;
+    this.prevWaterState = 'none';
 
     let towFuelUsed = 0;
     if (isFullReset) {
@@ -2264,6 +2341,164 @@ export class MainScene extends Phaser.Scene {
         this.setCouplingNotice(`Reboque de emergência: desencravado na estrada mais próxima (${fuelNote}danos mantidos)`, 'info', 5000);
       }
     }
+  }
+
+  /**
+   * Emergency hazard recovery when submerged in deep water or bogged down in soft sand.
+   * Permitted even mid-mission so players are never soft-locked; preserves cargo/damage
+   * (with minor engine/radiator flood wear on water submersion) and charges Career tow fee.
+   */
+  public recoverFromSandOrWaterHazard(explicitReason?: 'water' | 'sand'): void {
+    if (!this.truck || this.isEditorMode || this.activeFerryCrossing) return;
+    const reason: 'water' | 'sand' =
+      explicitReason ??
+      (this.truck.waterState === 'submerged' || this.truck.waterState === 'shallow'
+        ? 'water'
+        : 'sand');
+
+    const spot = this.findCareerRecoverySpot(false);
+    const targetX = spot.x;
+    const targetY = spot.y;
+    const targetAngleRad = spot.angle;
+    const backwardX = -Math.sin(targetAngleRad);
+    const backwardY = Math.cos(targetAngleRad);
+
+    this.truck.setPosition(targetX, targetY, targetAngleRad);
+    this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
+    this.matter.body.setAngularVelocity(this.truck.body, 0);
+    this.truck.vLong = 0;
+    this.truck.vLat = 0;
+    this.truck.currentSpeed = 0;
+    this.truck.resetHazardState();
+    this.prevTruckFrontPos = null;
+    this.waterSubmergeTimerSec = 0;
+    this.prevWaterState = 'none';
+
+    const truckElev = this.roadNetwork.initialLayerAt(targetX, targetY);
+    let leadElev: { layer: 0 | 1; z: number } | null = null;
+    let pupElev: { layer: 0 | 1; z: number } | null = null;
+
+    if (this.trailer) {
+      const offset = this.getSingleRigOffset(this.currentVehicleConfig);
+      const tx = targetX + backwardX * offset;
+      const ty = targetY + backwardY * offset;
+      this.trailer.setPosition(tx, ty, targetAngleRad);
+      leadElev = this.roadNetwork.initialLayerAt(tx, ty);
+      if (this.pupTrailer) {
+        const px = tx + backwardX * BITREM_PUP_OFFSET_PX;
+        const py = ty + backwardY * BITREM_PUP_OFFSET_PX;
+        this.pupTrailer.setPosition(px, py, targetAngleRad);
+        pupElev = this.roadNetwork.initialLayerAt(px, py);
+      }
+    }
+
+    const rigElevatedVisual =
+      truckElev.layer === 1 ||
+      truckElev.z >= 0.06 ||
+      (leadElev !== null && (leadElev.layer === 1 || leadElev.z >= 0.06)) ||
+      (pupElev !== null && (pupElev.layer === 1 || pupElev.z >= 0.06));
+    this.truck.setElevation(truckElev.layer, truckElev.z, rigElevatedVisual);
+    if (this.trailer && leadElev) {
+      this.trailer.setElevation(leadElev.layer, leadElev.z, rigElevatedVisual);
+    }
+    if (this.pupTrailer && pupElev) {
+      this.pupTrailer.setElevation(pupElev.layer, pupElev.z, rigElevatedVisual);
+    }
+
+    // Minor engine/radiator water ingestion wear on submersion
+    if (reason === 'water') {
+      this.truck.damage.engine = Math.max(12, Math.round(this.truck.damage.engine - 6));
+      const curRad = typeof this.truck.damage.radiator === 'number' ? this.truck.damage.radiator : 100;
+      this.truck.damage.radiator = Math.max(10, Math.round(curRad - 8));
+      this.audio.playWaterSplash(0.95);
+    } else {
+      this.playAirBrakeHiss();
+    }
+
+    const isSandbox = this.reputationSystem?.isSandbox() === true;
+    const rawFee = reason === 'water' ? WATER_TOW_FEE_EUR : SAND_TOW_FEE_EUR;
+    const chargedFee = !isSandbox && this.reputationSystem ? this.reputationSystem.applyEmergencyTowFee(rawFee).paidEur : 0;
+
+    if (reason === 'water' && !isSandbox && this.licenseSystem?.getActiveExam().active) {
+      this.licenseSystem.recordTrafficViolation('Veículo submerso na água durante o exame');
+    }
+
+    this.lastDistanceSamplePos = { x: targetX, y: targetY };
+    this.bridgeUnderpassAlpha = 1;
+    this.resetCameraLookAhead();
+    this.syncActiveTruckStateToFleet(true);
+
+    const feeMsg = chargedFee > 0 ? ` · Reboque −${formatEur(chargedFee)}` : '';
+    if (reason === 'water') {
+      this.setCouplingNotice(
+        `Veículo submerso! Rebocado para a estrada segura mais próxima${feeMsg}`,
+        'blocked',
+        5500,
+      );
+    } else {
+      this.setCouplingNotice(
+        `Desatascado da areia fofa e reposicionado na estrada${feeMsg}`,
+        'info',
+        5000,
+      );
+    }
+  }
+
+  /** Applies progressive fines, license point deduction, and mission/exam penalties when running a red light. */
+  private handleRedLightViolation(violation: RedLightViolationEvent): void {
+    this.finedSignalKeys.add(violation.violationKey);
+    if (this.finedSignalKeys.size > 64) {
+      const oldest = this.finedSignalKeys.values().next().value;
+      if (oldest) this.finedSignalKeys.delete(oldest);
+    }
+
+    const isSandbox = this.reputationSystem.isSandbox();
+    if (isSandbox) {
+      const rec = this.reputationSystem.getDriverLicenseRecord();
+      const preview = computeProgressiveTrafficFine(rec.trafficOffenseTier);
+      this.lastTrafficFineEvent = {
+        seq: ++this.trafficFineSeq,
+        fineEur: preview.fineEur,
+        pointsAfter: rec.driverPoints,
+        pointsLost: 0,
+        offenseTierAfter: preview.tierUsed,
+        multiplier: preview.multiplier,
+        isSandbox: true,
+        atMs: Date.now(),
+      };
+      this.audio.playTrafficFineAlert();
+      this.setCouplingNotice(
+        `Semáforo vermelho! (Sandbox: sem multa · em Carreira custaria ${formatEur(preview.fineEur)})`,
+        'info',
+        5000,
+      );
+      return;
+    }
+
+    const res = this.reputationSystem.recordRedLightViolation();
+    if (this.missionSystem.getActiveMission()) {
+      this.missionSystem.recordActiveMissionTrafficViolation(res.fineEur);
+    }
+    if (this.licenseSystem?.getActiveExam().active) {
+      this.licenseSystem.recordTrafficViolation('Passagem em sinal vermelho durante o exame');
+    }
+
+    this.lastTrafficFineEvent = {
+      seq: ++this.trafficFineSeq,
+      fineEur: res.fineEur,
+      pointsAfter: res.pointsAfter,
+      pointsLost: res.pointsLost,
+      offenseTierAfter: res.offenseTierAfter,
+      multiplier: res.multiplier,
+      isSandbox: false,
+      atMs: Date.now(),
+    };
+    this.audio.playTrafficFineAlert();
+    this.setCouplingNotice(
+      `Semáforo vermelho! Multa ${formatEur(res.fineEur)} (${res.multiplier}×) · −${res.pointsLost} pts carta (${res.pointsAfter}/${MAX_DRIVER_POINTS})`,
+      'blocked',
+      5500,
+    );
   }
 
   // ==========================================
@@ -2735,6 +2970,10 @@ export class MainScene extends Phaser.Scene {
     const backwardX = -Math.sin(targetAngleRad);
     const backwardY = Math.cos(targetAngleRad);
     this.truck.setPosition(targetX, targetY, targetAngleRad);
+    this.truck.resetHazardState();
+    this.prevTruckFrontPos = null;
+    this.waterSubmergeTimerSec = 0;
+    this.prevWaterState = 'none';
     this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
     this.matter.body.setAngularVelocity(this.truck.body, 0);
     this.truck.vLong = 0;
@@ -3619,6 +3858,10 @@ export class MainScene extends Phaser.Scene {
     if (isActiveTarget) {
       this.truck.setPosition(slotPose.x, slotPose.y, slotPose.angle);
       this.truck.setElevation(0, 0, false);
+      this.truck.resetHazardState();
+      this.prevTruckFrontPos = null;
+      this.waterSubmergeTimerSec = 0;
+      this.prevWaterState = 'none';
       this.matter.body.setVelocity(this.truck.body, { x: 0, y: 0 });
       this.matter.body.setAngularVelocity(this.truck.body, 0);
       this.truck.vLong = 0;
@@ -3689,6 +3932,52 @@ export class MainScene extends Phaser.Scene {
         color: isSteam ? 0xe2e8f0 : this.truck.damage.engine <= 15 ? 0x334155 : 0x64748b,
         size: (isSteam ? 5 : 4) + Math.random() * 3,
       });
+    }
+
+    // Emit water splashes or soft-sand spray droplets around tires during active hazards
+    if (!this.isEditorMode && this.truck) {
+      const a = this.truck.body.angle;
+      const rearX = this.truck.body.position.x - Math.sin(a) * (this.truck.length * 0.25);
+      const rearY = this.truck.body.position.y + Math.cos(a) * (this.truck.length * 0.25);
+      if (this.truck.waterState !== 'none' && Math.abs(this.truck.vLong) > 8 && time - this.lastWaterParticleAt > 75) {
+        this.lastWaterParticleAt = time;
+        for (let i = 0; i < 3; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 25 + Math.random() * 55;
+          this.impactSparks.push({
+            x: this.truck.body.position.x + (Math.random() - 0.5) * this.truck.width,
+            y: this.truck.body.position.y + (Math.random() - 0.5) * this.truck.length * 0.6,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            life: 0,
+            maxLife: 0.35 + Math.random() * 0.2,
+            color: i === 0 ? 0xe0f2fe : 0x38bdf8,
+            size: 2.5 + Math.random() * 2.2,
+          });
+        }
+      } else if (
+        this.truck.hazardKind === 'soft_sand' &&
+        this.truck.sandSinkRatio > 0.14 &&
+        this.truck.isAccelerating &&
+        time - this.lastSandParticleAt > 70
+      ) {
+        this.lastSandParticleAt = time;
+        for (let i = 0; i < 3; i++) {
+          const spread = (Math.random() - 0.5) * 0.9;
+          const jetAng = a + Math.PI * 0.5 + spread;
+          const spd = 30 + Math.random() * 45;
+          this.impactSparks.push({
+            x: rearX + (Math.random() - 0.5) * this.truck.width * 0.8,
+            y: rearY + (Math.random() - 0.5) * 14,
+            vx: Math.sin(jetAng) * spd,
+            vy: -Math.cos(jetAng) * spd,
+            life: 0,
+            maxLife: 0.4 + Math.random() * 0.2,
+            color: i % 2 === 0 ? 0xe7c68c : 0xc29b61,
+            size: 2.4 + Math.random() * 2.4,
+          });
+        }
+      }
     }
 
     if (this.impactSparks.length === 0) {
@@ -4604,6 +4893,58 @@ export class MainScene extends Phaser.Scene {
       this.truck.setRoadGrip(effectiveGrip);
       this.truck.setEnvironmentSurface(effectiveRoadSurf, biome, effectiveTerrainMat);
 
+      // Water immersion & soft-sand terrain hazard classification (bridges, roads, paved docks & ferry decks exempt)
+      let onFerryDeck = false;
+      if (this.truck.layer === 0 && !this.activeFerryCrossing) {
+        for (const berth of this.world.ferryBerths) {
+          const dxF = tx - berth.x;
+          const dyF = ty - berth.y;
+          if (Math.abs(dxF) > berth.w && Math.abs(dyF) > berth.w) continue;
+          const rad = Phaser.Math.DegToRad(-berth.angleDeg);
+          const cosF = Math.cos(rad);
+          const sinF = Math.sin(rad);
+          const lx = dxF * cosF - dyF * sinF;
+          const ly = dxF * sinF + dyF * cosF;
+          if (Math.abs(lx) <= berth.w * 0.52 && Math.abs(ly) <= berth.h * 0.55) {
+            onFerryDeck = true;
+            break;
+          }
+        }
+      }
+      const coastMetric = this.world.terrain.coastMetric(tx, ty);
+      const isBeachCell = this.world.terrain.isBeach(tx, ty);
+      const shoreKind = this.world.terrain.shoreKindAt(tx, ty);
+      const terrainReg = this.world.terrain.regionAt(tx, ty, coastMetric);
+      const hazardKind = classifyTerrainHazard({
+        layer: this.truck.layer,
+        elevationZ: this.truck.elevationZ,
+        roadSurface: effectiveRoadSurf,
+        padGrip,
+        onFerryDeck,
+        activeFerryCrossing: Boolean(this.activeFerryCrossing),
+        paintedMaterial: paintedMat,
+        coastMetric,
+        isBeach: isBeachCell,
+        shoreKind,
+        biome,
+        region: terrainReg,
+      });
+      this.truck.setTerrainHazard(hazardKind);
+      if (this.truck.waterState !== this.prevWaterState) {
+        if (this.prevWaterState === 'none' && Math.abs(this.truck.vLong) > 10) {
+          this.audio.playWaterSplash(this.truck.waterState === 'submerged' ? 0.9 : 0.6);
+        }
+        this.prevWaterState = this.truck.waterState;
+      }
+      if (!this.isEditorMode && !this.activeFerryCrossing && this.truck.waterState === 'submerged') {
+        this.waterSubmergeTimerSec += dt;
+        if (this.waterSubmergeTimerSec >= WATER_SUBMERGE_TOW_SEC) {
+          this.recoverFromSandOrWaterHazard('water');
+        }
+      } else {
+        this.waterSubmergeTimerSec = Math.max(0, this.waterSubmergeTimerSec - dt * 2);
+      }
+
       // Mountain terrain elevation & longitudinal slope physics along truck heading
       const slope = this.world.terrain.slopeAt(tx, ty);
       const tAng = this.truck.body.angle;
@@ -4682,6 +5023,25 @@ export class MainScene extends Phaser.Scene {
         }
       }
       this.lastDistanceSamplePos = { x: curPosX, y: curPosY };
+
+      // Red-light stop-bar enforcement (2s grace window after turning red, ground-level only)
+      const currFront = computeTruckFrontProbe(curPosX, curPosY, this.truck.body.angle, this.truck.length);
+      if (this.prevTruckFrontPos) {
+        const redViolation = evaluateRedLightCrossings({
+          stopLines: this.world.objects.getTrafficStopLines(),
+          totalClockMs: this.world.objects.getTotalLightClockMs(),
+          prevFront: this.prevTruckFrontPos,
+          currFront,
+          truckAngleRad: this.truck.body.angle,
+          truckLayer: this.truck.layer,
+          speedKmh: this.truck.speedKmh,
+          finedKeys: this.finedSignalKeys,
+        });
+        if (redViolation) {
+          this.handleRedLightViolation(redViolation);
+        }
+      }
+      this.prevTruckFrontPos = currFront;
 
       // If the coupled trailer's tail is blocked by an obstacle, the tractor
       // cannot keep backing into it — clamp its push so the rig stops like a
@@ -5503,6 +5863,16 @@ export class MainScene extends Phaser.Scene {
         desertCoolingActive: Boolean(this.truck.upgrades.desertCooling),
         altitudeM: Math.round(this.truck.altitudeM),
         gradePercent: Math.round(this.truck.terrainGrade * 1000) / 10,
+        driverPoints: this.reputationSystem.getDriverLicenseRecord().driverPoints,
+        maxDriverPoints: MAX_DRIVER_POINTS,
+        trafficOffenseTier: this.reputationSystem.getDriverLicenseRecord().trafficOffenseTier,
+        lastTrafficFine:
+          this.lastTrafficFineEvent && Date.now() - this.lastTrafficFineEvent.atMs < 5500
+            ? this.lastTrafficFineEvent
+            : null,
+        waterState: this.truck.waterState,
+        sandSinkRatio: Math.round(this.truck.sandSinkRatio * 100) / 100,
+        isBoggedInSand: this.truck.isBoggedInSand,
         nearbySwapTruck: this.nearbySwapTruck,
         repairDiscountRate: this.nearbyRepairBay
           ? this.nearbyRepairBay.isBaseGarage
@@ -6426,6 +6796,10 @@ export class MainScene extends Phaser.Scene {
 
       this.truck.setPosition(pose.truckX, pose.truckY, pose.truckAngleRad);
       this.truck.setElevation(0, 0, false);
+      this.truck.resetHazardState();
+      this.prevTruckFrontPos = null;
+      this.waterSubmergeTimerSec = 0;
+      this.prevWaterState = 'none';
       if (this.trailer) {
         this.trailer.setPosition(pose.trailerX, pose.trailerY, pose.truckAngleRad);
         this.trailer.setElevation(0, 0, false);

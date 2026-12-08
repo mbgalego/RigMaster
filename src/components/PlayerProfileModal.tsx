@@ -9,6 +9,7 @@ import {
   MapPin,
   RotateCcw,
   Route,
+  ShieldAlert,
   Ship,
   TrendingDown,
   TrendingUp,
@@ -31,6 +32,11 @@ import {
 import { BaseSystem } from '../systems/BaseSystem';
 import { BASE_YARD_TIERS } from '../systems/BaseCatalog';
 import { formatEur } from '../systems/EconomyMath';
+import {
+  CLEAN_KM_FOR_POINT_RECOVERY,
+  MAX_DRIVER_POINTS,
+  TRAFFIC_OFFENSE_MULTIPLIERS,
+} from '../systems/TrafficEnforcementMath';
 import { SaveManager } from '../systems/SaveManager';
 import { TRUCK_CATALOG, TRUCK_LIST, type TruckType } from '../systems/TruckCatalog';
 
@@ -463,6 +469,62 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Driver License Points & Traffic Discipline */}
+          {(() => {
+            const driverPoints = stats.driverPoints ?? MAX_DRIVER_POINTS;
+            const offenseTier = stats.trafficOffenseTier ?? 0;
+            const mult = TRAFFIC_OFFENSE_MULTIPLIERS[offenseTier] ?? 1;
+            const pointsPct = Math.round((driverPoints / MAX_DRIVER_POINTS) * 100);
+            const kmLeft = Math.max(0, CLEAN_KM_FOR_POINT_RECOVERY - (stats.cleanDistanceAccumKm ?? 0));
+            return (
+              <div
+                data-testid="profile-license-points"
+                className="rounded-xl bg-slate-900/40 border border-slate-800 p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-mono uppercase tracking-wider font-bold text-slate-200 flex items-center gap-1.5">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                    Carta de Condução &amp; Pontuação
+                  </h3>
+                  <span
+                    className={`text-xs font-mono font-bold tabular-nums ${
+                      driverPoints <= 4
+                        ? 'text-rose-400'
+                        : driverPoints < MAX_DRIVER_POINTS
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
+                    {driverPoints}/{MAX_DRIVER_POINTS} pontos · Reincidência {mult}×
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                  <div
+                    className={`h-full transition-all ${
+                      driverPoints <= 4
+                        ? 'bg-rose-500'
+                        : driverPoints < MAX_DRIVER_POINTS
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${pointsPct}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 font-mono tabular-nums">
+                  <span>
+                    Semáforos vermelhos: <strong className="text-slate-200">{stats.redLightViolations ?? 0}</strong> · Coimas pagas:{' '}
+                    <strong className="text-rose-300">{formatEur(stats.totalTrafficFinesEur ?? 0)}</strong>
+                  </span>
+                  <span>
+                    {driverPoints < MAX_DRIVER_POINTS || offenseTier > 0
+                      ? `Recupera +1 pt em ${kmLeft.toFixed(1)} km ou numa entrega limpa`
+                      : 'Registo limpo — multiplicador base (1×)'}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Hub Reputation & Dominance Overview */}
           <div className="rounded-xl bg-slate-900/40 border border-slate-800 p-4 space-y-3">

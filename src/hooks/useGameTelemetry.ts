@@ -4,6 +4,8 @@ import { createCleanTruckDamage } from '../systems/DamageSystem';
 import { DEFAULT_TRUCK_UPGRADES } from '../systems/TruckCatalog';
 import { createCleanTruckWear } from '../systems/ReputationSystem';
 import { STARTING_CAREER_MONEY_EUR } from '../systems/EconomyMath';
+import { shouldShowWindGustWarning } from '../systems/WeatherSystem';
+import { MAX_DRIVER_POINTS } from '../systems/TrafficEnforcementMath';
 
 export type GameTelemetry = MainScene['telemetry'];
 
@@ -103,6 +105,13 @@ export function createInitialTelemetry(): GameTelemetry {
     desertCoolingActive: false,
     altitudeM: 0,
     gradePercent: 0,
+    driverPoints: MAX_DRIVER_POINTS,
+    maxDriverPoints: MAX_DRIVER_POINTS,
+    trafficOffenseTier: 0,
+    lastTrafficFine: null,
+    waterState: 'none',
+    sandSinkRatio: 0,
+    isBoggedInSand: false,
     nearbySwapTruck: null,
     repairDiscountRate: 0,
     fuelDiscountRate: 0,
@@ -165,6 +174,7 @@ export function cloneTelemetrySnapshot(t: GameTelemetry): GameTelemetry {
     missionNavTarget: t.missionNavTarget ? { ...t.missionNavTarget } : null,
     examNavTarget: t.examNavTarget ? { ...t.examNavTarget, dockPos: { ...t.examNavTarget.dockPos } } : null,
     gps: t.gps ? { ...t.gps } : null,
+    lastTrafficFine: t.lastTrafficFine ? { ...t.lastTrafficFine } : null,
     coupling: { ...t.coupling },
   };
 }
@@ -217,6 +227,7 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     Math.round(prev.fogDensity * 10) !== Math.round(next.fogDensity * 10) ||
     Math.round(prev.windGustIntensity * 20) !== Math.round(next.windGustIntensity * 20) ||
     Math.round(prev.windSpeedKmh / 2) !== Math.round(next.windSpeedKmh / 2) ||
+    shouldShowWindGustWarning(prev.windSpeedKmh) !== shouldShowWindGustWarning(next.windSpeedKmh) ||
     Math.round(prev.windDirDeg / 4) !== Math.round(next.windDirDeg / 4) ||
     Math.round(prev.currentGForce * 100) !== Math.round(next.currentGForce * 100) ||
     Math.round(prev.peakGForce * 100) !== Math.round(next.peakGForce * 100) ||
@@ -245,6 +256,12 @@ export function hasTelemetryChanged(prev: GameTelemetry | null, next: GameTeleme
     prev.desertCoolingActive !== next.desertCoolingActive ||
     Math.round(prev.altitudeM / 5) !== Math.round(next.altitudeM / 5) ||
     Math.round(prev.gradePercent) !== Math.round(next.gradePercent) ||
+    prev.driverPoints !== next.driverPoints ||
+    prev.trafficOffenseTier !== next.trafficOffenseTier ||
+    (prev.lastTrafficFine?.seq ?? 0) !== (next.lastTrafficFine?.seq ?? 0) ||
+    prev.waterState !== next.waterState ||
+    Math.round(prev.sandSinkRatio * 20) !== Math.round(next.sandSinkRatio * 20) ||
+    prev.isBoggedInSand !== next.isBoggedInSand ||
     prev.repairDiscountRate !== next.repairDiscountRate ||
     prev.fuelDiscountRate !== next.fuelDiscountRate ||
     prev.currentHubId !== next.currentHubId ||

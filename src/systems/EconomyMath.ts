@@ -63,6 +63,7 @@ export interface MissionPayoutBreakdown {
   grossBaseEur: number;
   afterRatingEur: number;
   hubBonusEur: number;
+  cleanBonusForfeitedEur: number;
   cargoPenaltyEur: number;
   collisionPenaltyEur: number;
   netPayoutEur: number;
@@ -330,6 +331,7 @@ export function computeMissionPayoutEur(params: {
   minCargoHealth?: number;
   collisions?: number;
   hubBonusMult?: number;
+  trafficViolations?: number;
 }): MissionPayoutBreakdown {
   const distKm = Math.max(0.5, params.distancePx / 1000);
   const grossBaseEur = Math.round(
@@ -338,7 +340,10 @@ export function computeMissionPayoutEur(params: {
   const ratingMult = RATING_PAYOUT_MULTIPLIERS[params.rating] ?? 1.0;
   const afterRatingEur = Math.round(grossBaseEur * ratingMult);
   const bonusMult = Math.max(1.0, params.hubBonusMult ?? 1.0);
-  const hubBonusEur = bonusMult > 1.0 ? Math.round(afterRatingEur * (bonusMult - 1.0)) : 0;
+  const rawHubBonusEur = bonusMult > 1.0 ? Math.round(afterRatingEur * (bonusMult - 1.0)) : 0;
+  const hasTrafficViolations = Math.max(0, Math.floor(params.trafficViolations ?? 0)) > 0;
+  const hubBonusEur = hasTrafficViolations ? 0 : rawHubBonusEur;
+  const cleanBonusForfeitedEur = hasTrafficViolations ? rawHubBonusEur : 0;
 
   const cargoHealth = Math.max(0, Math.min(100, params.minCargoHealth ?? 100));
   const cargoDamageRatio = (100 - cargoHealth) / 100;
@@ -360,6 +365,7 @@ export function computeMissionPayoutEur(params: {
     grossBaseEur,
     afterRatingEur,
     hubBonusEur,
+    cleanBonusForfeitedEur,
     cargoPenaltyEur,
     collisionPenaltyEur,
     netPayoutEur,

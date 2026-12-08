@@ -97,6 +97,14 @@ export function computeWindGustIntensity(input: WindGustSampleInput): number {
   return Math.round(clamp01(basePotential * gustEnvelope) * 1000) / 1000;
 }
 
+/** Minimum wind gust speed (km/h) strictly above which the HUD wind warning is shown. */
+export const WIND_GUST_WARNING_MIN_KMH = 70;
+
+/** Returns true only when wind gusts exceed 70 km/h. */
+export function shouldShowWindGustWarning(windSpeedKmh: number): boolean {
+  return windSpeedKmh > WIND_GUST_WARNING_MIN_KMH;
+}
+
 /**
  * Named aerodynamic crosswind physics parameters shared by `computeCrosswindSailFactor`
  * and `computeCrosswindLateralImpulse`.

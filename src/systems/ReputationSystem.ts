@@ -23,6 +23,12 @@ import {
 } from './EconomyMath';
 import { SAVE_KEYS } from './SaveManager';
 import { BaseSystem } from './BaseSystem';
+import {
+  CLEAN_KM_FOR_POINT_RECOVERY,
+  MAX_DRIVER_POINTS,
+  MAX_TRAFFIC_OFFENSE_TIER,
+  computeProgressiveTrafficFine,
+} from './TrafficEnforcementMath';
 
 export type GameMode = 'career' | 'sandbox';
 export type MissionRating = 'S' | 'A' | 'B' | 'C';
@@ -38,6 +44,34 @@ export interface CareerStats {
   totalMissionBonusEur: number;
   totalPenaltiesEur: number;
   expensesByCategory: Record<ExpenseCategory, number>;
+  driverPoints: number;
+  trafficOffenseTier: number;
+  redLightViolations: number;
+  totalTrafficFinesEur: number;
+  cleanDistanceAccumKm: number;
+}
+
+export interface DriverLicenseRecord {
+  driverPoints: number;
+  maxDriverPoints: number;
+  trafficOffenseTier: number;
+  maxOffenseTier: number;
+  redLightViolations: number;
+  totalTrafficFinesEur: number;
+  cleanDistanceAccumKm: number;
+  kmToNextRecovery: number;
+}
+
+export interface RedLightPenaltyResult {
+  appliedCareerPenalty: boolean;
+  fineEur: number;
+  paidEur: number;
+  pointsLost: number;
+  pointsAfter: number;
+  offenseTierUsed: number;
+  offenseTierAfter: number;
+  multiplier: number;
+  balanceAfterEur: number;
 }
 
 export interface DriverRankInfo {
@@ -59,6 +93,11 @@ export function createInitialCareerStats(): CareerStats {
     totalMissionBonusEur: 0,
     totalPenaltiesEur: 0,
     expensesByCategory: { fuel: 0, repair: 0, upgrade: 0, truck: 0, base: 0, ferry: 0, other: 0 },
+    driverPoints: MAX_DRIVER_POINTS,
+    trafficOffenseTier: 0,
+    redLightViolations: 0,
+    totalTrafficFinesEur: 0,
+    cleanDistanceAccumKm: 0,
   };
 }
 
@@ -520,12 +559,110 @@ export class ReputationSystem {
     return true;
   }
 
+  public getDriverLicenseRecord(): DriverLicenseRecord {
+    const pts = Math.max(0, Math.min(MAX_DRIVER_POINTS, Math.round(this.careerStats.driverPoints)));
+    const tier = Math.max(0, Math.min(MAX_TRAFFIC_OFFENSE_TIER, Math.round(this.careerStats.trafficOffenseTier)));
+    const needsRecovery = pts < MAX_DRIVER_POINTS || tier > 0;
+    const accum = needsRecovery ? Math.max(0, this.careerStats.cleanDistanceAccumKm) : 0;
+    const kmToNextRecovery = needsRecovery
+      ? Math.max(0, Math.round((CLEAN_KM_FOR_POINT_RECOVERY - accum) * 10) / 10)
+      : 0;
+    return {
+      driverPoints: this.gameMode === 'sandbox' ? MAX_DRIVER_POINTS : pts,
+      maxDriverPoints: MAX_DRIVER_POINTS,
+      trafficOffenseTier: this.gameMode === 'sandbox' ? 0 : tier,
+      maxOffenseTier: MAX_TRAFFIC_OFFENSE_TIER,
+      redLightViolations: this.careerStats.redLightViolations,
+      totalTrafficFinesEur: this.careerStats.totalTrafficFinesEur,
+      cleanDistanceAccumKm: Math.round(accum * 100) / 100,
+      kmToNextRecovery,
+    };
+  }
+
+  /**
+   * Records a red-light infraction:
+   * - Sandbox: non-penalizing educational preview (zero Career money/point impact).
+   * - Career: progressive fine (1× -> 1.5× -> 2.25× -> 3×), deducts -2 driver points (0..12, no ban),
+   *   resets clean-km recovery progress, and updates persistent records.
+   */
+  public recordRedLightViolation(): RedLightPenaltyResult {
+    const fineEval = computeProgressiveTrafficFine(
+      this.gameMode === 'sandbox' ? 0 : this.careerStats.trafficOffenseTier,
+    );
+    if (this.gameMode === 'sandbox') {
+      return {
+        appliedCareerPenalty: false,
+        fineEur: fineEval.fineEur,
+        paidEur: 0,
+        pointsLost: 0,
+        pointsAfter: MAX_DRIVER_POINTS,
+        offenseTierUsed: 0,
+        offenseTierAfter: 0,
+        multiplier: fineEval.multiplier,
+        balanceAfterEur: this.getMoney(),
+      };
+    }
+
+    const paidEur = Math.min(this.careerMoneyEur, fineEval.fineEur);
+    this.careerMoneyEur -= paidEur;
+    this.careerTotalSpentEur += paidEur;
+    this.careerStats.expensesByCategory.other =
+      (this.careerStats.expensesByCategory.other ?? 0) + paidEur;
+    this.careerStats.totalPenaltiesEur += fineEval.fineEur;
+    this.careerStats.totalTrafficFinesEur += fineEval.fineEur;
+    this.careerStats.redLightViolations += 1;
+    this.careerStats.driverPoints = Math.max(
+      0,
+      this.careerStats.driverPoints - fineEval.pointsLost,
+    );
+    this.careerStats.trafficOffenseTier = fineEval.nextTier;
+    this.careerStats.cleanDistanceAccumKm = 0;
+
+    this.saveToStorage();
+    this.notify();
+
+    return {
+      appliedCareerPenalty: true,
+      fineEur: fineEval.fineEur,
+      paidEur,
+      pointsLost: fineEval.pointsLost,
+      pointsAfter: this.careerStats.driverPoints,
+      offenseTierUsed: fineEval.tierUsed,
+      offenseTierAfter: fineEval.nextTier,
+      multiplier: fineEval.multiplier,
+      balanceAfterEur: this.careerMoneyEur,
+    };
+  }
+
+  /**
+   * Deducts an emergency hazard tow fee (water submersion or bogged sand) capped at available balance
+   * so the player can never become soft-locked underwater/bogged with insufficient funds.
+   */
+  public applyEmergencyTowFee(feeEur: number): { paidEur: number; balanceAfterEur: number } {
+    const target = Math.max(0, Math.round(feeEur));
+    if (this.gameMode === 'sandbox' || target <= 0) {
+      return { paidEur: 0, balanceAfterEur: this.getMoney() };
+    }
+    const paidEur = Math.min(this.careerMoneyEur, target);
+    if (paidEur > 0) {
+      this.careerMoneyEur -= paidEur;
+      this.careerTotalSpentEur += paidEur;
+      this.careerStats.expensesByCategory.other =
+        (this.careerStats.expensesByCategory.other ?? 0) + paidEur;
+      this.careerStats.totalPenaltiesEur += paidEur;
+      this.saveToStorage();
+      this.notify();
+    }
+    return { paidEur, balanceAfterEur: this.careerMoneyEur };
+  }
+
   public recordMissionCompleted(input: {
     rating: MissionRating;
     bonusEur?: number;
     penaltiesEur?: number;
     minCargoHealth?: number;
     collisions?: number;
+    trafficViolations?: number;
   }): void {
     if (this.gameMode === 'sandbox') return;
     this.careerStats.missionsCompleted += 1;
@@ -534,9 +671,30 @@ export class ReputationSystem {
     if (
       input.rating === 'S' &&
       (input.collisions ?? 0) === 0 &&
+      (input.trafficViolations ?? 0) === 0 &&
       (input.minCargoHealth ?? 100) >= 98
     ) {
       this.careerStats.perfectDeliveries += 1;
+    }
+    if ((input.trafficViolations ?? 0) === 0) {
+      if (this.careerStats.driverPoints < MAX_DRIVER_POINTS) {
+        this.careerStats.driverPoints = Math.min(
+          MAX_DRIVER_POINTS,
+          this.careerStats.driverPoints + 1,
+        );
+      }
+      if (this.careerStats.trafficOffenseTier > 0) {
+        this.careerStats.trafficOffenseTier = Math.max(
+          0,
+          this.careerStats.trafficOffenseTier - 1,
+        );
+      }
+      if (
+        this.careerStats.driverPoints >= MAX_DRIVER_POINTS &&
+        this.careerStats.trafficOffenseTier <= 0
+      ) {
+        this.careerStats.cleanDistanceAccumKm = 0;
+      }
     }
     this.careerStats.totalMissionBonusEur += Math.max(0, Math.round(input.bonusEur ?? 0));
     this.careerStats.totalPenaltiesEur += Math.max(0, Math.round(input.penaltiesEur ?? 0));
@@ -547,8 +705,37 @@ export class ReputationSystem {
   public addDrivenDistanceKm(deltaKm: number): void {
     if (this.gameMode === 'sandbox' || !Number.isFinite(deltaKm) || deltaKm <= 0) return;
     this.careerStats.totalDistanceKm += deltaKm;
+    let recovered = false;
+    if (
+      this.careerStats.driverPoints < MAX_DRIVER_POINTS ||
+      this.careerStats.trafficOffenseTier > 0
+    ) {
+      this.careerStats.cleanDistanceAccumKm += deltaKm;
+      while (
+        this.careerStats.cleanDistanceAccumKm >= CLEAN_KM_FOR_POINT_RECOVERY &&
+        (this.careerStats.driverPoints < MAX_DRIVER_POINTS ||
+          this.careerStats.trafficOffenseTier > 0)
+      ) {
+        this.careerStats.cleanDistanceAccumKm -= CLEAN_KM_FOR_POINT_RECOVERY;
+        this.careerStats.driverPoints = Math.min(
+          MAX_DRIVER_POINTS,
+          this.careerStats.driverPoints + 1,
+        );
+        this.careerStats.trafficOffenseTier = Math.max(
+          0,
+          this.careerStats.trafficOffenseTier - 1,
+        );
+        recovered = true;
+      }
+      if (
+        this.careerStats.driverPoints >= MAX_DRIVER_POINTS &&
+        this.careerStats.trafficOffenseTier <= 0
+      ) {
+        this.careerStats.cleanDistanceAccumKm = 0;
+      }
+    }
     this.unsavedDistanceKmAccum += deltaKm;
-    if (this.unsavedDistanceKmAccum >= 1.5) {
+    if (recovered || this.unsavedDistanceKmAccum >= 1.5) {
       this.unsavedDistanceKmAccum = 0;
       safeSetStorage(STORAGE_KEYS.playerStats, JSON.stringify(this.careerStats));
       this.notify();
@@ -1493,6 +1680,24 @@ export class ReputationSystem {
               const v = Number(parsed.expensesByCategory[cat]);
               if (Number.isFinite(v) && v >= 0) base.expensesByCategory[cat] = Math.round(v);
             }
+          }
+          if (typeof parsed.driverPoints === 'number' && Number.isFinite(parsed.driverPoints)) {
+            base.driverPoints = Math.max(0, Math.min(MAX_DRIVER_POINTS, Math.round(parsed.driverPoints)));
+          }
+          if (typeof parsed.trafficOffenseTier === 'number' && Number.isFinite(parsed.trafficOffenseTier)) {
+            base.trafficOffenseTier = Math.max(
+              0,
+              Math.min(MAX_TRAFFIC_OFFENSE_TIER, Math.round(parsed.trafficOffenseTier)),
+            );
+          }
+          if (typeof parsed.redLightViolations === 'number' && Number.isFinite(parsed.redLightViolations)) {
+            base.redLightViolations = Math.max(0, Math.round(parsed.redLightViolations));
+          }
+          if (typeof parsed.totalTrafficFinesEur === 'number' && Number.isFinite(parsed.totalTrafficFinesEur)) {
+            base.totalTrafficFinesEur = Math.max(0, Math.round(parsed.totalTrafficFinesEur));
+          }
+          if (typeof parsed.cleanDistanceAccumKm === 'number' && Number.isFinite(parsed.cleanDistanceAccumKm)) {
+            base.cleanDistanceAccumKm = Math.max(0, parsed.cleanDistanceAccumKm);
           }
           this.careerStats = base;
         }

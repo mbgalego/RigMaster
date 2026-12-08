@@ -48,10 +48,12 @@ import {
 } from '../src/systems/DamageSystem';
 import {
   CROSSWIND_PHYSICS_CONFIG,
+  WIND_GUST_WARNING_MIN_KMH,
   WeatherSystem,
   computeWindGustIntensity,
   computeCrosswindSailFactor,
   computeCrosswindLateralImpulse,
+  shouldShowWindGustWarning,
 } from '../src/systems/WeatherSystem';
 import { TimeOfDaySystem } from '../src/systems/TimeOfDaySystem';
 import {
@@ -232,6 +234,28 @@ import {
   snapDimensionToGrid,
   snapPointToGrid,
 } from '../src/world/EditorGridMath';
+import {
+  BASE_RED_LIGHT_FINE_EUR,
+  CLEAN_KM_FOR_POINT_RECOVERY,
+  MAX_DRIVER_POINTS,
+  RED_LIGHT_GRACE_MS,
+  TL_FULL_CYCLE_MS,
+  TL_GREEN_MS,
+  TL_RED_START_OFFSET_MS,
+  computeProgressiveTrafficFine,
+  computeTruckFrontProbe,
+  evaluateRedLightCrossings,
+  evaluateTrafficSignalTiming,
+  resolveTrafficLightStopLine,
+} from '../src/systems/TrafficEnforcementMath';
+import {
+  SAND_BOG_THRESHOLD,
+  WATER_DEEP_BELOW,
+  WATER_SHALLOW_BELOW,
+  classifyTerrainHazard,
+  computeHazardPhysicsEffects,
+  stepSandSinkRatio,
+} from '../src/world/TerrainHazardMath';
 import fs from 'fs';
 
 let failures = 0;
@@ -2640,6 +2664,20 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       boxTrailerImpulse < bitremImpulse &&
       bitremImpulse <= 20 * 0.016,
     `calm=${calmGust}, desertPeak=${desertStormGustPeak.toFixed(2)}, serraPeak=${serraRidgeGustPeak.toFixed(2)}, solo=${soloTractorImpulse}, rigid=${rigidImpulse.toFixed(4)}, flat=${flatbedImpulse.toFixed(4)}, box=${boxTrailerImpulse.toFixed(4)}, bitrem=${bitremImpulse.toFixed(4)}`,
+  );
+
+  const hudSrcForWind = fs.readFileSync('src/components/GameHUD.tsx', 'utf8');
+  check(
+    'WeatherSystem & GameHUD: wind gust warning shows strictly above 70 km/h',
+    WIND_GUST_WARNING_MIN_KMH === 70 &&
+      !shouldShowWindGustWarning(0) &&
+      !shouldShowWindGustWarning(65) &&
+      !shouldShowWindGustWarning(70) &&
+      shouldShowWindGustWarning(71) &&
+      shouldShowWindGustWarning(95) &&
+      hudSrcForWind.includes('shouldShowWindGustWarning(telemetry.windSpeedKmh)') &&
+      !hudSrcForWind.includes('telemetry.windGustIntensity >= 0.32'),
+    `minKmh=${WIND_GUST_WARNING_MIN_KMH}, w70=${shouldShowWindGustWarning(70)}, w71=${shouldShowWindGustWarning(71)}`,
   );
   // Ro-Ro Ferry System: boarding alignment, bitrem deck bounds, fares, disembark pose & rigworld v15 integrity
   {
@@ -5397,6 +5435,456 @@ async function runAsyncRegressionTests(): Promise<void> {
       !touchChainsSrc.includes('≤10') &&
       hudSrc.includes('telemetry.snowChainsMounted'),
     'touchChains contract verified',
+  );
+}
+
+// ============================================================================
+// 36. Red-Light Enforcement (>2s grace), Progressive Fines, Points & Mission/Exam Penalties
+// ============================================================================
+{
+  // Signal timing phases and >2000ms grace period
+  const sigGreen = evaluateTrafficSignalTiming(TL_GREEN_MS - 100, 0);
+  const sigYellow = evaluateTrafficSignalTiming(TL_GREEN_MS + 500, 0);
+  const sigRedGrace = evaluateTrafficSignalTiming(TL_RED_START_OFFSET_MS + RED_LIGHT_GRACE_MS, 0); // exactly 2000ms -> NOT punishable
+  const sigRedPunish = evaluateTrafficSignalTiming(TL_RED_START_OFFSET_MS + RED_LIGHT_GRACE_MS + 10, 0); // 2010ms -> punishable
+  const sigWrap = evaluateTrafficSignalTiming(TL_FULL_CYCLE_MS + TL_RED_START_OFFSET_MS + 2500, 0);
+
+  check(
+    'TrafficEnforcementMath: respects green/amber/2000ms red grace window and increments cycleEpoch across wrap',
+    sigGreen.green &&
+      !sigGreen.isPunishableRed &&
+      sigYellow.amber &&
+      !sigYellow.isPunishableRed &&
+      sigRedGrace.red &&
+      sigRedGrace.redElapsedMs === 2000 &&
+      !sigRedGrace.isPunishableRed &&
+      sigRedPunish.red &&
+      sigRedPunish.isPunishableRed &&
+      sigRedPunish.cycleEpoch === 0 &&
+      sigWrap.isPunishableRed &&
+      sigWrap.cycleEpoch === 1,
+    `graceElapsed=${sigRedGrace.redElapsedMs}(punish=${sigRedGrace.isPunishableRed}), punishElapsed=${sigRedPunish.redElapsedMs}(epoch=${sigRedPunish.cycleEpoch}->${sigWrap.cycleEpoch})`,
+  );
+
+  // Stop-bar geometry & crossing detection (Heading North = angle 0 -> fx=0, fy=-1)
+  const northStopLine = resolveTrafficLightStopLine({
+    id: 'tl_test_n',
+    x: 1000,
+    y: 1000,
+    params: {
+      group: 0,
+      approachAngle: -Math.PI / 2, // cosA ~ 0, sinA = -1 (heading North)
+      roadWidth: 128,
+      shoulderMargin: 28,
+      stopLineOffset: 32,
+      stopLineWidth: 56,
+    },
+  });
+  const sl = northStopLine!;
+  const punishClock = TL_RED_START_OFFSET_MS + 2400;
+  const graceClock = TL_RED_START_OFFSET_MS + 1500;
+  const finedKeys = new Set<string>();
+
+  const crossGrace = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: graceClock,
+    prevFront: { x: sl.cx, y: sl.cy + 10 },
+    currFront: { x: sl.cx, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 0,
+    speedKmh: 45,
+    finedKeys,
+  });
+
+  const crossBridge = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: punishClock,
+    prevFront: { x: sl.cx, y: sl.cy + 10 },
+    currFront: { x: sl.cx, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 1, // viaduct overpass
+    speedKmh: 45,
+    finedKeys,
+  });
+
+  const crossOpposingLane = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: punishClock,
+    prevFront: { x: sl.cx - 72, y: sl.cy + 10 },
+    currFront: { x: sl.cx - 72, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 0,
+    speedKmh: 45,
+    finedKeys,
+  });
+
+  const crossReverseOrSlow = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: punishClock,
+    prevFront: { x: sl.cx, y: sl.cy + 10 },
+    currFront: { x: sl.cx, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 0,
+    speedKmh: 4,
+    finedKeys,
+  });
+
+  const crossTeleport = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: punishClock,
+    prevFront: { x: sl.cx, y: sl.cy + 200 },
+    currFront: { x: sl.cx, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 0,
+    speedKmh: 50,
+    finedKeys,
+  });
+
+  const crossValid = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: punishClock,
+    prevFront: { x: sl.cx, y: sl.cy + 10 },
+    currFront: { x: sl.cx, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 0,
+    speedKmh: 48,
+    finedKeys,
+  });
+  if (crossValid) finedKeys.add(crossValid.violationKey);
+
+  const crossDuplicateSameCycle = evaluateRedLightCrossings({
+    stopLines: [sl],
+    totalClockMs: punishClock + 200,
+    prevFront: { x: sl.cx, y: sl.cy + 10 },
+    currFront: { x: sl.cx, y: sl.cy - 10 },
+    truckAngleRad: 0,
+    truckLayer: 0,
+    speedKmh: 48,
+    finedKeys,
+  });
+
+  const frontProbe = computeTruckFrontProbe(100, 200, 0, 80);
+
+  check(
+    'TrafficEnforcementMath: triggers once per cycle past >2s red and ignores grace window, viaducts, opposing lanes, slow creeps, teleports & duplicates',
+    sl !== null &&
+      crossGrace === null &&
+      crossBridge === null &&
+      crossOpposingLane === null &&
+      crossReverseOrSlow === null &&
+      crossTeleport === null &&
+      crossValid !== null &&
+      crossValid.lightId === 'tl_test_n' &&
+      crossDuplicateSameCycle === null &&
+      frontProbe.x === 100 &&
+      frontProbe.y < 200,
+    `valid=${Boolean(crossValid)}, dup=${Boolean(crossDuplicateSameCycle)}, probeY=${frontProbe.y.toFixed(1)}`,
+  );
+
+  // Progressive escalation, 0-point floor (no driving ban), 5km recovery, mission & exam consequences
+  const f0 = computeProgressiveTrafficFine(0);
+  const f1 = computeProgressiveTrafficFine(1);
+  const f2 = computeProgressiveTrafficFine(2);
+  const f3 = computeProgressiveTrafficFine(3);
+  const f4 = computeProgressiveTrafficFine(9); // capped at tier 3 (3.0x)
+
+  const rep = ReputationSystem.getInstance();
+  rep.resetCareerProgress();
+  rep.setGameMode('career');
+  rep.setCareerMoneyForTests(10000);
+
+  const p1 = rep.recordRedLightViolation();
+  const p2 = rep.recordRedLightViolation();
+  const p3 = rep.recordRedLightViolation();
+  const p4 = rep.recordRedLightViolation();
+  const p5 = rep.recordRedLightViolation();
+  const p6 = rep.recordRedLightViolation();
+  const p7 = rep.recordRedLightViolation(); // 12 - 7*2 => floors cleanly at 0 without driving ban
+  const recAfter7 = rep.getDriverLicenseRecord();
+
+  // Recover +1 point & -1 tier after driving CLEAN_KM_FOR_POINT_RECOVERY (5.0 km)
+  rep.addDrivenDistanceKm(CLEAN_KM_FOR_POINT_RECOVERY);
+  const recAfter5km = rep.getDriverLicenseRecord();
+
+  // Mission rank cap & forfeited dominated-HUB clean bonus
+  const mSys = MissionSystem.getInstance();
+  const cleanPayout = computeMissionPayoutEur({
+    baseReputation: 400,
+    distancePx: 5000,
+    riskMultiplier: 1.0,
+    rating: 'S',
+    minCargoHealth: 100,
+    collisions: 0,
+    hubBonusMult: 1.15,
+    trafficViolations: 0,
+  });
+  const dirtyPayout = computeMissionPayoutEur({
+    baseReputation: 400,
+    distancePx: 5000,
+    riskMultiplier: 1.0,
+    rating: 'A',
+    minCargoHealth: 100,
+    collisions: 0,
+    hubBonusMult: 1.15,
+    trafficViolations: 1,
+  });
+  const rank1Violation = mSys.calculateRating({
+    elapsedSec: 100,
+    targetTimeSec: 200,
+    collisions: 0,
+    minCargoHealth: 100,
+    alignmentDeg: 1.0,
+    dockDurationSec: 20,
+    peakGForce: 0.2,
+    repairedDuringMission: false,
+    hadJackknife: false,
+    dirtDistancePx: 0,
+    isNightMission: false,
+    trafficViolations: 1,
+  });
+  const rank3Violations = mSys.calculateRating({
+    elapsedSec: 100,
+    targetTimeSec: 200,
+    collisions: 0,
+    minCargoHealth: 100,
+    alignmentDeg: 1.0,
+    dockDurationSec: 20,
+    peakGForce: 0.2,
+    repairedDuringMission: false,
+    hadJackknife: false,
+    dirtDistancePx: 0,
+    isNightMission: false,
+    trafficViolations: 3,
+  });
+
+  // Active driving exam immediately fails on red-light violation
+  const lic = LicenseSystem.getInstance();
+  lic.startExam('CE', { force: true });
+  lic.recordTrafficViolation();
+  const examAfterViolation = lic.getActiveExam();
+  lic.cancelExam();
+
+  check(
+    'Reputation / Mission / License: progressive fines (400->600->900->1200 €), 0-point floor, 5km recovery, mission cap/bonus loss & instant exam fail',
+    f0.fineEur === BASE_RED_LIGHT_FINE_EUR &&
+      f1.fineEur === 600 &&
+      f2.fineEur === 900 &&
+      f3.fineEur === 1200 &&
+      f4.fineEur === 1200 &&
+      p1.fineEur === 400 &&
+      p2.fineEur === 600 &&
+      p3.fineEur === 900 &&
+      p4.fineEur === 1200 &&
+      p5.fineEur === 1200 &&
+      p6.pointsAfter === 0 &&
+      p7.pointsAfter === 0 &&
+      recAfter7.driverPoints === 0 &&
+      recAfter7.trafficOffenseTier === 3 &&
+      recAfter5km.driverPoints === 1 &&
+      recAfter5km.trafficOffenseTier === 2 &&
+      cleanPayout.hubBonusEur > 0 &&
+      cleanPayout.cleanBonusForfeitedEur === 0 &&
+      dirtyPayout.hubBonusEur === 0 &&
+      dirtyPayout.cleanBonusForfeitedEur > 0 &&
+      rank1Violation === 'A' &&
+      rank3Violations === 'B' &&
+      examAfterViolation.isFailed &&
+      !examAfterViolation.active,
+    `fines=${p1.fineEur}/${p2.fineEur}/${p3.fineEur}/${p4.fineEur}, pts=${recAfter7.driverPoints}->${recAfter5km.driverPoints}, rank1=${rank1Violation}, rank3=${rank3Violations}, examFailed=${examAfterViolation.isFailed}`,
+  );
+  rep.resetCareerProgress();
+}
+
+// ============================================================================
+// 37. Terrain Hazards: Water Margins/Submersion & Tire-Dependent Soft Sand
+// ============================================================================
+{
+  const baseSolidInput = {
+    layer: 0 as const,
+    elevationZ: 0,
+    roadSurface: 'offroad' as const,
+    padGrip: 0,
+    onFerryDeck: false,
+    activeFerryCrossing: false,
+    paintedMaterial: null,
+    coastMetric: 200,
+    isBeach: false,
+    shoreKind: 'rock' as const,
+    biome: 'temperate' as const,
+    region: 1,
+  };
+
+  // Bridges, ramps, roads (including desert_sand), docks/pads, and ferry decks stay solid even over deep water metric
+  const onBridgeOverWater = classifyTerrainHazard({
+    ...baseSolidInput,
+    layer: 1,
+    elevationZ: 1,
+    coastMetric: 2,
+  });
+  const onFerryOverWater = classifyTerrainHazard({
+    ...baseSolidInput,
+    onFerryDeck: true,
+    coastMetric: 1,
+  });
+  const onDesertSandRoad = classifyTerrainHazard({
+    ...baseSolidInput,
+    roadSurface: 'desert_sand',
+    biome: 'desert',
+    region: 14,
+  });
+  const onPavedPad = classifyTerrainHazard({
+    ...baseSolidInput,
+    padGrip: 0.96,
+    isBeach: true,
+    shoreKind: 'sand',
+  });
+
+  // Water shallow & deep thresholds
+  const shallowWater = classifyTerrainHazard({
+    ...baseSolidInput,
+    coastMetric: WATER_SHALLOW_BELOW - 5,
+  });
+  const deepWater = classifyTerrainHazard({
+    ...baseSolidInput,
+    coastMetric: WATER_DEEP_BELOW - 2,
+  });
+  const paintedShallow = classifyTerrainHazard({
+    ...baseSolidInput,
+    paintedMaterial: 'water_shallow',
+  });
+  const paintedDeep = classifyTerrainHazard({
+    ...baseSolidInput,
+    paintedMaterial: 'water',
+  });
+
+  // Soft sand vs firm biomes/rocky coasts
+  const sandyBeach = classifyTerrainHazard({
+    ...baseSolidInput,
+    isBeach: true,
+    shoreKind: 'sand',
+  });
+  const rockyCoast = classifyTerrainHazard({
+    ...baseSolidInput,
+    isBeach: true,
+    shoreKind: 'rock',
+  });
+  const desertDunes = classifyTerrainHazard({
+    ...baseSolidInput,
+    biome: 'desert',
+    region: 14,
+  });
+  const desertOasis = classifyTerrainHazard({
+    ...baseSolidInput,
+    biome: 'desert',
+    region: 16,
+  });
+  const desertMesa = classifyTerrainHazard({
+    ...baseSolidInput,
+    biome: 'desert',
+    region: 15,
+  });
+
+  check(
+    'TerrainHazardMath: protects bridges/roads/docks/ferries and accurately classifies water & soft sand',
+    onBridgeOverWater === 'solid' &&
+      onFerryOverWater === 'solid' &&
+      onDesertSandRoad === 'solid' &&
+      onPavedPad === 'solid' &&
+      shallowWater === 'water_shallow' &&
+      deepWater === 'water_deep' &&
+      paintedShallow === 'water_shallow' &&
+      paintedDeep === 'water_deep' &&
+      sandyBeach === 'soft_sand' &&
+      rockyCoast === 'solid' &&
+      desertDunes === 'soft_sand' &&
+      desertOasis === 'solid' &&
+      desertMesa === 'solid',
+    `bridge=${onBridgeOverWater}, road=${onDesertSandRoad}, shallow=${shallowWater}, deep=${deepWater}, beach=${sandyBeach}, rock=${rockyCoast}, dunes=${desertDunes}, oasis=${desertOasis}`,
+  );
+
+  // Tire-dependent soft-sand sink & bogging behavior
+  let highwaySink = 0;
+  let allTerrainSink = 0;
+  let mudSink = 0;
+  const highwaySandGrip = computeEffectiveTruckStats('iveco_daily_4x2', { ...DEFAULT_TRUCK_UPGRADES, tires: 'highway' }).sandGrip;
+  const allTerrainSandGrip = computeEffectiveTruckStats('iveco_daily_4x2', { ...DEFAULT_TRUCK_UPGRADES, tires: 'all_terrain' }).sandGrip;
+  const mudSandGrip = computeEffectiveTruckStats('iveco_daily_4x2', { ...DEFAULT_TRUCK_UPGRADES, tires: 'offroad_mud' }).sandGrip;
+
+  for (let i = 0; i < 40; i++) {
+    highwaySink = stepSandSinkRatio({
+      currentSink: highwaySink,
+      hazardKind: 'soft_sand',
+      sandGrip: highwaySandGrip,
+      throttleActive: true,
+      absSpeedPx: 30,
+      dtSec: 0.1,
+    });
+    allTerrainSink = stepSandSinkRatio({
+      currentSink: allTerrainSink,
+      hazardKind: 'soft_sand',
+      sandGrip: allTerrainSandGrip,
+      throttleActive: true,
+      absSpeedPx: 30,
+      dtSec: 0.1,
+    });
+    mudSink = stepSandSinkRatio({
+      currentSink: mudSink,
+      hazardKind: 'soft_sand',
+      sandGrip: mudSandGrip,
+      throttleActive: true,
+      absSpeedPx: 30,
+      dtSec: 0.1,
+    });
+  }
+
+  const highwayFx = computeHazardPhysicsEffects({
+    hazardKind: 'soft_sand',
+    sandSinkRatio: highwaySink,
+    sandGrip: highwaySandGrip,
+  });
+  const allTerrainFx = computeHazardPhysicsEffects({
+    hazardKind: 'soft_sand',
+    sandSinkRatio: allTerrainSink,
+    sandGrip: allTerrainSandGrip,
+  });
+  const mudFx = computeHazardPhysicsEffects({
+    hazardKind: 'soft_sand',
+    sandSinkRatio: mudSink,
+    sandGrip: mudSandGrip,
+  });
+  const shallowWaterFx = computeHazardPhysicsEffects({
+    hazardKind: 'water_shallow',
+    sandSinkRatio: 0,
+    sandGrip: highwaySandGrip,
+  });
+
+  // Recovering back onto solid ground drains sandSinkRatio cleanly
+  let recoveredSink = highwaySink;
+  for (let i = 0; i < 20; i++) {
+    recoveredSink = stepSandSinkRatio({
+      currentSink: recoveredSink,
+      hazardKind: 'solid',
+      sandGrip: highwaySandGrip,
+      throttleActive: false,
+      absSpeedPx: 0,
+      dtSec: 0.1,
+    });
+  }
+
+  check(
+    'TerrainHazardMath: highway tires bog in soft sand (>=0.82), all-terrain crawls (<=0.50), offroad_mud glides (<=0.14), and shallow water slows truck',
+    highwaySink >= SAND_BOG_THRESHOLD &&
+      highwayFx.isBoggedInSand &&
+      highwayFx.maxFwdMult < 0.05 &&
+      allTerrainSink <= 0.501 &&
+      !allTerrainFx.isBoggedInSand &&
+      allTerrainFx.maxFwdMult >= 0.25 &&
+      mudSink <= 0.141 &&
+      !mudFx.isBoggedInSand &&
+      mudFx.maxFwdMult >= 0.65 &&
+      shallowWaterFx.maxFwdMult <= 0.3 &&
+      recoveredSink === 0,
+    `hwySink=${highwaySink.toFixed(2)}(bog=${highwayFx.isBoggedInSand}), atSink=${allTerrainSink.toFixed(2)}, mudSink=${mudSink.toFixed(2)}, waterCap=${shallowWaterFx.maxFwdMult}, cleared=${recoveredSink}`,
   );
 }
 

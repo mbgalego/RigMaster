@@ -30,6 +30,8 @@ import {
   Volume2,
   Ship,
   Building2,
+  Droplets,
+  ShieldAlert,
 } from 'lucide-react';
 import type { TimePeriod } from '../systems/TimeOfDaySystem';
 import type { ExamStatus } from '../systems/LicenseSystem';
@@ -40,6 +42,7 @@ import { MissionSystem } from '../systems/MissionSystem';
 import { GarageSystem } from '../systems/GarageSystem';
 import { formatGpsDistance, type GpsManeuverType } from '../systems/GpsSystem';
 import { formatEur } from '../systems/EconomyMath';
+import { shouldShowWindGustWarning } from '../systems/WeatherSystem';
 import type { GameTelemetry } from '../hooks/useGameTelemetry';
 import { FerryCrossingOverlay } from './FerryModal';
 
@@ -197,6 +200,23 @@ export const TopDrivingBar: React.FC<TopDrivingBarProps> = React.memo(({ telemet
           </span>
         </>
       )}
+      {telemetry.driverPoints < telemetry.maxDriverPoints && (
+        <>
+          <div className="w-px h-3 bg-white/20" />
+          <span
+            data-testid="hud-driver-points"
+            className={`flex items-center gap-1 whitespace-nowrap font-mono tabular-nums text-xs font-bold ${
+              telemetry.driverPoints <= 4 ? 'text-rose-400' : 'text-amber-300'
+            }`}
+            title={`Pontos na Carta: ${telemetry.driverPoints}/${telemetry.maxDriverPoints} · Multiplicador de multa: ${[1, 1.5, 2.25, 3][telemetry.trafficOffenseTier] ?? 1}×`}
+          >
+            <ShieldAlert className="w-3 h-3 shrink-0" />
+            <span>
+              {telemetry.driverPoints}/{telemetry.maxDriverPoints} pts
+            </span>
+          </span>
+        </>
+      )}
       {telemetry.gameMode === 'sandbox' ? (
         <>
           <div className="w-px h-3 bg-white/20" />
@@ -246,6 +266,7 @@ export interface DrivingOverlaysProps {
   onOpenFerry: (terminalId: FerryTerminalId) => void;
   onToggleRigidPto: () => void;
   onToggleSnowChains: () => void;
+  onTriggerEmergencyTow: () => void;
   onToggleIgnition: () => void;
   onHornStart: () => void;
   onHornStop: () => void;
@@ -278,6 +299,7 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
     onOpenFerry,
     onToggleRigidPto,
     onToggleSnowChains,
+    onTriggerEmergencyTow,
     onToggleIgnition,
     onHornStart,
     onHornStop,
@@ -522,9 +544,97 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
           );
         })()}
 
-        {/* TOP-CENTER STACK BELOW TOP HUD: Biome Alerts + Turn-by-Turn GPS + Active Exam / Mission (kept clear of Minimap) */}
-        {!isEditorMode && (hasMissionOrExam || gpsActive || telemetry.iceSlipWarning || telemetry.engineHeat >= 0.68 || telemetry.windGustIntensity >= 0.32) && (
+        {/* TOP-CENTER STACK BELOW TOP HUD: Traffic/Hazard Alerts + Turn-by-Turn GPS + Active Exam / Mission (kept clear of Minimap) */}
+        {!isEditorMode && (hasMissionOrExam || gpsActive || Boolean(telemetry.lastTrafficFine) || telemetry.waterState !== 'none' || telemetry.isBoggedInSand || telemetry.sandSinkRatio >= 0.28 || telemetry.iceSlipWarning || telemetry.engineHeat >= 0.68 || shouldShowWindGustWarning(telemetry.windSpeedKmh)) && (
           <div className="absolute top-[58px] left-2 right-[134px] sm:right-[170px] lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-[540px] lg:max-w-[calc(100vw-360px)] z-30 flex flex-col gap-1.5 pointer-events-none">
+            {/* RED-LIGHT TRAFFIC ENFORCEMENT ALERT */}
+            {telemetry.lastTrafficFine && (
+              <div
+                data-testid="hud-redlight-warning"
+                className={`pointer-events-auto px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border ${
+                  telemetry.lastTrafficFine.isSandbox
+                    ? 'bg-amber-950/95 border-amber-400/80 text-amber-100'
+                    : 'bg-red-950/95 border-red-400/85 text-red-100'
+                }`}
+              >
+                <ShieldAlert className={`w-4 h-4 shrink-0 ${telemetry.lastTrafficFine.isSandbox ? 'text-amber-300' : 'text-rose-300'}`} />
+                <div className="min-w-0 flex-1 text-[11px] sm:text-xs leading-snug">
+                  <span className="font-bold text-white">
+                    {telemetry.lastTrafficFine.isSandbox
+                      ? 'SINAL VERMELHO (SANDBOX)'
+                      : 'INFRAÇÃO: SINAL VERMELHO'}
+                  </span>{' '}
+                  <span className="font-mono tabular-nums opacity-95">
+                    {telemetry.lastTrafficFine.isSandbox
+                      ? `Sem multa em Sandbox · em Carreira: −${formatEur(telemetry.lastTrafficFine.fineEur)}`
+                      : `Multa −${formatEur(telemetry.lastTrafficFine.fineEur)} (${telemetry.lastTrafficFine.multiplier}×) · −${telemetry.lastTrafficFine.pointsLost} pts carta (${telemetry.lastTrafficFine.pointsAfter}/${telemetry.maxDriverPoints})`}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* WATER MARGIN / SUBMERSION WARNING */}
+            {telemetry.waterState !== 'none' && (
+              <div
+                data-testid="hud-water-warning"
+                className={`pointer-events-auto px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border ${
+                  telemetry.waterState === 'submerged'
+                    ? 'bg-red-950/95 border-red-400/85 text-red-100'
+                    : 'bg-cyan-950/95 border-cyan-400/80 text-cyan-100'
+                }`}
+              >
+                <Droplets className={`w-4 h-4 shrink-0 ${telemetry.waterState === 'submerged' ? 'text-rose-300' : 'text-cyan-300'}`} />
+                <div className="min-w-0 flex-1 text-[11px] sm:text-xs leading-snug">
+                  <span className="font-bold text-white">
+                    {telemetry.waterState === 'submerged'
+                      ? 'ÁGUA PROFUNDA — REBOQUE IMINENTE!'
+                      : 'MARGEM ALAGADA — VELOCIDADE REDUZIDA'}
+                  </span>{' '}
+                  <span className="opacity-90">
+                    {telemetry.waterState === 'submerged'
+                      ? 'Veículo a submergir — reposicionamento automático para estrada segura.'
+                      : 'Tração e velocidade muito limitadas na água. Regresse a terra firme.'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* SOFT SAND SINK / BOGGED WARNING WITH TOW ACTION */}
+            {(telemetry.isBoggedInSand || telemetry.sandSinkRatio >= 0.28) && (
+              <div
+                data-testid="hud-sand-warning"
+                className={`pointer-events-auto px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border ${
+                  telemetry.isBoggedInSand
+                    ? 'bg-red-950/95 border-red-400/85 text-red-100'
+                    : 'bg-amber-950/95 border-amber-400/80 text-amber-100'
+                }`}
+              >
+                <AlertTriangle className={`w-4 h-4 shrink-0 ${telemetry.isBoggedInSand ? 'text-rose-300' : 'text-amber-300'}`} />
+                <div className="min-w-0 flex-1 text-[11px] sm:text-xs leading-snug">
+                  <span className="font-bold text-white font-mono tabular-nums">
+                    {telemetry.isBoggedInSand
+                      ? 'ATOLADO NA AREIA FOFA'
+                      : `AREIA FOFA — ATOLAMENTO (${Math.round(telemetry.sandSinkRatio * 100)}%)`}
+                  </span>{' '}
+                  <span className="opacity-90">
+                    {telemetry.isBoggedInSand
+                      ? 'Pneus sem tração fora de estrada. Chame o reboque ou equipe pneus Off-Road.'
+                      : 'Abranda sem pneus Off-Road/Lama.'}
+                  </span>
+                </div>
+                {(telemetry.isBoggedInSand || telemetry.sandSinkRatio >= 0.55) && (
+                  <button
+                    type="button"
+                    data-testid="btn-emergency-tow-sand"
+                    onClick={onTriggerEmergencyTow}
+                    className="shrink-0 whitespace-nowrap px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] transition-colors"
+                  >
+                    Chamar Reboque (R)
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* ICE ROAD TRACTION WARNING */}
             {telemetry.iceSlipWarning && (
               <div
@@ -570,7 +680,7 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
             )}
 
             {/* DIRECTIONAL WIND GUST / CROSSWIND INDICATOR */}
-            {telemetry.windGustIntensity >= 0.32 && (() => {
+            {shouldShowWindGustWarning(telemetry.windSpeedKmh) && (() => {
               const isHighRisk = telemetry.hasCoupledTrailer;
               const isDesertWind = telemetry.currentBiome === 'desert';
               const gustBars = Math.max(1, Math.min(4, Math.ceil(telemetry.windGustIntensity * 4)));
@@ -954,6 +1064,22 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                             telemetry.lastMissionCompletion.collisionPenaltyEur,
                         )}
                       </span>
+                    </div>
+                  )}
+                {telemetry.gameMode !== 'sandbox' &&
+                  (telemetry.lastMissionCompletion.trafficViolations ?? 0) > 0 && (
+                    <div className="flex justify-between text-[11px] text-rose-300">
+                      <span>
+                        Multas semafóricas ({telemetry.lastMissionCompletion.trafficViolations}×)
+                      </span>
+                      <span>−{formatEur(telemetry.lastMissionCompletion.trafficFineEur ?? 0)}</span>
+                    </div>
+                  )}
+                {telemetry.gameMode !== 'sandbox' &&
+                  (telemetry.lastMissionCompletion.cleanBonusForfeitedEur ?? 0) > 0 && (
+                    <div className="flex justify-between text-[11px] text-amber-300/90">
+                      <span>Bónus HUB perdido (infrações)</span>
+                      <span>−{formatEur(telemetry.lastMissionCompletion.cleanBonusForfeitedEur ?? 0)}</span>
                     </div>
                   )}
                 {telemetry.gameMode !== 'sandbox' && (

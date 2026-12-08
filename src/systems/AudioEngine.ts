@@ -1634,6 +1634,67 @@ export class AudioEngine {
     }
   }
 
+  /** Crisp two-tone enforcement alert chime when running a red traffic light. */
+  public playTrafficFineAlert(): void {
+    if (!this.enabled) return;
+    if (!this.ctx) this.init();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const notes = [880, 660];
+      notes.forEach((freq, idx) => {
+        if (!this.ctx) return;
+        const t0 = now + idx * 0.14;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.001, t0);
+        gain.gain.linearRampToValueAtTime(0.09, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.12);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.13);
+      });
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  /** Filtered splash noise burst for entering shallow coastal water or submersion recovery. */
+  public playWaterSplash(intensity: number = 0.7): void {
+    if (!this.enabled) return;
+    if (!this.ctx) this.init();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      if (!this.airBrakeNoiseBuffer) this.buildNoiseBuffers();
+      if (!this.airBrakeNoiseBuffer) return;
+      const now = this.ctx.currentTime;
+      const strength = clamp(intensity, 0.2, 1.0);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.airBrakeNoiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(920, now);
+      filter.frequency.exponentialRampToValueAtTime(360, now + 0.32);
+      filter.Q.setValueAtTime(0.9, now);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11 * strength, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(now, 0, 0.35);
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
   /** Releases oscillators, custom looping sources, buffers, listeners, and closes the AudioContext. */
   public dispose(): void {
     this.disposed = true;

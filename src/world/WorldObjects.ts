@@ -21,6 +21,15 @@ import {
   isFerryTerminalId,
   type FerryBerthZone,
 } from '../systems/FerrySystem';
+import {
+  TL_ALL_RED_MS,
+  TL_FULL_CYCLE_MS,
+  TL_GREEN_MS,
+  TL_HALF_CYCLE_MS,
+  TL_YELLOW_MS,
+  resolveTrafficLightStopLine,
+  type StopLineGeometry,
+} from '../systems/TrafficEnforcementMath';
 
 export interface FlatSurfaceTarget {
   ctx: CanvasRenderingContext2D;
@@ -665,11 +674,11 @@ const ENTRANCE_MARKS: Record<string, number> = {
 };
 
 // Traffic light cycle (ms) — coordinated 2-axis cycle with 1s ALL-RED safety buffer
-const TL_GREEN = 6500;
-const TL_YELLOW = 1500;
-const TL_ALL_RED = 1000;
-const TL_HALF = TL_GREEN + TL_YELLOW + TL_ALL_RED; // 9000ms per axis
-const TL_CYCLE = TL_HALF * 2;                     // 18000ms full cycle
+const TL_GREEN = TL_GREEN_MS;
+const TL_YELLOW = TL_YELLOW_MS;
+const TL_ALL_RED = TL_ALL_RED_MS;
+const TL_HALF = TL_HALF_CYCLE_MS; // 9000ms per axis
+const TL_CYCLE = TL_FULL_CYCLE_MS; // 18000ms full cycle
 
 export class WorldObjects {
   private scene: Phaser.Scene;
@@ -684,6 +693,9 @@ export class WorldObjects {
   private nextId = 1;
   private deferIndexRebuild = false;
   private lightClock = 0;
+  private totalLightClockMs = 0;
+  private cachedTrafficStopLines: StopLineGeometry[] = [];
+  private cachedTrafficStopLinesVersion = -1;
   private cachedRepairBays: RepairBay[] = [];
   private cachedRepairBaysVersion = -1;
   private cachedDrivingSchoolZones: DrivingSchoolZone[] = [];
@@ -1944,7 +1956,39 @@ export class WorldObjects {
 
   /** Coordinated 2-axis signal cycle — Group 0 & Group 1 are strictly opposite with a 1s all-red clearance. */
   public update(delta: number) {
+    this.totalLightClockMs += delta;
     this.lightClock = (this.lightClock + delta) % TL_CYCLE;
+  }
+
+  /** Monotonic elapsed signal clock in ms (never wraps, safe for red-light epoch & grace tracking). */
+  public getTotalLightClockMs(): number {
+    return this.totalLightClockMs;
+  }
+
+  /** Version-cached stop-bar geometries for all standalone & compound traffic lights. */
+  public getTrafficStopLines(): StopLineGeometry[] {
+    if (this.cachedTrafficStopLinesVersion === this.version) {
+      return this.cachedTrafficStopLines;
+    }
+    const lines: StopLineGeometry[] = [];
+    for (const o of this.objects) {
+      if (o.type === 'traffic_light') {
+        const sl = resolveTrafficLightStopLine(o);
+        if (sl) lines.push(sl);
+      } else if (o.type === 'compound') {
+        const parts = compoundParts(o);
+        for (let i = 0; i < parts.length; i++) {
+          if (parts[i].type !== 'traffic_light') continue;
+          const p = compoundPartWorldObject(o, i);
+          if (!p) continue;
+          const sl = resolveTrafficLightStopLine(p);
+          if (sl) lines.push(sl);
+        }
+      }
+    }
+    this.cachedTrafficStopLines = lines;
+    this.cachedTrafficStopLinesVersion = this.version;
+    return lines;
   }
 
   public lightState(group: 0 | 1): { red: boolean; amber: boolean; green: boolean } {

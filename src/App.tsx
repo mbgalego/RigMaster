@@ -1232,18 +1232,22 @@ export default function App() {
             {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
           </button>
 
-          {/* Quick Reset / Emergency Tow Button (disabled during active exam or active Career mission) */}
+          {/* Quick Reset / Emergency Tow Button (disabled during active exam or active Career mission unless stuck in sand/water) */}
           {(() => {
+            const hazardStuck = telemetry.isBoggedInSand || telemetry.waterState !== 'none';
             const resetBlocked =
-              Boolean(activeExam?.active) ||
-              (telemetry.gameMode !== 'sandbox' && Boolean(telemetry.activeMission));
-            const resetTitle = activeExam?.active
-              ? 'Reposição (R) bloqueada durante exame ativo'
-              : telemetry.gameMode !== 'sandbox' && telemetry.activeMission
-                ? 'Reboque (R) bloqueado durante missão ativa — cancele a missão primeiro'
-                : telemetry.gameMode === 'sandbox'
-                  ? 'Repor Camião no Spawn (Tecla R)'
-                  : 'Reboque de Emergência / Desencravar na Estrada Mais Próxima (Tecla R)';
+              !hazardStuck &&
+              (Boolean(activeExam?.active) ||
+                (telemetry.gameMode !== 'sandbox' && Boolean(telemetry.activeMission)));
+            const resetTitle = hazardStuck
+              ? 'Reboque de Emergência: desencalhar da areia/água (Tecla R)'
+              : activeExam?.active
+                ? 'Reposição (R) bloqueada durante exame ativo'
+                : telemetry.gameMode !== 'sandbox' && telemetry.activeMission
+                  ? 'Reboque (R) bloqueado durante missão ativa — cancele a missão primeiro'
+                  : telemetry.gameMode === 'sandbox'
+                    ? 'Repor Camião no Spawn (Tecla R)'
+                    : 'Reboque de Emergência / Desencravar na Estrada Mais Próxima (Tecla R)';
             return (
               <button
                 onClick={() => handleReset(false)}
@@ -1919,6 +1923,7 @@ export default function App() {
         }}
         onToggleRigidPto={() => getMainScene()?.toggleRigidPto()}
         onToggleSnowChains={() => getMainScene()?.toggleSnowChains()}
+        onTriggerEmergencyTow={() => getMainScene()?.recoverFromSandOrWaterHazard()}
         onToggleIgnition={handleToggleIgnition}
         onHornStart={handleHornStart}
         onHornStop={handleHornStop}

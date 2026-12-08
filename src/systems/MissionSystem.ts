@@ -203,6 +203,8 @@ export interface ActiveMissionState {
   inPickupDock: boolean;
   inTargetDock: boolean;
   lastDockAlignDeg: number;
+  trafficViolations: number;
+  trafficFineEur: number;
 }
 
 export interface MissionFrameUpdate {
@@ -237,6 +239,7 @@ export interface MissionMetricsSnapshot {
   hadJackknife: boolean;
   dirtDistancePx: number;
   isNightMission: boolean;
+  trafficViolations?: number;
 }
 
 export interface MissionCompletionResult {
@@ -250,8 +253,11 @@ export interface MissionCompletionResult {
   payoutEur: number;
   grossPayoutEur: number;
   hubBonusEur: number;
+  cleanBonusForfeitedEur: number;
   cargoPenaltyEur: number;
   collisionPenaltyEur: number;
+  trafficViolations: number;
+  trafficFineEur: number;
   balanceAfterEur: number;
   newlyUnlockedCertificates: CertificateId[];
   newlyUnlockedTrucks: TruckType[];
@@ -2234,6 +2240,8 @@ export class MissionSystem {
       inPickupDock: false,
       inTargetDock: false,
       lastDockAlignDeg: 999,
+      trafficViolations: 0,
+      trafficFineEur: 0,
     };
     this.lastCompletion = null;
     this.notify();
@@ -2253,31 +2261,46 @@ export class MissionSystem {
     this.notify();
   }
 
+  /** Records a red-light or traffic law violation during the active mission (forfeits clean bonus & caps rating). */
+  public recordActiveMissionTrafficViolation(fineEur: number = 0): void {
+    if (!this.activeMission) return;
+    this.activeMission.trafficViolations += 1;
+    this.activeMission.trafficFineEur += Math.max(0, Math.round(fineEur));
+    this.notify();
+  }
+
   /** Deterministic S / A / B / C rating from delivery metrics. */
   public calculateRating(metrics: MissionMetricsSnapshot): MissionRating {
+    const trafficViolations = Math.max(0, Math.floor(metrics.trafficViolations ?? 0));
+    let rating: MissionRating = 'C';
     if (
       metrics.collisions === 0 &&
       metrics.minCargoHealth >= 95 &&
       metrics.alignmentDeg <= 2.5 &&
       metrics.elapsedSec <= metrics.targetTimeSec
     ) {
-      return 'S';
-    }
-    if (
+      rating = 'S';
+    } else if (
       metrics.collisions <= 1 &&
       metrics.minCargoHealth >= 85 &&
       metrics.alignmentDeg <= 5.5
     ) {
-      return 'A';
-    }
-    if (
+      rating = 'A';
+    } else if (
       metrics.collisions <= 3 &&
       metrics.minCargoHealth >= 65 &&
       metrics.alignmentDeg <= 12
     ) {
+      rating = 'B';
+    }
+
+    if (trafficViolations >= 3 && (rating === 'S' || rating === 'A')) {
       return 'B';
     }
-    return 'C';
+    if (trafficViolations >= 1 && rating === 'S') {
+      return 'A';
+    }
+    return rating;
   }
 
   /**
@@ -2479,8 +2502,10 @@ export class MissionSystem {
       dirtDistancePx: overrideMetrics?.dirtDistancePx ?? active.dirtDistancePx,
       isNightMission:
         overrideMetrics?.isNightMission ?? (active.startedAtNight || isNightNow),
+      trafficViolations: overrideMetrics?.trafficViolations ?? active.trafficViolations,
     };
 
+    const trafficViolations = Math.max(0, Math.floor(metrics.trafficViolations ?? 0));
     const rating = this.calculateRating(metrics);
     const ratingMultiplier = RATING_MULTIPLIERS[rating];
     const riskMultiplier = active.mission.riskMultiplier;
@@ -2501,6 +2526,7 @@ export class MissionSystem {
       minCargoHealth: metrics.minCargoHealth,
       collisions: metrics.collisions,
       hubBonusMult,
+      trafficViolations,
     });
     const balanceAfterEur = repSys.addMoney(payout.netPayoutEur);
 
@@ -2516,6 +2542,7 @@ export class MissionSystem {
       penaltiesEur: payout.cargoPenaltyEur + payout.collisionPenaltyEur,
       minCargoHealth: metrics.minCargoHealth,
       collisions: metrics.collisions,
+      trafficViolations,
     });
 
     const certInput: MissionCertificateInput = {
@@ -2547,8 +2574,11 @@ export class MissionSystem {
       payoutEur: payout.netPayoutEur,
       grossPayoutEur: payout.afterRatingEur,
       hubBonusEur: payout.hubBonusEur,
+      cleanBonusForfeitedEur: payout.cleanBonusForfeitedEur,
       cargoPenaltyEur: payout.cargoPenaltyEur,
       collisionPenaltyEur: payout.collisionPenaltyEur,
+      trafficViolations,
+      trafficFineEur: active.trafficFineEur,
       balanceAfterEur,
       newlyUnlockedCertificates: certRes.newlyUnlockedCertificates,
       newlyUnlockedTrucks,

@@ -37,6 +37,12 @@ import {
 import type { HubId } from '../systems/GarageSystem';
 import type { RoadSurface } from '../systems/RoadNetwork';
 import type { WorldBiome } from '../world/WorldTerrain';
+import {
+  computeHazardPhysicsEffects,
+  stepSandSinkRatio,
+  type TerrainHazardSurface,
+  type WaterState,
+} from '../world/TerrainHazardMath';
 import { SpriteRegistry } from '../systems/SpriteRegistry';
 
 export type HeadlightMode = 'off' | 'low' | 'high';
@@ -140,6 +146,11 @@ export class Truck {
   public currentTerrainMaterial: string | null = null;
   /** True when driving on glacial ice without snow chains or studded ice tires. */
   public iceSlipWarning: boolean = false;
+  /** Terrain hazard surface classification (solid, shallow water, deep water, soft sand). */
+  public hazardKind: TerrainHazardSurface = 'solid';
+  public waterState: WaterState = 'none';
+  public sandSinkRatio: number = 0;
+  public isBoggedInSand: boolean = false;
   public hasCoupledTrailer: boolean = false;
   public isWeatherWet: boolean = false;
 
@@ -826,6 +837,21 @@ export class Truck {
       this.effectiveStats.iceGrip < 0.72;
   }
 
+  /** Updates live water/soft-sand terrain hazard classification under the tractor. */
+  public setTerrainHazard(kind: TerrainHazardSurface): void {
+    this.hazardKind = kind;
+    this.waterState =
+      kind === 'water_deep' ? 'submerged' : kind === 'water_shallow' ? 'shallow' : 'none';
+  }
+
+  /** Clears soft-sand sink and water hazard states cleanly (e.g. after tow or reset). */
+  public resetHazardState(): void {
+    this.hazardKind = 'solid';
+    this.waterState = 'none';
+    this.sandSinkRatio = 0;
+    this.isBoggedInSand = false;
+  }
+
   /** Applies an external crosswind lateral velocity impulse (e.g. Desert sandstorm gusts). */
   public applyExternalLateralWind(dvLatPxS: number) {
     if (Math.abs(this.vLong) < 18) return;
@@ -1085,8 +1111,30 @@ export class Truck {
       this.currentRoadSurface === 'offroad' &&
       this.currentBiome === 'desert' &&
       this.currentTerrainMaterial !== 'oasis';
-    const sandDragMult = isOffroadDesertSand ? 1.42 - 0.30 * this.effectiveStats.sandGrip : 1.0;
-    const rollingMult = (1 + surfaceLoss * 2.2) * (1 + trailerDragLoss) * sandDragMult;
+    const isDriveInputEngaged =
+      isThrottleActive || (isEngineRunning && isBrakeActive && keyDown && !isHandbrake && this.vLong <= 2);
+    this.sandSinkRatio = stepSandSinkRatio({
+      currentSink: this.sandSinkRatio,
+      hazardKind: this.hazardKind,
+      sandGrip: this.effectiveStats.sandGrip,
+      throttleActive: isDriveInputEngaged,
+      absSpeedPx: Math.abs(this.vLong),
+      dtSec: dt,
+    });
+    const hazardFx = computeHazardPhysicsEffects({
+      hazardKind: this.hazardKind,
+      sandSinkRatio: this.sandSinkRatio,
+      sandGrip: this.effectiveStats.sandGrip,
+    });
+    this.isBoggedInSand = hazardFx.isBoggedInSand;
+
+    const sandDragMult =
+      this.hazardKind === 'soft_sand'
+        ? 1.0
+        : isOffroadDesertSand
+          ? 1.42 - 0.30 * this.effectiveStats.sandGrip
+          : 1.0;
+    const rollingMult = (1 + surfaceLoss * 2.2) * (1 + trailerDragLoss) * sandDragMult * hazardFx.rollingMult;
     const chainsOnDryAsphalt =
       Boolean(this.upgrades.snowChainsMounted) &&
       (this.currentRoadSurface === 'asphalt' || this.currentRoadSurface === 'cobble');
@@ -1096,11 +1144,18 @@ export class Truck {
       chainsSpeedCapMult *
       (1 - surfaceLoss * 0.45) *
       Math.max(0.65, 1 - trailerDragLoss * 0.35) *
-      engineMaxSpeedScale;
+      engineMaxSpeedScale *
+      hazardFx.maxFwdMult;
     const effectiveMaxRev =
-      this.maxReverseSpeed * Math.max(0.75, 1 - trailerDragLoss * 0.25) * Math.max(0.45, engineMaxSpeedScale);
+      this.maxReverseSpeed *
+      Math.max(0.75, 1 - trailerDragLoss * 0.25) *
+      Math.max(0.45, engineMaxSpeedScale) *
+      hazardFx.maxRevMult;
     const surfaceAccelScale =
-      (1 - surfaceLoss * 0.32) * Math.max(0.55, 1 - trailerDragLoss * 0.45) * enginePowerScale;
+      (1 - surfaceLoss * 0.32) *
+      Math.max(0.55, 1 - trailerDragLoss * 0.45) *
+      enginePowerScale *
+      hazardFx.accelMult;
     const coastDecel = 18 * rollingMult * dt;
     // Wet/low-grip asphalt stretches stopping distances; glacial ice without chains stretches
     // stopping distances dramatically (~3x). Keep >= 0.45 grip on the exact calibrated 0.62..1.0 curve.

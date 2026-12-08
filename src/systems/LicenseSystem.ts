@@ -366,6 +366,11 @@ export class LicenseSystem {
     this.notify();
   }
 
+  public recordTrafficViolation(reason?: string) {
+    if (!this.activeExamStatus.active) return;
+    this.failExam(reason ?? 'Infração grave: passagem de sinal vermelho durante o exame!');
+  }
+
   private failExam(reason: string) {
     this.activeExamStatus.active = false;
     this.activeExamStatus.isFailed = true;
