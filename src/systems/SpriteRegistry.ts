@@ -247,9 +247,14 @@ export type PropAssetKey =
   | 'prop_barrier_water_red_white'
   | 'prop_barrier_hazard_striped'
   | 'prop_barrier_bollards'
-  // Iluminação & Semáforos
+  // Iluminação, Semáforos & Plintos
   | 'prop_lamp_street'
-  | 'prop_traffic_light';
+  | 'prop_lamp_double'
+  | 'prop_lamp_historic'
+  | 'prop_lamp_solar'
+  | 'prop_lamp_floodlight'
+  | 'prop_traffic_light'
+  | 'prop_hub_sign_pedestal';
 
 export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_container_base',
@@ -321,7 +326,12 @@ export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_barrier_hazard_striped',
   'prop_barrier_bollards',
   'prop_lamp_street',
+  'prop_lamp_double',
+  'prop_lamp_historic',
+  'prop_lamp_solar',
+  'prop_lamp_floodlight',
   'prop_traffic_light',
+  'prop_hub_sign_pedestal',
 ] as const;
 
 export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
@@ -385,6 +395,11 @@ export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
   'prop_barrier_hazard_striped',
   'prop_barrier_bollards',
   'prop_lamp_street',
+  'prop_lamp_double',
+  'prop_lamp_historic',
+  'prop_lamp_solar',
+  'prop_lamp_floodlight',
+  'prop_hub_sign_pedestal',
 ] as const;
 
 export const STATIC_PROP_FLAT_KEYS: readonly PropAssetKey[] = [
@@ -657,9 +672,14 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_barrier_hazard_striped', url: '/assets/sprites/props/barrier_hazard_striped.webp', category: 'prop' },
   { key: 'prop_barrier_bollards', url: '/assets/sprites/props/barrier_bollards.webp', category: 'prop' },
 
-  // Iluminação & Semáforos (2/7 — RGBA WebP)
+  // Iluminação, Semáforos & Plintos (7/7 — RGBA WebP)
   { key: 'prop_lamp_street', url: '/assets/sprites/props/lamp_street.webp', category: 'prop' },
+  { key: 'prop_lamp_double', url: '/assets/sprites/props/lamp_double.webp', category: 'prop' },
+  { key: 'prop_lamp_historic', url: '/assets/sprites/props/lamp_historic.webp', category: 'prop' },
+  { key: 'prop_lamp_solar', url: '/assets/sprites/props/lamp_solar.webp', category: 'prop' },
+  { key: 'prop_lamp_floodlight', url: '/assets/sprites/props/lamp_floodlight.webp', category: 'prop' },
   { key: 'prop_traffic_light', url: '/assets/sprites/props/traffic_light.webp', category: 'prop' },
+  { key: 'prop_hub_sign_pedestal', url: '/assets/sprites/props/hub_sign_pedestal.webp', category: 'prop' },
 
   // Phase D4 — AI Traffic Vehicles (4/4 — 100% complete! Neutral RGBA WebPs facing UP / North for GPU tinting)
   { key: 'traffic_car_compact', url: '/assets/sprites/vehicles/traffic/car_compact.webp', category: 'traffic', critical: true },
