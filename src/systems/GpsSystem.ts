@@ -450,6 +450,8 @@ export class GpsSystem {
   private autoDest: GpsDestination | null = null;
   private autoLegKey: string | null = null;
   private mutedAutoLegKey: string | null = null;
+  private restoredMutedLegKey: string | null = null;
+  private preserveManualOnInitialSync: boolean = false;
 
   /** Immutable road-following polyline returned by the most recent A* solve (never rubber-banded to truck). */
   private solvedPath: GpsPathPoint[] = [];
@@ -504,6 +506,8 @@ export class GpsSystem {
     colorHex?: number;
     poiId?: string;
   }): void {
+    this.preserveManualOnInitialSync = false;
+    this.restoredMutedLegKey = null;
     this.manualDest = {
       x: dest.x,
       y: dest.y,
@@ -522,6 +526,8 @@ export class GpsSystem {
   public resumeAutoDestination(): void {
     this.manualDest = null;
     this.mutedAutoLegKey = null;
+    this.restoredMutedLegKey = null;
+    this.preserveManualOnInitialSync = false;
     this.resetSolvedRoute();
     this.recalculatedUntilMs = -1;
     this.routeVersion++;
@@ -529,6 +535,8 @@ export class GpsSystem {
 
   /** Cancels the active GPS destination (clears manual pin/POI, or mutes current mission/exam GPS leg). */
   public cancelDestination(): { clearedManual: boolean; mutedAuto: boolean } {
+    this.preserveManualOnInitialSync = false;
+    this.restoredMutedLegKey = null;
     if (this.manualDest) {
       this.manualDest = null;
       this.resetSolvedRoute();
@@ -561,21 +569,81 @@ export class GpsSystem {
     return { clearedManual: false, mutedAuto: false };
   }
 
+  /** Exports manual pin/POI and muted mission leg key for live session autosave. */
+  public exportSessionState(): {
+    manualDest: {
+      x: number;
+      y: number;
+      label: string;
+      subtitle?: string;
+      kind: 'manual_pin' | 'poi';
+      colorHex?: number;
+      poiId?: string;
+    } | null;
+    mutedAutoLegKey: string | null;
+  } | null {
+    const manualDest =
+      this.manualDest && (this.manualDest.kind === 'manual_pin' || this.manualDest.kind === 'poi')
+        ? {
+            x: this.manualDest.x,
+            y: this.manualDest.y,
+            label: this.manualDest.label,
+            subtitle: this.manualDest.subtitle,
+            kind: this.manualDest.kind,
+            colorHex: this.manualDest.colorHex,
+            poiId: this.manualDest.poiId,
+          }
+        : null;
+    const mutedAutoLegKey = this.mutedAutoLegKey;
+    if (!manualDest && !mutedAutoLegKey) return null;
+    return { manualDest, mutedAutoLegKey };
+  }
+
+  /** Restores saved manual GPS pin/POI and muted auto-leg state on boot. */
+  public restoreSessionState(state: {
+    manualDest: {
+      x: number;
+      y: number;
+      label: string;
+      subtitle?: string;
+      kind: 'manual_pin' | 'poi';
+      colorHex?: number;
+      poiId?: string;
+    } | null;
+    mutedAutoLegKey: string | null;
+  } | null): void {
+    this.manualDest = state?.manualDest ? { ...state.manualDest } : null;
+    this.mutedAutoLegKey = state?.mutedAutoLegKey ?? null;
+    this.restoredMutedLegKey = this.mutedAutoLegKey;
+    this.preserveManualOnInitialSync = this.manualDest !== null;
+    this.autoLegKey = null;
+    this.autoDest = null;
+    this.resetSolvedRoute();
+    this.recalculatedUntilMs = -1;
+    this.routeVersion++;
+  }
+
   /** Syncs automatic destination from active exam or mission. Automatically activates on new leg/phase. */
   public syncAutoDestination(dest: GpsDestination | null, legKey: string | null): void {
     const legChanged = legKey !== this.autoLegKey;
     if (legChanged) {
+      const wasUninitialized = this.autoLegKey === null;
       this.autoLegKey = legKey;
-      // Starting a new mission/exam or advancing from pickup -> delivery automatically enables GPS
-      if (legKey !== null) {
-        this.mutedAutoLegKey = null;
-        this.manualDest = null;
+      // Starting a new mission/exam or advancing from pickup -> delivery automatically enables GPS,
+      // while preserving a session-restored manual pin / muted leg on the initial post-reload sync.
+      if (wasUninitialized && legKey !== null && (this.restoredMutedLegKey === legKey || this.preserveManualOnInitialSync)) {
+        this.mutedAutoLegKey = this.restoredMutedLegKey === legKey ? legKey : null;
       } else {
         this.mutedAutoLegKey = null;
+        if (!this.preserveManualOnInitialSync) {
+          this.manualDest = null;
+        }
       }
       this.resetSolvedRoute();
       this.recalculatedUntilMs = -1;
     }
+    this.restoredMutedLegKey = null;
+    this.preserveManualOnInitialSync = false;
     this.autoDest = dest;
   }
 

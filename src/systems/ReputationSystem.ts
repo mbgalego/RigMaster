@@ -22,6 +22,7 @@ import {
   getUpgradePriceEur,
 } from './EconomyMath';
 import { SAVE_KEYS } from './SaveManager';
+import { clearModeSession, type PersistedSandboxTruckState } from './SessionPersistence';
 import { BaseSystem } from './BaseSystem';
 import { DEFAULT_COMPANY_PROFILE, createSandboxBaseState } from './BaseCatalog';
 import { DEFAULT_BASE_GATE_ANCHOR, resolvePlayerBaseWorldGeometry } from '../world/BaseLayout';
@@ -1554,6 +1555,31 @@ export class ReputationSystem {
     this.notify();
   }
 
+  /** Restores the active Sandbox truck model, upgrades, pose, fuel, damage, and wear without touching Career. */
+  public applySandboxActiveTruckSnapshot(
+    snap: PersistedSandboxTruckState,
+    locationHub: HubId,
+  ): FleetTruckState {
+    const target =
+      this.sandboxFleet.find((t) => t.type === snap.type) ??
+      this.sandboxFleet[0];
+    for (const tr of this.sandboxFleet) {
+      tr.isActive = tr.id === target.id;
+    }
+    this.sandboxActiveTruckId = target.id;
+    target.x = snap.x;
+    target.y = snap.y;
+    target.angle = snap.angle;
+    target.layer = snap.layer;
+    target.locationHub = locationHub;
+    target.fuel = snap.fuel;
+    target.upgrades = { ...snap.upgrades };
+    target.damage = cloneDamage(snap.damage);
+    target.wear = { ...snap.wear };
+    this.notify();
+    return cloneFleetTruck(target);
+  }
+
   /** Repositions untouched Sandbox fleet trucks if the Base gate anchor moves in a custom/edited world. */
   public syncSandboxFleetAnchor(gateAnchor: { x: number; y: number; angle: number }): void {
     const nextAnchor = {
@@ -1620,6 +1646,7 @@ export class ReputationSystem {
     safeRemoveStorage(STORAGE_KEYS.truckFleet);
     safeRemoveStorage(STORAGE_KEYS.activeTruckId);
     safeRemoveStorage(STORAGE_KEYS.completedMissions);
+    clearModeSession('career');
     BaseSystem.getInstance().resetCareerState();
     this.notify();
   }

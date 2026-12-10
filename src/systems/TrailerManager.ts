@@ -153,6 +153,7 @@ export class TrailerManager {
     const type = String(o.params?.trailer || 'standard') as TrailerType;
     const t = this.spawnAt(o.x, o.y, type, o.angle, false);
     t.wobjId = o.id;
+    t.originWobjId = o.id;
     return t;
   }
 

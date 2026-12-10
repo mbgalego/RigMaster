@@ -272,6 +272,41 @@ export class TimeOfDaySystem {
     };
   }
 
+  /** Exports time-of-day state for live session autosave. */
+  public exportSessionState(): { dayProgress: number; autoCycle: boolean; realTime: boolean } {
+    return {
+      dayProgress: (((this.dayProgress % 1) + 1) % 1),
+      autoCycle: this.autoCycle,
+      realTime: this.realTime,
+    };
+  }
+
+  /** Restores time-of-day state cleanly from a persisted session snapshot. */
+  public restoreSessionState(state: {
+    dayProgress: number;
+    autoCycle: boolean;
+    realTime: boolean;
+  }): void {
+    const progress = Number.isFinite(state.dayProgress)
+      ? (((state.dayProgress % 1) + 1) % 1)
+      : 0.46;
+    this.targetProgress = null;
+    if (state.realTime) {
+      this.realTime = true;
+      this.autoCycle = false;
+      this.dayProgress = TimeOfDaySystem.getRealTimeProgress();
+    } else {
+      this.realTime = false;
+      this.autoCycle = Boolean(state.autoCycle);
+      this.dayProgress = progress;
+    }
+    this.lastNotifiedPeriod = this.getPeriod();
+    this.lastNotifiedNightWindow = this.isWithinNightWindow(false);
+    const totalMinutes = Math.floor(this.dayProgress * 24 * 60);
+    this.lastNotifiedMinute = Math.floor(totalMinutes / 15);
+    this.notify();
+  }
+
   public subscribe(listener: () => void): () => void {
     this.listeners.push(listener);
     return () => {

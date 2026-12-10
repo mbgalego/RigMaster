@@ -33,6 +33,7 @@ import {
   TimeOfDaySystem,
 } from './TimeOfDaySystem';
 import { SAVE_KEYS, SaveManager } from './SaveManager';
+import type { PersistedActiveMissionSnapshot } from './SessionPersistence';
 import islandMissionProfilesData from '../data/islandMissionProfiles.json';
 
 export function isNightMissionTemplate(
@@ -3078,6 +3079,110 @@ export class MissionSystem {
     if (!this.activeMission) return;
     this.activeMission = null;
     this.notify();
+  }
+
+  /** Exports the active mission state as a compact serializable snapshot for continuous autosave. */
+  public exportActiveMissionSnapshot(rigidCargoHealth?: number): PersistedActiveMissionSnapshot | null {
+    const m = this.activeMission;
+    if (!m) return null;
+    return {
+      missionId: m.mission.id,
+      phase: m.phase,
+      isRigidMission: m.isRigidMission,
+      hasPickedUpOnce: m.hasPickedUpOnce,
+      elapsedSec: m.elapsedSec,
+      collisions: m.collisions,
+      minCargoHealth: m.minCargoHealth,
+      peakGForce: m.peakGForce,
+      repairedDuringMission: m.repairedDuringMission,
+      hadJackknife: m.hadJackknife,
+      dirtDistancePx: m.dirtDistancePx,
+      startedAtNight: m.startedAtNight,
+      dockApproachStarted: m.dockApproachStarted,
+      dockDurationSec: m.dockDurationSec,
+      dockHoldSec: m.dockHoldSec,
+      loadHoldSec: m.loadHoldSec,
+      currentStopIndex: m.currentStopIndex,
+      reversedForUnload: m.reversedForUnload,
+      trafficViolations: m.trafficViolations,
+      trafficFineEur: m.trafficFineEur,
+      rigidCargoHealth:
+        m.isRigidMission && typeof rigidCargoHealth === 'number' && Number.isFinite(rigidCargoHealth)
+          ? Math.max(0, Math.min(100, rigidCargoHealth))
+          : undefined,
+    };
+  }
+
+  /**
+   * Restores an interrupted active mission from a persisted snapshot on page reload.
+   * Re-hydrates dynamic hubs, docks, stops, and payout estimates from the template definition.
+   */
+  public restoreActiveMissionSnapshot(
+    snap: PersistedActiveMissionSnapshot,
+  ): { ok: boolean; state?: ActiveMissionState; rigidCargoHealth?: number } {
+    const template = this.getAllTemplates().find((t) => t.id === snap.missionId);
+    if (!template) return { ok: false };
+
+    let offer = this.buildOffer(template);
+    const isRigidMission = offer.vehicleMode === 'rigid';
+    const totalStops = offer.resolvedStops?.length || 1;
+    const stopIdx = Math.max(0, Math.min(totalStops - 1, Math.floor(snap.currentStopIndex)));
+
+    if (offer.resolvedStops && offer.resolvedStops[stopIdx]) {
+      const activeStop = offer.resolvedStops[stopIdx];
+      offer = {
+        ...offer,
+        targetHub: activeStop.hubId,
+        targetHubName: activeStop.hubName,
+        targetDockIndex: activeStop.dockIndex,
+        targetDockId: activeStop.dockId ?? activeStop.dock.id,
+        targetDock: { ...activeStop.dock },
+      };
+    }
+
+    const loadRequiredSec = MissionSystem.RIGID_LOAD_REQUIRED_SEC;
+    const unloadRequiredSec = isRigidMission
+      ? MissionSystem.RIGID_UNLOAD_REQUIRED_SEC
+      : MissionSystem.DOCK_HOLD_REQUIRED_SEC;
+
+    this.activeMission = {
+      mission: offer,
+      phase: snap.phase === 'transit' ? 'transit' : 'pickup',
+      isRigidMission,
+      hasPickedUpOnce: Boolean(snap.hasPickedUpOnce || snap.phase === 'transit'),
+      elapsedSec: Math.max(0, snap.elapsedSec),
+      collisions: Math.max(0, Math.round(snap.collisions)),
+      minCargoHealth: Math.max(0, Math.min(100, snap.minCargoHealth)),
+      peakGForce: Math.max(0, snap.peakGForce),
+      repairedDuringMission: Boolean(snap.repairedDuringMission),
+      hadJackknife: Boolean(snap.hadJackknife),
+      dirtDistancePx: Math.max(0, snap.dirtDistancePx),
+      startedAtNight: Boolean(snap.startedAtNight),
+      dockApproachStarted: Boolean(snap.dockApproachStarted),
+      dockDurationSec: Math.max(0, snap.dockDurationSec),
+      dockHoldSec: Math.max(0, Math.min(unloadRequiredSec, snap.dockHoldSec)),
+      loadHoldSec: Math.max(0, Math.min(loadRequiredSec, snap.loadHoldSec)),
+      loadRequiredSec,
+      unloadRequiredSec,
+      currentStopIndex: stopIdx,
+      totalStops,
+      reversedForUnload: Boolean(snap.reversedForUnload),
+      inPickupDock: false,
+      inTargetDock: false,
+      lastDockAlignDeg: 999,
+      trafficViolations: Math.max(0, Math.round(snap.trafficViolations)),
+      trafficFineEur: Math.max(0, Math.round(snap.trafficFineEur)),
+    };
+    this.lastCompletion = null;
+    this.notify();
+    return {
+      ok: true,
+      state: this.getActiveMission()!,
+      rigidCargoHealth:
+        isRigidMission && typeof snap.rigidCargoHealth === 'number'
+          ? Math.max(0, Math.min(100, snap.rigidCargoHealth))
+          : undefined,
+    };
   }
 
   /** Flags that the player repaired at a workshop during the current mission (disqualifies ADR_Basic). */

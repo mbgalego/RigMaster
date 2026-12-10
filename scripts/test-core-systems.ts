@@ -103,6 +103,13 @@ import {
   radToDeg,
 } from '../src/physics/kingpinMath';
 import { SaveManager, SAVE_KEYS, PREFERENCE_KEYS, SAVE_SCHEMA_VERSION } from '../src/systems/SaveManager';
+import {
+  clearAllModeSessions,
+  clearModeSession,
+  loadModeSession,
+  saveModeSession,
+  type PersistedModeSession,
+} from '../src/systems/SessionPersistence';
 import { GpsSystem, collectWorldPois, resolveCrossWaterFerryStep } from '../src/systems/GpsSystem';
 import { SCHOOL_TRUCK_LIST } from '../src/systems/SchoolTruckCatalog';
 import {
@@ -6730,6 +6737,267 @@ async function runAsyncRegressionTests(): Promise<void> {
         savannaMultiOffer?.resolvedStops?.[0]?.dockId === 'wo_town_acacia_dock' &&
         savannaRigidCount === 3,
       `biomes=${ranchoBiome}/${reservaBiome}/${oasisBiome}, alts=${ranchoAlt.toFixed(1)}/${reservaAlt.toFixed(1)}/${oasisAlt.toFixed(1)}, roads=${savannaRoads.length}(dry=${allSavannaRoadsDry}), gps=${harborToRanchoGps.length}/${ranchoToReservaGps.length}/${chemicalToAcaciaGps.length}, sprites=${savannaSpritesOnDisk}, missions=${savannaMissions.length}`,
+    );
+  }
+
+  // Live Session Autosave & Mid-Mission Reload Persistence
+  {
+    clearAllModeSessions();
+    const careerSample: PersistedModeSession = {
+      savedAt: 1_700_000_000_000,
+      coupledLead: {
+        type: 'tanker_chemical',
+        x: 162100,
+        y: -14300,
+        angle: 0.75,
+        layer: 0,
+        trailerHealth: 91,
+        cargoHealth: 88,
+        rearLights: { brakeLeft: 100, brakeRight: 85, reverseLeft: 100, reverseRight: 100 },
+        maxGForce: 0.42,
+        originWobjId: 'wo_tr_chem_1',
+      },
+      coupledPup: null,
+      missionPickupLead: null,
+      missionPickupPup: null,
+      activeMission: {
+        missionId: 'tractor_multi_savanna_circuit',
+        phase: 'transit',
+        isRigidMission: false,
+        hasPickedUpOnce: true,
+        elapsedSec: 184.5,
+        collisions: 1,
+        minCargoHealth: 88,
+        peakGForce: 0.42,
+        repairedDuringMission: false,
+        hadJackknife: false,
+        dirtDistancePx: 1240,
+        startedAtNight: true,
+        dockApproachStarted: false,
+        dockDurationSec: 0,
+        dockHoldSec: 0,
+        loadHoldSec: 0,
+        currentStopIndex: 1,
+        reversedForUnload: false,
+        trafficViolations: 1,
+        trafficFineEur: 400,
+      },
+      sandboxTruck: null,
+      timeOfDay: { dayProgress: 0.88, autoCycle: true, realTime: false },
+      gps: {
+        manualDest: { x: 195000, y: -42000, label: 'Posto Savana', kind: 'poi', poiId: 'gas_savana' },
+        mutedAutoLegKey: 'mission:tractor_multi_savanna_circuit:transit:1:lead',
+      },
+    };
+    const sandboxSample: PersistedModeSession = {
+      savedAt: 1_700_000_123_000,
+      coupledLead: null,
+      coupledPup: null,
+      missionPickupLead: null,
+      missionPickupPup: null,
+      activeMission: null,
+      sandboxTruck: {
+        type: 'tatra_phoenix_8x8',
+        upgrades: {
+          ...DEFAULT_TRUCK_UPGRADES,
+          engine: 'stage2',
+          tires: 'offroad_mud',
+          snowChainsMounted: true,
+          desertCooling: true,
+        },
+        x: 74200,
+        y: -42900,
+        angle: 1.25,
+        layer: 1,
+        fuel: 312.5,
+        damage: { ...createCleanTruckDamage(), engine: 94, overall: 97 },
+        wear: { engine: 96, brakes: 92, tires: 88 },
+      },
+      timeOfDay: { dayProgress: 0.25, autoCycle: false, realTime: false },
+      gps: null,
+    };
+
+    const savedCareer = saveModeSession('career', careerSample);
+    const savedSandbox = saveModeSession('sandbox', sandboxSample);
+    const loadedCareer = loadModeSession('career');
+    const loadedSandbox = loadModeSession('sandbox');
+
+    // Corrupt / NaN / out-of-bounds resilience
+    localStorage.setItem(
+      SAVE_KEYS.liveSession,
+      JSON.stringify({
+        version: 1,
+        career: {
+          savedAt: 'bad',
+          coupledLead: { type: 'invalid_type', x: Number.NaN, y: 99999999, angle: 0, layer: 0 },
+          coupledPup: null,
+          missionPickupLead: {
+            type: 'standard',
+            x: 5760,
+            y: 4700,
+            angle: 0,
+            layer: 0,
+            trailerHealth: 150,
+            cargoHealth: -20,
+            maxGForce: 0.2,
+          },
+          missionPickupPup: null,
+          activeMission: {
+            missionId: 'tractor_multi_savanna_circuit',
+            phase: 'transit',
+            isRigidMission: false,
+            hasPickedUpOnce: true,
+            elapsedSec: -10,
+            collisions: 2.7,
+            minCargoHealth: 110,
+            peakGForce: 0.5,
+            repairedDuringMission: false,
+            hadJackknife: false,
+            dirtDistancePx: 0,
+            startedAtNight: false,
+            dockApproachStarted: false,
+            dockDurationSec: 0,
+            dockHoldSec: 0,
+            loadHoldSec: 0,
+            currentStopIndex: 1,
+            reversedForUnload: false,
+            trafficViolations: 0,
+            trafficFineEur: 0,
+          },
+          sandboxTruck: null,
+          timeOfDay: { dayProgress: 1.5, autoCycle: true, realTime: false },
+          gps: null,
+        },
+        sandbox: sandboxSample,
+      }),
+    );
+    const sanitizedCorruptCareer = loadModeSession('career');
+    const intactSandboxAfterCorrupt = loadModeSession('sandbox');
+
+    check(
+      'SessionPersistence: isolates Career/Sandbox snapshots, sanitizes corrupt/out-of-bounds payloads & clamps metrics',
+      savedCareer &&
+        savedSandbox &&
+        loadedCareer?.coupledLead?.type === 'tanker_chemical' &&
+        loadedCareer?.coupledLead?.originWobjId === 'wo_tr_chem_1' &&
+        loadedCareer?.activeMission?.currentStopIndex === 1 &&
+        loadedSandbox?.sandboxTruck?.type === 'tatra_phoenix_8x8' &&
+        loadedSandbox?.sandboxTruck?.layer === 1 &&
+        sanitizedCorruptCareer?.coupledLead === null &&
+        sanitizedCorruptCareer?.missionPickupLead?.trailerHealth === 100 &&
+        sanitizedCorruptCareer?.missionPickupLead?.cargoHealth === 0 &&
+        sanitizedCorruptCareer?.activeMission?.elapsedSec === 0 &&
+        sanitizedCorruptCareer?.activeMission?.collisions === 3 &&
+        sanitizedCorruptCareer?.timeOfDay?.dayProgress === 0.5 &&
+        intactSandboxAfterCorrupt?.sandboxTruck?.type === 'tatra_phoenix_8x8',
+      `careerLead=${loadedCareer?.coupledLead?.type}, sandboxTruck=${loadedSandbox?.sandboxTruck?.type}, corruptLead=${sanitizedCorruptCareer?.coupledLead}`,
+    );
+
+    // MissionSystem: export & restore mid-mission (multi-stage + rigid + custom + missing template fallback)
+    MissionSystem.resetInstanceForTests();
+    ReputationSystem.resetInstanceForTests();
+    const repSes = ReputationSystem.getInstance();
+    repSes.setGameMode('sandbox');
+    const msSes = MissionSystem.getInstance();
+    const multiRestoreRes = msSes.restoreActiveMissionSnapshot(careerSample.activeMission!);
+    const multiState = msSes.getActiveMission();
+    const exportedMulti = msSes.exportActiveMissionSnapshot();
+    const expectedStop1Hub = multiState?.mission.resolvedStops?.[1]?.hubId;
+
+    // Rigid mission snapshot export/restore
+    const rigidTpl = msSes.getAllTemplates().find((t) => t.vehicleMode === 'rigid');
+    let rigidRestoreOk = false;
+    if (rigidTpl) {
+      msSes.cancelActiveMission();
+      const rigidSnap = {
+        ...careerSample.activeMission!,
+        missionId: rigidTpl.id,
+        phase: 'transit' as const,
+        isRigidMission: true,
+        currentStopIndex: 0,
+        reversedForUnload: true,
+        rigidCargoHealth: 79,
+      };
+      const rr = msSes.restoreActiveMissionSnapshot(rigidSnap);
+      const rs = msSes.getActiveMission();
+      const expRigid = msSes.exportActiveMissionSnapshot(79);
+      rigidRestoreOk =
+        rr.ok &&
+        rr.rigidCargoHealth === 79 &&
+        Boolean(rs?.isRigidMission) &&
+        rs?.phase === 'transit' &&
+        rs?.reversedForUnload === true &&
+        expRigid?.rigidCargoHealth === 79;
+    }
+
+    // Missing template fallback
+    const missingRestoreRes = msSes.restoreActiveMissionSnapshot({
+      ...careerSample.activeMission!,
+      missionId: 'nonexistent_custom_mission_999',
+    });
+
+    check(
+      'MissionSystem: restores multi-stage stop targets, rigid cargo health/reverse state & safely ignores unknown templates',
+      multiRestoreRes.ok &&
+        multiState?.phase === 'transit' &&
+        multiState?.currentStopIndex === 1 &&
+        multiState?.mission.targetHub === expectedStop1Hub &&
+        multiState?.elapsedSec === 184.5 &&
+        multiState?.trafficViolations === 1 &&
+        exportedMulti?.missionId === 'tractor_multi_savanna_circuit' &&
+        rigidRestoreOk &&
+        !missingRestoreRes.ok,
+      `stopIdx=${multiState?.currentStopIndex}, targetHub=${multiState?.mission.targetHub}/${expectedStop1Hub}, rigidOk=${rigidRestoreOk}`,
+    );
+
+    // TimeOfDaySystem + GpsSystem + ReputationSystem reset isolation
+    const todSes = TimeOfDaySystem.getInstance();
+    todSes.restoreSessionState({ dayProgress: 0.875, autoCycle: false, realTime: false });
+    const todExp = todSes.exportSessionState();
+
+    const gpsSes = new GpsSystem();
+    const leg1 = 'mission:tractor_multi_savanna_circuit:transit:1:lead';
+    const leg2 = 'mission:tractor_multi_savanna_circuit:transit:2:lead';
+    gpsSes.restoreSessionState({
+      manualDest: { x: 1200, y: 1400, label: 'Oficina Teste', kind: 'poi', poiId: 'rep_1' },
+      mutedAutoLegKey: leg1,
+    });
+    // Initial post-reload sync for leg1 preserves both manual pin and muted leg1
+    gpsSes.syncAutoDestination({ x: 5000, y: 5000, label: 'Entrega 1', kind: 'mission' }, leg1);
+    const afterInitialSync = gpsSes.getEffectiveDestination();
+    gpsSes.cancelDestination(); // clears manual pin, leaving auto muted for leg1
+    const afterClearManual = gpsSes.getEffectiveDestination();
+    // Advancing to leg2 automatically unmutes mission guidance
+    gpsSes.syncAutoDestination({ x: 7000, y: 7000, label: 'Entrega 2', kind: 'mission' }, leg2);
+    const afterLeg2 = gpsSes.getEffectiveDestination();
+
+    // Sandbox truck apply & Career reset preserves Sandbox session while clearing Career session
+    saveModeSession('career', careerSample);
+    saveModeSession('sandbox', sandboxSample);
+    const appliedSandboxTruck = repSes.applySandboxActiveTruckSnapshot(sandboxSample.sandboxTruck!, 'arctic');
+    repSes.setGameMode('career');
+    repSes.resetCareerProgress();
+    const careerAfterReset = loadModeSession('career');
+    const sandboxAfterReset = loadModeSession('sandbox');
+    clearModeSession('sandbox');
+
+    check(
+      'SessionPersistence Integrations: TimeOfDay, GpsSystem initial sync/leg advance, Sandbox truck restore & Career reset isolation',
+      Math.abs(todExp.dayProgress - 0.875) < 0.001 &&
+        todExp.autoCycle === false &&
+        afterInitialSync.dest?.label === 'Oficina Teste' &&
+        afterInitialSync.isAuto === false &&
+        afterClearManual.dest === null &&
+        afterClearManual.mutedAutoAvailable === true &&
+        afterLeg2.dest?.label === 'Entrega 2' &&
+        afterLeg2.isAuto === true &&
+        appliedSandboxTruck.type === 'tatra_phoenix_8x8' &&
+        appliedSandboxTruck.upgrades.engine === 'stage2' &&
+        appliedSandboxTruck.fuel === 312.5 &&
+        careerAfterReset === null &&
+        sandboxAfterReset?.sandboxTruck?.type === 'tatra_phoenix_8x8' &&
+        loadModeSession('sandbox') === null,
+      `tod=${todExp.dayProgress.toFixed(3)}, gpsInit=${afterInitialSync.dest?.label}, leg2Auto=${afterLeg2.isAuto}, careerCleared=${careerAfterReset === null}`,
     );
   }
 }

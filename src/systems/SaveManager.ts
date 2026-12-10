@@ -23,6 +23,7 @@ export const SAVE_KEYS = {
   playerStats: 'rigmaster_playerStats',
   companyBase: 'rigmaster_companyBase',
   completedMissions: 'rigmaster_completedMissions',
+  liveSession: 'rigmaster_live_session_v1',
 } as const;
 
 /** Device/UI preference keys kept separate from Career progression export bundles. */

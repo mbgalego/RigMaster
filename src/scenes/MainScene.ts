@@ -88,6 +88,12 @@ import {
   type GpsPoiItem,
   type GpsRouteSnapshot,
 } from '../systems/GpsSystem';
+import {
+  loadModeSession,
+  saveModeSession,
+  type PersistedModeSession,
+  type PersistedTrailerPose,
+} from '../systems/SessionPersistence';
 import { BootProgress, getAssetCategoryMessage } from '../systems/BootProgress';
 import { COLLISION_CAT, COLLISION_MASK } from '../physics/CollisionLayers';
 import {
@@ -378,8 +384,11 @@ export class MainScene extends Phaser.Scene {
   private deliveredMissionTrailers: Trailer[] = [];
   private unsubReputation: (() => void) | null = null;
   private lastFleetAutosaveAt: number = 0;
+  private isRestoringSession: boolean = false;
   private pageHideFlushHandler: (() => void) | null = null;
   private visibilityFlushHandler: (() => void) | null = null;
+  private freezeFlushHandler: (() => void) | null = null;
+  private beforeUnloadFlushHandler: (() => void) | null = null;
 
   // Damage, G-Force & Impact FX
   private impactGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -965,13 +974,14 @@ export class MainScene extends Phaser.Scene {
       this.truck.setTruckSpec(activeFleet.type, activeFleet.upgrades, false);
     }
     this.parkedTruckManager.syncWithFleet();
+    this.restoreLiveSession();
     this.trafficSystem = new TrafficSystem(this, this.roadNetwork, this.world.objects, this.audio);
     this.unsubReputation?.();
     this.unsubReputation = this.reputationSystem.subscribe(() => {
       this.parkedTruckManager?.syncWithFleet();
     });
 
-    // H1: flush live active truck state on pagehide / tab hide
+    // H1 + Session Autosave: flush live active truck & session snapshot on hide/freeze/unload
     this.pageHideFlushHandler = () => {
       this.syncActiveTruckStateToFleet(true);
     };
@@ -980,8 +990,16 @@ export class MainScene extends Phaser.Scene {
         this.syncActiveTruckStateToFleet(true);
       }
     };
+    this.freezeFlushHandler = () => {
+      this.syncActiveTruckStateToFleet(true);
+    };
+    this.beforeUnloadFlushHandler = () => {
+      this.syncActiveTruckStateToFleet(true);
+    };
     window.addEventListener('pagehide', this.pageHideFlushHandler);
+    window.addEventListener('beforeunload', this.beforeUnloadFlushHandler);
     document.addEventListener('visibilitychange', this.visibilityFlushHandler);
+    document.addEventListener('freeze', this.freezeFlushHandler);
 
     this.events.once('shutdown', () => {
       this.syncActiveTruckStateToFleet(true);
@@ -989,9 +1007,17 @@ export class MainScene extends Phaser.Scene {
         window.removeEventListener('pagehide', this.pageHideFlushHandler);
         this.pageHideFlushHandler = null;
       }
+      if (this.beforeUnloadFlushHandler) {
+        window.removeEventListener('beforeunload', this.beforeUnloadFlushHandler);
+        this.beforeUnloadFlushHandler = null;
+      }
       if (this.visibilityFlushHandler) {
         document.removeEventListener('visibilitychange', this.visibilityFlushHandler);
         this.visibilityFlushHandler = null;
+      }
+      if (this.freezeFlushHandler) {
+        document.removeEventListener('freeze', this.freezeFlushHandler);
+        this.freezeFlushHandler = null;
       }
       this.unsubReputation?.();
       this.unsubReputation = null;
@@ -1087,6 +1113,7 @@ export class MainScene extends Phaser.Scene {
     );
     this.cameras.main.setBackgroundColor(0x0a2338); // ocean blue behind the island
     this.cameras.main.startFollow(this.truck.container, true, 0.16, 0.16);
+    this.cameras.main.centerOn(this.truck.body.position.x, this.truck.body.position.y);
     // Responsive default zoom: small screens (phones) start more zoomed out
     this.cameras.main.setZoom(Phaser.Math.Clamp(
       Math.min(this.scale.width / 900, this.scale.height / 620), 0.5, 1.0,
@@ -1893,6 +1920,299 @@ export class MainScene extends Phaser.Scene {
     const ty = this.truck.body.position.y;
     const hub = this.garageSystem.findHubForPosition(tx, ty);
     this.reputationSystem.syncActiveTruckState(this.truck.exportFleetSnapshot(hub), persist);
+    if (persist) {
+      this.saveLiveSession();
+    }
+  }
+
+  private exportTrailerSnapshot(tr: Trailer | null): PersistedTrailerPose | null {
+    if (!tr) return null;
+    return {
+      type: tr.type,
+      x: tr.body.position.x,
+      y: tr.body.position.y,
+      angle: tr.body.angle,
+      layer: tr.layer,
+      trailerHealth: tr.trailerHealth,
+      cargoHealth: tr.cargoHealth,
+      rearLights: { ...tr.rearLights },
+      maxGForce: tr.maxGForce,
+      originWobjId: tr.originWobjId ?? tr.wobjId,
+    };
+  }
+
+  /** Persists complete live gameplay state (active mission, coupled/loose mission trailers, Sandbox truck, time, GPS). */
+  public saveLiveSession(): void {
+    if (this.isRestoringSession || !this.truck || !this.reputationSystem || !this.garageSystem || this.isEditorMode) {
+      return;
+    }
+    if (this.licenseSystem?.getActiveExam().active) return;
+
+    const mode = this.reputationSystem.getGameMode();
+    const mgr = TrailerManager.getInstance(this);
+    const coupledLead = this.exportTrailerSnapshot(this.trailer);
+    const coupledPup = this.exportTrailerSnapshot(this.pupTrailer);
+
+    const missionPickupLead =
+      this.missionPickupLead && this.missionPickupLead !== this.trailer && mgr.isLoose(this.missionPickupLead)
+        ? this.exportTrailerSnapshot(this.missionPickupLead)
+        : null;
+    const missionPickupPup =
+      this.missionPickupPup && this.missionPickupPup !== this.pupTrailer && mgr.isLoose(this.missionPickupPup)
+        ? this.exportTrailerSnapshot(this.missionPickupPup)
+        : null;
+
+    const activeMission = this.missionSystem?.exportActiveMissionSnapshot(this.truck.rigidCargoHealth) ?? null;
+
+    const sandboxTruck =
+      mode === 'sandbox'
+        ? {
+            type: this.truck.truckType,
+            upgrades: { ...this.truck.upgrades },
+            x: this.truck.body.position.x,
+            y: this.truck.body.position.y,
+            angle: this.truck.body.angle,
+            layer: this.truck.layer,
+            fuel: this.truck.fuelLevel,
+            damage: {
+              ...this.truck.damage,
+              rearLights: { ...this.truck.damage.rearLights },
+            },
+            wear: { ...this.truck.wear },
+          }
+        : null;
+
+    const session: PersistedModeSession = {
+      savedAt: Date.now(),
+      coupledLead,
+      coupledPup,
+      missionPickupLead,
+      missionPickupPup,
+      activeMission,
+      sandboxTruck,
+      timeOfDay: this.timeOfDaySystem?.exportSessionState() ?? null,
+      gps: this.gpsSystem?.exportSessionState() ?? null,
+    };
+
+    saveModeSession(mode, session);
+  }
+
+  private deduplicateWorldTrailerObject(wobjId: string | undefined, mgr: TrailerManager): void {
+    if (!wobjId) return;
+    const dup = mgr.loose.find((tr) => tr.wobjId === wobjId || tr.originWobjId === wobjId);
+    if (dup) {
+      mgr.removeLoose(dup);
+    }
+    if (this.world?.objects.get(wobjId)) {
+      this.world.objects.remove(wobjId);
+      this.world.version++;
+    }
+  }
+
+  private restoreLooseMissionTrailerFromSnapshot(snap: PersistedTrailerPose, mgr: TrailerManager): Trailer {
+    this.deduplicateWorldTrailerObject(snap.originWobjId, mgr);
+    const tr = mgr.spawnAt(snap.x, snap.y, snap.type, snap.angle, false);
+    tr.originWobjId = snap.originWobjId;
+    tr.trailerHealth = snap.trailerHealth;
+    tr.cargoHealth = snap.cargoHealth;
+    tr.rearLights = { ...snap.rearLights };
+    tr.maxGForce = snap.maxGForce;
+    const elev = this.roadNetwork.initialLayerAt(snap.x, snap.y);
+    const z = snap.layer === 1 ? 1 : elev.layer === snap.layer ? elev.z : 0;
+    tr.setElevation(snap.layer, z);
+    tr.syncBlocker();
+    this.missionSpawnedTrailers.push(tr);
+    return tr;
+  }
+
+  private restoreCoupledTrailersFromSnapshot(
+    leadSnap: PersistedTrailerPose,
+    pupSnap: PersistedTrailerPose | null,
+    mgr: TrailerManager,
+  ): void {
+    if (!this.truck || this.truck.isRigid) return;
+    this.deduplicateWorldTrailerObject(leadSnap.originWobjId, mgr);
+
+    const lead = new Trailer(this, {
+      x: leadSnap.x,
+      y: leadSnap.y,
+      angle: leadSnap.angle,
+      type: leadSnap.type,
+    });
+    lead.originWobjId = leadSnap.originWobjId;
+    lead.setPosition(leadSnap.x, leadSnap.y, leadSnap.angle);
+    lead.trailerHealth = leadSnap.trailerHealth;
+    lead.cargoHealth = leadSnap.cargoHealth;
+    lead.rearLights = { ...leadSnap.rearLights };
+    lead.maxGForce = leadSnap.maxGForce;
+    lead.setCoupledState(true);
+
+    const noseInset =
+      isBitremLeadType(lead.type) ? 14 :
+      lead.type === 'long_cargo' ? 18 :
+      lead.type === 'flatbed_heavy' || lead.type === 'flatbed_pipes' ? 16 : 14;
+    const jackknifeDeg =
+      isBitremLeadType(lead.type) ? 65 :
+      lead.type === 'long_cargo' ? 72 :
+      lead.type === 'flatbed_heavy' || lead.type === 'flatbed_pipes' ? 73 :
+      lead.type === 'timber' || lead.type === 'tanker_fuel' || lead.type === 'tanker_crude' ? 74 : 75;
+
+    this.trailer = lead;
+    this.decoupleLockout = null;
+    this.kingpin = new Kingpin(this, this.truck.body, lead.body, lead.length, {
+      parentOffset: { x: 0, y: this.truck.hitchOffsetY },
+      trailerOffset: { x: 0, y: -lead.length / 2 + noseInset },
+      jackknifeLimitDeg: jackknifeDeg,
+      mechanicalLockDeg: 95,
+    });
+
+    this.currentVehicleConfig =
+      lead.type === 'bitrem_lead' || lead.type === 'bitrem_pup'
+        ? 'bitrem'
+        : lead.type === 'bitrem_tanker_lead' || lead.type === 'bitrem_tanker_pup'
+          ? 'bitrem_tanker'
+          : (lead.type as VehicleConfigType);
+
+    let pup: Trailer | null = null;
+    if (pupSnap && isBitremLeadType(lead.type)) {
+      this.deduplicateWorldTrailerObject(pupSnap.originWobjId, mgr);
+      pup = new Trailer(this, {
+        x: pupSnap.x,
+        y: pupSnap.y,
+        angle: pupSnap.angle,
+        type: pupSnap.type,
+      });
+      pup.originWobjId = pupSnap.originWobjId;
+      pup.setPosition(pupSnap.x, pupSnap.y, pupSnap.angle);
+      pup.trailerHealth = pupSnap.trailerHealth;
+      pup.cargoHealth = pupSnap.cargoHealth;
+      pup.rearLights = { ...pupSnap.rearLights };
+      pup.maxGForce = pupSnap.maxGForce;
+      pup.setCoupledState(true);
+
+      this.pupTrailer = pup;
+      this.pupKingpin = new Kingpin(this, lead.body, pup.body, pup.length, {
+        parentOffset: { x: 0, y: lead.length / 2 - 18 },
+        trailerOffset: { x: 0, y: -pup.length / 2 + 14 },
+        jackknifeLimitDeg: 65,
+        mechanicalLockDeg: 95,
+      });
+    }
+
+    const truckElev = this.roadNetwork.initialLayerAt(this.truck.body.position.x, this.truck.body.position.y);
+    const leadElev = this.roadNetwork.initialLayerAt(lead.body.position.x, lead.body.position.y);
+    const pupElev = pup ? this.roadNetwork.initialLayerAt(pup.body.position.x, pup.body.position.y) : null;
+    const truckZ = this.truck.layer === 1 ? 1 : truckElev.layer === this.truck.layer ? truckElev.z : 0;
+    const leadZ = leadSnap.layer === 1 ? 1 : leadElev.layer === leadSnap.layer ? leadElev.z : 0;
+    const pupZ = pup && pupSnap ? (pupSnap.layer === 1 ? 1 : pupElev && pupElev.layer === pupSnap.layer ? pupElev.z : 0) : 0;
+    const rigElevatedVisual =
+      this.truck.layer === 1 || truckZ >= 0.06 ||
+      leadSnap.layer === 1 || leadZ >= 0.06 ||
+      (pupSnap !== null && (pupSnap.layer === 1 || pupZ >= 0.06));
+
+    this.truck.setElevation(this.truck.layer, truckZ, rigElevatedVisual);
+    lead.setElevation(leadSnap.layer, leadZ, rigElevatedVisual);
+    if (pup && pupSnap) {
+      pup.setElevation(pupSnap.layer, pupZ, rigElevatedVisual);
+    }
+
+    const lit = this.isWebGLLightingActive();
+    this.truck.setLightingEnabled(lit);
+    lead.setLightingEnabled(lit);
+    pup?.setLightingEnabled(lit);
+    lead.update(16, false);
+    pup?.update(16, false);
+  }
+
+  /** Restores interrupted session state (active mission, coupled rig, rigid payload, Sandbox truck, time, GPS). */
+  private restoreLiveSession(): void {
+    if (!this.truck || !this.reputationSystem || !this.garageSystem) return;
+    if (this.licenseSystem?.getActiveExam().active) return;
+
+    const mode = this.reputationSystem.getGameMode();
+    const session = loadModeSession(mode);
+    if (!session) return;
+
+    this.isRestoringSession = true;
+    try {
+      if (session.timeOfDay) {
+        this.timeOfDaySystem.restoreSessionState(session.timeOfDay);
+      }
+
+      if (mode === 'sandbox' && session.sandboxTruck) {
+        const hub = this.garageSystem.findHubForPosition(session.sandboxTruck.x, session.sandboxTruck.y);
+        const applied = this.reputationSystem.applySandboxActiveTruckSnapshot(session.sandboxTruck, hub);
+        this.truck.applyFleetState(applied);
+        this.parkedTruckManager?.syncWithFleet();
+      }
+
+      const tx = this.truck.body.position.x;
+      const ty = this.truck.body.position.y;
+      const truckElev = this.roadNetwork.initialLayerAt(tx, ty);
+      const truckZ = this.truck.layer === 1 ? 1 : truckElev.layer === this.truck.layer ? truckElev.z : 0;
+      this.truck.setElevation(this.truck.layer, truckZ, this.truck.layer === 1 || truckZ >= 0.06);
+      this.truck.setLightingEnabled(this.isWebGLLightingActive());
+
+      const mgr = TrailerManager.getInstance(this);
+      if (session.coupledLead && !this.truck.isRigid) {
+        this.restoreCoupledTrailersFromSnapshot(session.coupledLead, session.coupledPup, mgr);
+      }
+
+      if (session.missionPickupLead) {
+        this.missionPickupLead = this.restoreLooseMissionTrailerFromSnapshot(session.missionPickupLead, mgr);
+      }
+      if (session.missionPickupPup) {
+        this.missionPickupPup = this.restoreLooseMissionTrailerFromSnapshot(session.missionPickupPup, mgr);
+      }
+
+      if (session.activeMission) {
+        const res = this.missionSystem.restoreActiveMissionSnapshot(session.activeMission);
+        if (res.ok && res.state) {
+          this.missionCollisionTracker = this.getTotalRigCollisions();
+          const st = res.state;
+          if (st.isRigidMission) {
+            this.truck.rigidCargoHealth = res.rigidCargoHealth ?? 100;
+            const cargoKind = st.mission.rigidCargoKind ?? 'pallets';
+            const loadedDrag = st.mission.rigidPayloadDrag ?? 1.2;
+            if (st.phase === 'pickup') {
+              const prog = Phaser.Math.Clamp(st.loadHoldSec / Math.max(0.1, st.loadRequiredSec), 0, 1);
+              this.truck.setRigidPayloadState({
+                mode: 'idle',
+                payloadRatio: prog,
+                workProgress: prog,
+                cargoKind,
+                payloadDragFactor: 1 + (loadedDrag - 1) * prog,
+              });
+            } else {
+              const totalStops = Math.max(1, st.totalStops);
+              const baseRemaining = Math.max(0, (totalStops - st.currentStopIndex) / totalStops);
+              this.truck.setRigidPayloadState({
+                mode: 'loaded',
+                payloadRatio: baseRemaining,
+                workProgress: 0,
+                cargoKind,
+                payloadDragFactor: 1 + (loadedDrag - 1) * baseRemaining,
+              });
+            }
+          } else if (st.phase === 'pickup' && !this.missionPickupLead) {
+            this.ensureMissionPickupTrailer(st.mission);
+          }
+          this.setCouplingNotice(
+            `Sessão restaurada — missão retomada: ${st.mission.title}`,
+            'info',
+            5500,
+          );
+        }
+      }
+
+      if (session.gps) {
+        this.gpsSystem.restoreSessionState(session.gps);
+      }
+
+      this.missionCollisionTracker = this.getTotalRigCollisions();
+    } finally {
+      this.isRestoringSession = false;
+    }
   }
 
   private getSingleRigOffset(configType: VehicleConfigType): number {
@@ -3114,6 +3434,7 @@ export class MainScene extends Phaser.Scene {
     } else {
       this.startEngine();
     }
+    this.syncActiveTruckStateToFleet(true);
     return true;
   }
 
@@ -3250,6 +3571,7 @@ export class MainScene extends Phaser.Scene {
       } else {
         this.startEngine();
       }
+      this.syncActiveTruckStateToFleet(true);
     } else {
       this.audio.playRefuelEnd();
     }
@@ -3629,6 +3951,7 @@ export class MainScene extends Phaser.Scene {
     this.cleanupMissionSpawnedTrailers();
     this.truck?.resetRigidPayload();
     this.missionSystem.cancelActiveMission();
+    this.saveLiveSession();
   }
 
   /** Starts a hub mission, ensures its pickup trailer exists at the origin hub, and syncs state. */
@@ -3682,6 +4005,7 @@ export class MainScene extends Phaser.Scene {
         'info',
         8000,
       );
+      this.saveLiveSession();
       return true;
     }
 
@@ -3706,6 +4030,7 @@ export class MainScene extends Phaser.Scene {
         8000,
       );
     }
+    this.saveLiveSession();
     return true;
   }
 
@@ -4193,6 +4518,7 @@ export class MainScene extends Phaser.Scene {
     // If this trailer was editor-placed, its data-only world object must go —
     // otherwise a later rebuild would respawn a duplicate at the old position.
     if (t.wobjId) {
+      t.originWobjId = t.wobjId;
       this.world.objects.remove(t.wobjId);
       this.world.version++;
       t.wobjId = undefined;
@@ -4239,6 +4565,7 @@ export class MainScene extends Phaser.Scene {
 
     this.setCouplingNotice(`Acoplado: ${t.cargoName}`, 'success');
     this.audio.playTrailerCouple();
+    this.saveLiveSession();
   }
 
   /** Attaches a pup to the rear fifth wheel of the coupled bitrem lead. */
@@ -4254,6 +4581,7 @@ export class MainScene extends Phaser.Scene {
     this.settleTrailerOntoHitch(t, this.getLeadRearHitch(lead));
     // Editor-placed pup: drop the backing world object (no respawn duplicates)
     if (t.wobjId) {
+      t.originWobjId = t.wobjId;
       this.world.objects.remove(t.wobjId);
       this.world.version++;
       t.wobjId = undefined;
@@ -4270,6 +4598,7 @@ export class MainScene extends Phaser.Scene {
 
     this.setCouplingNotice(`Acoplado: ${t.cargoName}`, 'success');
     this.audio.playTrailerCouple();
+    this.saveLiveSession();
   }
 
   /**
@@ -4336,6 +4665,7 @@ export class MainScene extends Phaser.Scene {
         );
       }
     }
+    this.saveLiveSession();
   }
 
   /**
@@ -5652,6 +5982,9 @@ export class MainScene extends Phaser.Scene {
               6500,
             );
           }
+          if (activeAfter && (activeAfter.phase !== prevPhase || activeAfter.currentStopIndex !== prevStopIndex)) {
+            this.syncActiveTruckStateToFleet(true);
+          }
         }
       } else if (this.truck.rigidWorkMode !== 'idle') {
         this.truck.resetRigidPayload();
@@ -6643,6 +6976,7 @@ export class MainScene extends Phaser.Scene {
       this.telemetry.gps = this.gpsSystem.getHudState();
     }
     this.setCouplingNotice(`GPS definido: ${dest.label}`, 'info', 3000);
+    this.saveLiveSession();
   }
 
   /** Cancels the currently active GPS route (clears manual pin/POI or mutes active mission/exam GPS leg). */
@@ -6652,6 +6986,7 @@ export class MainScene extends Phaser.Scene {
     if (res.clearedManual || res.mutedAuto) {
       this.setCouplingNotice('Destino GPS cancelado', 'info', 2500);
     }
+    this.saveLiveSession();
   }
 
   /** Restores automatic GPS routing for an active mission or exam if previously cancelled/overridden. */
@@ -6673,6 +7008,7 @@ export class MainScene extends Phaser.Scene {
       this.lastGpsUpdateAt = now;
       this.telemetry.gps = this.gpsSystem.getHudState();
     }
+    this.saveLiveSession();
   }
 
   public getGpsRouteSnapshot(): GpsRouteSnapshot {

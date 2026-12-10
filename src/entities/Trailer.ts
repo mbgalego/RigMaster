@@ -183,6 +183,8 @@ export class Trailer {
   public hasPrevHitch: boolean = false;
   /** WorldObject id when this loose trailer was placed by the editor (data-only 'trailer' object). */
   public wobjId?: string;
+  /** Original WorldObject id preserved across couple/decouple so reload deduplicates spawned world trailers. */
+  public originWobjId?: string;
   /** Vertical layer (0 = ground, 1 = elevated viaduct) and continuous ramp progress z in [0, 1]. */
   public layer: 0 | 1 = 0;
   public elevationZ: number = 0;
