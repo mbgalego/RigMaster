@@ -922,7 +922,10 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                           ) : am.totalStops > 1 ? (
                             <>
                               <span className="sm:hidden">Par. {am.currentStopIndex + 1}/{am.totalStops}</span>
-                              <span className="hidden sm:inline">Paragem {am.currentStopIndex + 1}/{am.totalStops} · Entregar</span>
+                              <span className="hidden sm:inline">
+                                Paragem {am.currentStopIndex + 1}/{am.totalStops} ·{' '}
+                                {am.mission.resolvedStops?.[am.currentStopIndex]?.operation === 'load' ? 'Carregar' : 'Entregar'}
+                              </span>
                             </>
                           ) : (
                             <>
@@ -930,6 +933,14 @@ export const DrivingOverlays: React.FC<DrivingOverlaysProps> = React.memo(
                               <span className="hidden sm:inline">Passo 2/2 · Entregar</span>
                             </>
                           )
+                        ) : !isPickup && am.totalStops > 1 ? (
+                          <>
+                            <span className="sm:hidden">Etapa {am.currentStopIndex + 1}/{am.totalStops}</span>
+                            <span className="hidden sm:inline">
+                              Etapa {am.currentStopIndex + 1}/{am.totalStops} ·{' '}
+                              {am.mission.resolvedStops?.[am.currentStopIndex]?.operation === 'load' ? 'Carregar' : 'Descarregar'}
+                            </span>
+                          </>
                         ) : (
                           <>
                             <span className="sm:hidden">{isPickup ? '1/2 Recolha' : '2/2 Entrega'}</span>

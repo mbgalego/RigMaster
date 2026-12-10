@@ -66,10 +66,10 @@ export const WORLD_GEOGRAPHY_CONFIG = {
     /** Original RigWorld island dimensions (kept intact so existing hubs stay 100% preserved). */
     origW: 13824,
     origH: 10240,
-    /** Massive continental expansion + 5 offshore islands (147.5 km × 131.1 km). */
+    /** Massive continental expansion + 5 offshore islands + Irregular East Continent (~278.5 km × 131.1 km). */
     worldMinX: -16384,
     worldMinY: -65536,
-    worldW: 131072,
+    worldW: 262144,
     worldH: 65536,
   },
   shoreThresholds: {
@@ -168,6 +168,32 @@ export const WORLD_GEOGRAPHY_CONFIG = {
       fadeEnd: 240,
       depthPenalty: 1400,
     },
+    /** Irregular Eastern Archipelago-Continent (x ~ 130k..252k), sculpted with deep bays, capes & peninsulas. */
+    eastIrregularLand: {
+      ellipses: [
+        { cx: 141500, cy: 2000, rx: 11500, ry: 15500 },    // West Gateway Peninsula (bridgeheads)
+        { cx: 162000, cy: -15500, rx: 16500, ry: 11200 },  // Chemical Plant Peninsula
+        { cx: 184500, cy: -28500, rx: 13800, ry: 10200 },  // North Jagged Cape
+        { cx: 205000, cy: -21000, rx: 9800, ry: 8200 },    // Northeast Spit
+        { cx: 177000, cy: 4000, rx: 19500, ry: 12200 },    // Central Ribeira Basin
+        { cx: 226000, cy: -6000, rx: 16500, ry: 12500 },   // East Cove Maritime Cape
+        { cx: 241000, cy: -16000, rx: 8800, ry: 6200 },    // Far NE Rocky Spit
+        { cx: 233000, cy: 11500, rx: 9200, ry: 8000 },     // Enseada Southern Hook
+        { cx: 172000, cy: 24500, rx: 16500, ry: 10500 },   // West Oilfield Ridge
+        { cx: 150000, cy: 26500, rx: 9200, ry: 6800 },     // SW Rocky Headland
+        { cx: 204000, cy: 26500, rx: 20500, ry: 13000 },   // Southeast Oilfield Basin
+        { cx: 228500, cy: 32500, rx: 11500, ry: 8200 },    // Far SE Coastal Boot
+      ] as readonly EllipseShape[],
+      capsules: [
+        { ax: 142500, ay: -5500, bx: 157500, by: -12500, radius: 7800 }, // North Bay Isthmus
+        { ax: 144500, ay: 2000, bx: 196000, by: 2500, radius: 9200 },    // Central Spine
+        { ax: 192000, ay: 1000, bx: 222000, by: -5500, radius: 8400 },   // East Cove Isthmus
+        { ax: 178000, ay: 8000, bx: 188000, by: 23000, radius: 7400 },   // South Pass Corridor
+        { ax: 223000, ay: 1500, bx: 211000, by: 22500, radius: 6400 },   // East Bay Coastal Link
+      ] as readonly CapsuleShape[],
+      smoothK: 1350,
+      unionK: 950,
+    },
     islets: [
       { cx: 10550, cy: -2550, rx: 640, ry: 340 },
       { cx: 11420, cy: -2050, rx: 260, ry: 190 },
@@ -176,6 +202,13 @@ export const WORLD_GEOGRAPHY_CONFIG = {
       { cx: 36500, cy: 36500, rx: 820, ry: 480 },
       { cx: 124500, cy: 2000, rx: 950, ry: 520 },
       { cx: 4250, cy: 17900, rx: 360, ry: 270 },
+      { cx: 128500, cy: -14000, rx: 1200, ry: 750 },
+      { cx: 128000, cy: 18500, rx: 1350, ry: 820 },
+      { cx: 178500, cy: -14500, rx: 1100, ry: 680 },
+      { cx: 215000, cy: 12500, rx: 1050, ry: 650 },
+      { cx: 247500, cy: -3500, rx: 1300, ry: 780 },
+      { cx: 195000, cy: -41000, rx: 1450, ry: 880 },
+      { cx: 243000, cy: 26000, rx: 1250, ry: 720 },
     ] as readonly EllipseShape[],
   },
   offshoreIslands: {
@@ -325,6 +358,26 @@ export const WORLD_GEOGRAPHY_CONFIG = {
       flatArctic: { cx: 74000, cy: -43000, innerR: 1250, outerR: 2700 },
       flatLake: { cx: 70000, cy: -38500, rx: 4100, ry: 2150, innerEdge: 0.80, outerEdge: 1.18 },
       flatOasis: { cx: 74000, cy: 44000, innerR: 1250, outerR: 2800 },
+    },
+    eastIrregular: {
+      maskStartX: 129500,
+      maskEndX: 133500,
+      peaks: [
+        { cx: 186000, cy: -30500, rx: 9800, ry: 6400, heightM: 280, innerEdge: 0.22, outerEdge: 1.08, smoothK: 55 },
+        { cx: 198500, cy: -8500, rx: 6200, ry: 4200, heightM: 185, innerEdge: 0.20, outerEdge: 1.06, smoothK: 45 },
+        { cx: 217500, cy: 34500, rx: 9500, ry: 5800, heightM: 195, innerEdge: 0.26, outerEdge: 1.06, smoothK: 50 },
+      ] as readonly ElevationPeakSpec[],
+      flatZones: [
+        { cx: 162000, cy: -14500, innerR: 1600, outerR: 3200 }, // HUB Fábrica Química
+        { cx: 204000, cy: 26500, innerR: 2200, outerR: 4200 },  // HUB Poços de Petróleo
+        { cx: 225000, cy: -5500, innerR: 1700, outerR: 3400 },  // HUB Terminal da Enseada
+        { cx: 178000, cy: 3500, innerR: 1700, outerR: 3400 },   // HUB Entreposto da Ribeira
+        { cx: 141500, cy: 2000, innerR: 1400, outerR: 2800 },   // Vila da Ponte
+        { cx: 153000, cy: -10500, innerR: 1300, outerR: 2600 }, // Vila do Pinhal Norte
+        { cx: 170000, cy: 3500, innerR: 1300, outerR: 2600 },   // Vila Central da Ribeira
+        { cx: 198000, cy: -2500, innerR: 1300, outerR: 2600 },  // Aldeia da Serra Leste
+        { cx: 186000, cy: 21500, innerR: 1300, outerR: 2600 },  // Vila dos Poços
+      ],
     },
     serraDosVentos: {
       summit: { cx: -3350, cy: -2950, rx: 2450, ry: 1850, heightM: 640, innerEdge: 0.32, outerEdge: 1.18, smoothK: 55 } satisfies ElevationPeakSpec,

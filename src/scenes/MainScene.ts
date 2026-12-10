@@ -129,8 +129,13 @@ export type VehicleConfigType =
   | 'tanker_milk'
   | 'long_cargo'
   | 'flatbed_heavy'
+  | 'flatbed_pipes'
   | 'timber'
   | 'tanker_fuel'
+  | 'tanker_chemical'
+  | 'tanker_crude'
+  | 'silo_bulk'
+  | 'container_hazmat'
   | 'bitrem'
   | 'bitrem_tanker'
   | 'fragile_glass'
@@ -1894,8 +1899,13 @@ export class MainScene extends Phaser.Scene {
     switch (configType) {
       case 'long_cargo': base = 155; break;
       case 'flatbed_heavy': base = 140; break;
+      case 'flatbed_pipes': base = 136; break;
+      case 'tanker_crude': base = 132; break;
       case 'timber': base = 131; break;
       case 'tanker_fuel': base = 128; break;
+      case 'tanker_chemical': base = 122; break;
+      case 'silo_bulk': base = 119; break;
+      case 'container_hazmat': base = 117; break;
       case 'tanker_hazmat': base = 117; break;
       case 'bitrem':
       case 'bitrem_tanker': base = 87.5; break;
@@ -2024,11 +2034,11 @@ export class MainScene extends Phaser.Scene {
 
       const noseInset =
         trailerType === 'long_cargo' ? 18 :
-        trailerType === 'flatbed_heavy' ? 16 : 14;
+        (trailerType === 'flatbed_heavy' || trailerType === 'flatbed_pipes') ? 16 : 14;
       const jackknifeDeg =
         trailerType === 'long_cargo' ? 72 :
-        trailerType === 'flatbed_heavy' ? 73 :
-        (trailerType === 'timber' || trailerType === 'tanker_fuel') ? 74 : 75;
+        (trailerType === 'flatbed_heavy' || trailerType === 'flatbed_pipes') ? 73 :
+        (trailerType === 'timber' || trailerType === 'tanker_fuel' || trailerType === 'tanker_crude') ? 74 : 75;
 
       this.kingpin = new Kingpin(this, this.truck.body, this.trailer.body, this.trailer.length, {
         parentOffset: { x: 0, y: this.truck.hitchOffsetY },
@@ -5623,6 +5633,14 @@ export class MainScene extends Phaser.Scene {
               'success',
               7000,
             );
+          } else if (activeAfter && activeAfter.currentStopIndex > prevStopIndex) {
+            const prevStopOp = activeAfter.mission.resolvedStops?.[prevStopIndex]?.operation ?? 'unload';
+            this.setCouplingNotice(
+              `Etapa ${prevStopIndex + 1}/${activeAfter.totalStops} (${prevStopOp === 'load' ? 'Carga' : 'Descarga'}) concluída! Próximo destino: ${activeAfter.mission.targetHubName} · ${activeAfter.mission.targetDock.label}`,
+              'success',
+              7000,
+            );
+            this.audio.playRefuelEnd();
           } else if (activeAfter && prevPhase === 'transit' && activeAfter.phase === 'pickup') {
             this.setCouplingNotice(
               'Atrelado da missão desengatado — volte a acoplar para retomar a entrega',
@@ -5663,8 +5681,8 @@ export class MainScene extends Phaser.Scene {
             ? missionNavTarget.isRigidMission
               ? `Carregar · ${missionNavTarget.rigidCargoLabel ?? missionNavTarget.pickupHubName}`
               : `Recolher ${missionNavTarget.trailerLabel}`
-            : missionNavTarget.isRigidMission && (missionNavTarget.totalStops ?? 1) > 1
-              ? `Paragem ${(missionNavTarget.stopIndex ?? 0) + 1}/${missionNavTarget.totalStops} · ${missionNavTarget.targetHubName}`
+            : (missionNavTarget.totalStops ?? 1) > 1
+              ? `Paragem ${(missionNavTarget.stopIndex ?? 0) + 1}/${missionNavTarget.totalStops} · ${missionNavTarget.currentStopOperation === 'load' ? 'Carregar' : 'Entregar'} · ${missionNavTarget.targetHubName}`
               : `Entregar · ${missionNavTarget.targetHubName}`;
         const subtitle =
           missionNavTarget.phase === 'pickup'
@@ -6361,6 +6379,9 @@ export class MainScene extends Phaser.Scene {
       pickupPos: null,
       deliveryPos,
       hasWrongTrailerCoupled: false,
+      stopIndex: active.currentStopIndex,
+      totalStops: active.totalStops,
+      currentStopOperation: active.mission.resolvedStops?.[active.currentStopIndex]?.operation ?? 'unload',
     };
   }
 

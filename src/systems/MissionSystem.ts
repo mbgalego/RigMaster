@@ -32,6 +32,7 @@ import {
   NIGHT_WINDOW_START_HOUR,
   TimeOfDaySystem,
 } from './TimeOfDaySystem';
+import { SAVE_KEYS, SaveManager } from './SaveManager';
 import islandMissionProfilesData from '../data/islandMissionProfiles.json';
 
 export function isNightMissionTemplate(
@@ -53,6 +54,8 @@ export type RigidCargoKind = 'concrete' | 'gravel' | 'machinery' | 'pallets' | '
 export interface RigidDeliveryStopSpec {
   hubId: HubId;
   dockIndex: number;
+  dockId?: string;
+  operation?: 'load' | 'unload';
   label?: string;
 }
 
@@ -60,6 +63,8 @@ export interface ResolvedDeliveryStop {
   hubId: HubId;
   hubName: string;
   dockIndex: number;
+  dockId?: string;
+  operation: 'load' | 'unload';
   dock: HubDockSpec;
 }
 
@@ -99,7 +104,9 @@ export interface MissionTemplate {
   rigidPayloadDrag?: number;
   /** Origin hub dock index used as the loading bay for rigid missions. */
   pickupDockIndex?: number;
-  /** Optional multi-stop delivery sequence for urban rigid routes. */
+  /** Optional WorldObject ID of the loading bay for rigid missions. */
+  pickupDockId?: string;
+  /** Optional multi-stop load/unload sequence for tractor or urban rigid routes. */
   deliveryStops?: RigidDeliveryStopSpec[];
   /** True when the rigid vehicle must engage reverse near/in the bay to dump cargo (e.g. tipper). */
   requireReverseUnload?: boolean;
@@ -138,6 +145,11 @@ export const TRAILER_TYPE_LABELS: Record<TrailerType, string> = {
   bitrem_tanker_pup: 'Bitrem Cisterna (2.º)',
   fragile_glass: 'Vidro Frágil',
   tanker_hazmat: 'Cisterna ADR',
+  tanker_chemical: 'Cisterna Química',
+  tanker_crude: 'Cisterna Petrolífera',
+  flatbed_pipes: 'Prancha de Tubagens',
+  silo_bulk: 'Silo Granel',
+  container_hazmat: 'Contentor ADR',
 };
 
 /** Lead trailer types available for selection in the Mission Editor (pups auto-pair with their leads). */
@@ -154,6 +166,11 @@ export const EDITABLE_MISSION_TRAILER_TYPES: TrailerType[] = [
   'bitrem_tanker_lead',
   'fragile_glass',
   'tanker_hazmat',
+  'tanker_chemical',
+  'tanker_crude',
+  'flatbed_pipes',
+  'silo_bulk',
+  'container_hazmat',
 ];
 
 /** Single source of truth for active mission navigation (world GPS arrow, minimap, world map, HUD). */
@@ -175,6 +192,7 @@ export interface MissionNavTarget {
   rigidCargoLabel?: string;
   stopIndex?: number;
   totalStops?: number;
+  currentStopOperation?: 'load' | 'unload';
   requireReverseUnload?: boolean;
 }
 
@@ -281,6 +299,11 @@ const CARGO_RISK_WEIGHT: Record<TrailerType, number> = {
   bitrem_tanker_pup: 1.48,
   fragile_glass: 1.55,
   tanker_hazmat: 1.65,
+  tanker_chemical: 1.62,
+  tanker_crude: 1.38,
+  flatbed_pipes: 1.24,
+  silo_bulk: 1.15,
+  container_hazmat: 1.5,
 };
 
 /**
@@ -1223,6 +1246,332 @@ export const MISSION_TEMPLATES: MissionTemplate[] = [
     isOffroadRoute: true,
     weatherHazard: 'fog',
   },
+
+  // =========================================================================
+  // EXPANSÃO LESTE: NOVOS HUBS, NOVOS ATRELADOS, CIDADES OBRIGATÓRIAS & MULTI-STAGE
+  // =========================================================================
+
+  // ---- Rotas Diretas dos 4 Novos HUBs & 5 Novos Atrelados ----
+  {
+    id: 'chemical_tanker_harbor',
+    title: 'Reagentes Industriais — Valongo ao Porto',
+    description: 'Cisterna química especializada atravessando as vilas orientais e as pontes até ao Porto Comercial.',
+    originHub: 'chemical',
+    targetHub: 'harbor',
+    targetDockIndex: 0,
+    trailerType: 'tanker_chemical',
+    requiredLicense: 'X',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: ['ADR_Basic'],
+    baseReputation: 840,
+    targetTimeSec: 1120,
+  },
+  {
+    id: 'chemical_hazmat_east_cove',
+    title: 'Contentor ADR — Química à Enseada Leste',
+    description: 'Contentor ISO pressurizado entre a Fábrica Química de Valongo e o Terminal da Enseada Leste.',
+    originHub: 'chemical',
+    targetHub: 'east_cove',
+    targetDockIndex: 0,
+    trailerType: 'container_hazmat',
+    requiredLicense: 'X',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: ['ADR_Basic'],
+    baseReputation: 690,
+    targetTimeSec: 680,
+  },
+  {
+    id: 'oilfield_crude_chemical',
+    title: 'Crude Bruto — Campos Petrolíferos a Valongo',
+    description: 'Cisterna petrolífera carregada de crude bruto dos poços de extração até à refinaria química.',
+    originHub: 'oilfield',
+    targetHub: 'chemical',
+    targetDockIndex: 1,
+    trailerType: 'tanker_crude',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 740,
+    targetTimeSec: 760,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'oilfield_pipes_east_cove',
+    title: 'Condutas de Perfuração — Rota da Enseada',
+    description: 'Prancha de tubagens petrolíferas desde os Campos Petrolíferos Leste até ao Terminal da Enseada Leste.',
+    originHub: 'oilfield',
+    targetHub: 'east_cove',
+    targetDockIndex: 1,
+    trailerType: 'flatbed_pipes',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 580,
+    targetTimeSec: 540,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'east_cove_silo_ribeira',
+    title: 'Granéis & Polímeros — Enseada à Ribeira',
+    description: 'Silo granel pressurizado entre o Terminal da Enseada Leste e o Entreposto da Ribeira.',
+    originHub: 'east_cove',
+    targetHub: 'ribeira',
+    targetDockIndex: 0,
+    trailerType: 'silo_bulk',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 510,
+    targetTimeSec: 520,
+  },
+  {
+    id: 'east_cove_chemical_silo',
+    title: 'Matéria-Prima Química — Silo Granel',
+    description: 'Abastecimento de granulados industriais da Enseada Leste até à Fábrica Química de Valongo.',
+    originHub: 'east_cove',
+    targetHub: 'chemical',
+    targetDockIndex: 2,
+    trailerType: 'silo_bulk',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 540,
+    targetTimeSec: 640,
+  },
+  {
+    id: 'ribeira_pipes_oilfield',
+    title: 'Tubagem de Oleoduto — Ribeira aos Poços',
+    description: 'Entrega de tubos industriais atravessando Vila dos Poços rumo aos Campos Petrolíferos Leste.',
+    originHub: 'ribeira',
+    targetHub: 'oilfield',
+    targetDockIndex: 0,
+    trailerType: 'flatbed_pipes',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 590,
+    targetTimeSec: 560,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'industrial_crude_bridges',
+    title: 'Tubagens & Ponte Leste — Zona Industrial aos Poços',
+    description: 'Travessia inter-regional sobre a ponte rodoviária leste e passagens urbanas sem auto-estrada.',
+    originHub: 'industrial',
+    targetHub: 'oilfield',
+    targetDockIndex: 2,
+    trailerType: 'flatbed_pipes',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 860,
+    targetTimeSec: 1180,
+    isOffroadRoute: true,
+  },
+
+  // ---- Missões Multi-Stage de Trator (Carga & Descarga Sequencial) ----
+  {
+    id: 'tractor_multi_east_chemical_loop',
+    title: 'Circuito Químico Leste (3 Etapas)',
+    description: 'Descarregue reagentes em Vila do Pinhal Norte, carregue tambores ADR na Ribeira e finalize na Enseada Leste.',
+    originHub: 'chemical',
+    targetHub: 'east_cove',
+    targetDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'chemical', dockIndex: 0, dockId: 'wo_town_pinhal_dock', operation: 'unload', label: 'Vila do Pinhal Norte (Descarga)' },
+      { hubId: 'ribeira', dockIndex: 1, operation: 'load', label: 'Entreposto da Ribeira (Carga)' },
+      { hubId: 'east_cove', dockIndex: 2, operation: 'unload', label: 'Terminal Enseada Leste (Entrega Final)' },
+    ],
+    trailerType: 'container_hazmat',
+    requiredLicense: 'X',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: ['ADR_Basic'],
+    baseReputation: 920,
+    targetTimeSec: 980,
+  },
+  {
+    id: 'tractor_multi_oilfield_supply',
+    title: 'Logística de Oleoduto (3 Etapas)',
+    description: 'Entregue tubagens em Vila dos Poços, reabasteça na Ribeira e conclua a descarga na Fábrica Química de Valongo.',
+    originHub: 'oilfield',
+    targetHub: 'chemical',
+    targetDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'oilfield', dockIndex: 0, dockId: 'wo_town_pocos_dock', operation: 'unload', label: 'Vila dos Poços (Descarga)' },
+      { hubId: 'ribeira', dockIndex: 0, operation: 'load', label: 'Entreposto da Ribeira (Carga)' },
+      { hubId: 'chemical', dockIndex: 0, operation: 'unload', label: 'Fábrica Química Valongo (Entrega Final)' },
+    ],
+    trailerType: 'flatbed_pipes',
+    requiredLicense: 'CE',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 880,
+    targetTimeSec: 960,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'tractor_multi_bridge_tanker',
+    title: 'Corredor das Pontes Leste — Cisterna (3 Etapas)',
+    description: 'Cruze a ponte leste para descarregar em Vila da Ponte, carregue crude nos Poços e entregue na Fábrica Química.',
+    originHub: 'industrial',
+    targetHub: 'chemical',
+    targetDockIndex: 1,
+    deliveryStops: [
+      { hubId: 'ribeira', dockIndex: 0, dockId: 'wo_town_ponte_dock', operation: 'unload', label: 'Vila da Ponte (Descarga)' },
+      { hubId: 'oilfield', dockIndex: 1, operation: 'load', label: 'Campos Petrolíferos (Carga Crude)' },
+      { hubId: 'chemical', dockIndex: 1, operation: 'unload', label: 'Fábrica Química Valongo (Entrega)' },
+    ],
+    trailerType: 'tanker_chemical',
+    requiredLicense: 'X',
+    requiredAxleConfig: '6x4',
+    requiredCertificates: ['ADR_Basic'],
+    baseReputation: 1120,
+    targetTimeSec: 1380,
+  },
+  {
+    id: 'tractor_multi_ribeira_silo',
+    title: 'Rota Granel das Vilas (3 Etapas)',
+    description: 'Descarregue cereal em Vila Central, carregue na Enseada Leste e entregue no armazém de Vila do Pinhal Norte.',
+    originHub: 'ribeira',
+    targetHub: 'chemical',
+    targetDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'ribeira', dockIndex: 0, dockId: 'wo_town_vcentral_dock', operation: 'unload', label: 'Vila Central da Ribeira (Descarga)' },
+      { hubId: 'east_cove', dockIndex: 0, operation: 'load', label: 'Terminal Enseada Leste (Carga)' },
+      { hubId: 'chemical', dockIndex: 0, dockId: 'wo_town_pinhal_dock', operation: 'unload', label: 'Vila do Pinhal Norte (Entrega)' },
+    ],
+    trailerType: 'silo_bulk',
+    requiredLicense: 'C',
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 790,
+    targetTimeSec: 920,
+  },
+
+  // ---- Missões Rígidas Orientais & Entregas em Vilas Obrigatórias ----
+  {
+    id: 'rigid_ribeira_towns_pallets',
+    title: 'Comércio das Vilas — Rígido Leste (2 Paragens)',
+    description: 'Carregue mercadoria na Ribeira e faça entregas urbanas obrigatórias em Vila Central e Vila da Ponte.',
+    originHub: 'ribeira',
+    targetHub: 'ribeira',
+    targetDockIndex: 0,
+    pickupDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'ribeira', dockIndex: 0, dockId: 'wo_town_vcentral_dock', operation: 'unload', label: 'Vila Central da Ribeira' },
+      { hubId: 'ribeira', dockIndex: 1, dockId: 'wo_town_ponte_dock', operation: 'unload', label: 'Vila da Ponte' },
+    ],
+    trailerType: 'standard',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['school_rigid_4x2'],
+    rigidCargoKind: 'pallets',
+    rigidCargoLabel: 'Abastecimento Urbano Leste (2 Paragens)',
+    rigidPayloadDrag: 1.2,
+    requiredLicense: TRUCK_CATALOG.school_rigid_4x2.requiredLicense,
+    requiredAxleConfig: '4x2',
+    requiredCertificates: [],
+    baseReputation: 460,
+    targetTimeSec: 460,
+  },
+  {
+    id: 'rigid_east_towns_concrete',
+    title: 'Betonagem das Vilas — Rígido 8×4 (3 Paragens)',
+    description: 'Forneça betão fresco sequencialmente em Vila da Ponte, Vila Central e Aldeia da Serra Leste sem forças G bruscas.',
+    originHub: 'ribeira',
+    targetHub: 'east_cove',
+    targetDockIndex: 0,
+    pickupDockIndex: 1,
+    deliveryStops: [
+      { hubId: 'ribeira', dockIndex: 0, dockId: 'wo_town_ponte_dock', operation: 'unload', label: 'Obra Vila da Ponte' },
+      { hubId: 'ribeira', dockIndex: 1, dockId: 'wo_town_vcentral_dock', operation: 'unload', label: 'Obra Vila Central' },
+      { hubId: 'east_cove', dockIndex: 0, dockId: 'wo_town_serraleste_dock', operation: 'unload', label: 'Obra Aldeia da Serra Leste' },
+    ],
+    trailerType: 'tanker_milk',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['concrete_mixer_8x4'],
+    rigidCargoKind: 'concrete',
+    rigidCargoLabel: 'Betão Fresco Municipal (3 Paragens)',
+    rigidPayloadDrag: 1.38,
+    strictGForceLimit: 0.62,
+    requiredLicense: TRUCK_CATALOG.concrete_mixer_8x4.requiredLicense,
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 740,
+    targetTimeSec: 680,
+  },
+  {
+    id: 'rigid_oilfield_pocos_tipper',
+    title: 'Cascalho de Sondagem — Vila dos Poços (Volquete)',
+    description: 'Recolha brita nos Campos Petrolíferos e bascule em marcha-atrás na obra rodoviária de Vila dos Poços.',
+    originHub: 'oilfield',
+    targetHub: 'oilfield',
+    targetDockIndex: 0,
+    targetDockId: 'wo_town_pocos_dock',
+    pickupDockIndex: 0,
+    trailerType: 'timber',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tipper_6x4'],
+    rigidCargoKind: 'gravel',
+    rigidCargoLabel: 'Brita & Cascalho de Poço (24t)',
+    rigidPayloadDrag: 1.38,
+    requireReverseUnload: true,
+    requiredLicense: TRUCK_CATALOG.tipper_6x4.requiredLicense,
+    requiredAxleConfig: '6x4',
+    requiredCertificates: [],
+    baseReputation: 540,
+    targetTimeSec: 360,
+    isOffroadRoute: true,
+  },
+  {
+    id: 'rigid_east_cove_crane_serra',
+    title: 'Grua Técnica Leste — Serra Leste & Valongo (2 Paragens)',
+    description: 'Transporte bombas e válvulas desde o Terminal da Enseada Leste até Aldeia da Serra Leste e Fábrica Química.',
+    originHub: 'east_cove',
+    targetHub: 'chemical',
+    targetDockIndex: 0,
+    pickupDockIndex: 0,
+    deliveryStops: [
+      { hubId: 'east_cove', dockIndex: 0, dockId: 'wo_town_serraleste_dock', operation: 'unload', label: 'Aldeia da Serra Leste' },
+      { hubId: 'chemical', dockIndex: 0, operation: 'unload', label: 'Fábrica Química de Valongo' },
+    ],
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['flatbed_crane_6x2'],
+    rigidCargoKind: 'machinery',
+    rigidCargoLabel: 'Válvulas & Bombas Industriais (16t)',
+    rigidPayloadDrag: 1.32,
+    strictGForceLimit: 0.64,
+    requiredLicense: TRUCK_CATALOG.flatbed_crane_6x2.requiredLicense,
+    requiredAxleConfig: '6x2',
+    requiredCertificates: [],
+    baseReputation: 680,
+    targetTimeSec: 620,
+  },
+  {
+    id: 'rigid_oilfield_tatra_safari',
+    title: 'Expedição Leste 8×8 — Poços à Enseada (2 Paragens)',
+    description: 'Comboio 8×8 de apoio técnico passando por Vila dos Poços até ao Terminal da Enseada Leste.',
+    originHub: 'oilfield',
+    targetHub: 'east_cove',
+    targetDockIndex: 1,
+    pickupDockIndex: 1,
+    deliveryStops: [
+      { hubId: 'oilfield', dockIndex: 0, dockId: 'wo_town_pocos_dock', operation: 'unload', label: 'Vila dos Poços' },
+      { hubId: 'east_cove', dockIndex: 1, operation: 'unload', label: 'Terminal Enseada Leste' },
+    ],
+    trailerType: 'flatbed_heavy',
+    vehicleMode: 'rigid',
+    allowedRigidTypes: ['tatra_phoenix_8x8'],
+    rigidCargoKind: 'expedition',
+    rigidCargoLabel: 'Módulos Petrolíferos 8×8',
+    rigidPayloadDrag: 1.4,
+    requiredLicense: TRUCK_CATALOG.tatra_phoenix_8x8.requiredLicense,
+    requiredAxleConfig: '8x4',
+    requiredCertificates: [],
+    baseReputation: 790,
+    targetTimeSec: 640,
+    isOffroadRoute: true,
+  },
 ];
 
 interface IslandMetaInfo {
@@ -1265,6 +1614,11 @@ const VALID_PROFILE_TRAILERS = new Set<string>([
   'fragile_glass',
   'bitrem_lead',
   'bitrem_tanker_lead',
+  'tanker_chemical',
+  'tanker_crude',
+  'flatbed_pipes',
+  'silo_bulk',
+  'container_hazmat',
 ]);
 
 export interface IslandMissionProfilesJson {
@@ -1553,6 +1907,7 @@ function buildCompleteHubMatrixMissions(): MissionTemplate[] {
   const trailerPool: TrailerType[] = [
     'standard', 'container', 'reefer', 'tanker_fuel', 'flatbed_heavy',
     'timber', 'long_cargo', 'bitrem_lead', 'fragile_glass', 'tanker_milk',
+    'tanker_crude', 'flatbed_pipes', 'silo_bulk',
   ];
   const licensePool: LicenseId[] = ['C', 'C', 'C', 'CE', 'CE', 'H', 'X'];
   const axlePool: AxleConfig[] = ['4x2', '4x2', '4x2', '6x4', '6x4', '8x4'];
@@ -1596,7 +1951,9 @@ function buildCompleteHubMatrixMissions(): MissionTemplate[] {
             originHub === 'desert' ||
             targetHub === 'desert' ||
             originHub === 'quarry' ||
-            targetHub === 'quarry'
+            targetHub === 'quarry' ||
+            originHub === 'oilfield' ||
+            targetHub === 'oilfield'
               ? true
               : undefined,
           nightRecommended: license === 'X' || axle === '8x4',
@@ -1617,6 +1974,20 @@ function buildCompleteHubMatrixMissions(): MissionTemplate[] {
 
 MISSION_TEMPLATES.push(...buildCompleteHubMatrixMissions());
 
+export interface CompletedMissionRecord {
+  missionId: string;
+  completions: number;
+  bestRating: MissionRating;
+  lastCompletedAt: number;
+}
+
+const RATING_RANK: Record<MissionRating, number> = {
+  S: 4,
+  A: 3,
+  B: 2,
+  C: 1,
+};
+
 export class MissionSystem {
   private static instance: MissionSystem | null = null;
   private static readonly DOCK_HOLD_REQUIRED_SEC = 1.5;
@@ -1626,14 +1997,66 @@ export class MissionSystem {
   private activeMission: ActiveMissionState | null = null;
   private lastCompletion: MissionCompletionResult | null = null;
   private completedMissionCount: number = 0;
+  private completedArchive: Record<string, CompletedMissionRecord> = {};
   private customMissions: MissionTemplate[] = [];
   private listeners: Array<() => void> = [];
   private unsubGarage: (() => void) | null = null;
 
   private constructor() {
+    this.loadCompletedArchive();
     this.unsubGarage = GarageSystem.getInstance().subscribe(() => {
       this.refreshActiveMissionDock();
     });
+  }
+
+  private loadCompletedArchive(): void {
+    const raw = SaveManager.readJson<Record<string, unknown>>(SAVE_KEYS.completedMissions);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      this.completedArchive = {};
+      return;
+    }
+    const clean: Record<string, CompletedMissionRecord> = {};
+    for (const [missionId, entry] of Object.entries(raw)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const r = entry as Record<string, unknown>;
+      const completions = Math.max(1, Math.floor(Number(r.completions) || 1));
+      const ratingRaw = r.bestRating;
+      const bestRating: MissionRating =
+        ratingRaw === 'S' || ratingRaw === 'A' || ratingRaw === 'B' || ratingRaw === 'C'
+          ? ratingRaw
+          : 'B';
+      const lastCompletedAt = Number(r.lastCompletedAt) || Date.now();
+      clean[missionId] = {
+        missionId,
+        completions,
+        bestRating,
+        lastCompletedAt,
+      };
+    }
+    this.completedArchive = clean;
+  }
+
+  private saveCompletedArchive(): void {
+    SaveManager.writeJson(SAVE_KEYS.completedMissions, this.completedArchive);
+  }
+
+  public isMissionCompleted(missionId: string): boolean {
+    return Boolean(this.completedArchive[missionId]);
+  }
+
+  public getCompletedMissionRecord(missionId: string): CompletedMissionRecord | null {
+    const rec = this.completedArchive[missionId];
+    return rec ? { ...rec } : null;
+  }
+
+  public getCompletedArchiveCount(): number {
+    return Object.keys(this.completedArchive).length;
+  }
+
+  public clearCompletedArchive(): void {
+    this.completedArchive = {};
+    SaveManager.removeKey(SAVE_KEYS.completedMissions);
+    this.notify();
   }
 
   public static getInstance(): MissionSystem {
@@ -1947,11 +2370,13 @@ export class MissionSystem {
     if (template.deliveryStops && template.deliveryStops.length > 0) {
       resolvedStops = template.deliveryStops.map((st) => {
         const h = garage.getHub(st.hubId);
-        const dock = garage.getHubDock(st.hubId, st.dockIndex);
+        const dock = garage.resolveLiveDock(st.hubId, st.dockId, st.dockIndex);
         return {
           hubId: st.hubId,
           hubName: h.name,
           dockIndex: st.dockIndex,
+          dockId: st.dockId ?? dock.id,
+          operation: st.operation ?? 'unload',
           dock: st.label ? { ...dock, label: st.label } : dock,
         };
       });
@@ -1960,13 +2385,17 @@ export class MissionSystem {
     const firstStop = resolvedStops?.[0];
     const targetDock = firstStop
       ? firstStop.dock
-      : (template.targetDockId
-          ? targetHubData.docks.find((d) => d.id === template.targetDockId)
-          : undefined) ?? garage.getHubDock(template.targetHub, template.targetDockIndex);
+      : template.targetDockId
+        ? garage.resolveLiveDock(template.targetHub, template.targetDockId, template.targetDockIndex)
+        : garage.getHubDock(template.targetHub, template.targetDockIndex);
 
     const pickupDock =
       template.vehicleMode === 'rigid'
-        ? garage.getHubDock(template.originHub, template.pickupDockIndex ?? 0)
+        ? garage.resolveLiveDock(
+            template.originHub,
+            template.pickupDockId,
+            template.pickupDockIndex ?? 0,
+          )
         : undefined;
 
     let distancePx = Math.round(
@@ -2382,6 +2811,7 @@ export class MissionSystem {
               targetHub: nextStop.hubId,
               targetHubName: nextStop.hubName,
               targetDockIndex: nextStop.dockIndex,
+              targetDockId: nextStop.dockId ?? nextStop.dock.id,
               targetDock: { ...nextStop.dock },
             };
             m.dockHoldSec = 0;
@@ -2465,6 +2895,25 @@ export class MissionSystem {
     if (alignedForDelivery) {
       m.dockHoldSec += dt;
       if (m.dockHoldSec >= MissionSystem.DOCK_HOLD_REQUIRED_SEC) {
+        const stops = m.mission.resolvedStops;
+        if (stops && m.currentStopIndex + 1 < stops.length) {
+          m.currentStopIndex += 1;
+          const nextStop = stops[m.currentStopIndex];
+          m.mission = {
+            ...m.mission,
+            targetHub: nextStop.hubId,
+            targetHubName: nextStop.hubName,
+            targetDockIndex: nextStop.dockIndex,
+            targetDockId: nextStop.dockId ?? nextStop.dock.id,
+            targetDock: { ...nextStop.dock },
+          };
+          m.dockHoldSec = 0;
+          m.inTargetDock = false;
+          m.dockApproachStarted = false;
+          m.dockDurationSec = 0;
+          this.notify();
+          return null;
+        }
         return this.completeActiveMission(frame.dockAlignDeg, frame.isNightNow);
       }
     } else {
@@ -2586,6 +3035,19 @@ export class MissionSystem {
       metrics,
       completedAt: Date.now(),
     };
+
+    const prevRecord = this.completedArchive[active.mission.id];
+    const bestRating =
+      prevRecord && RATING_RANK[prevRecord.bestRating] > RATING_RANK[rating]
+        ? prevRecord.bestRating
+        : rating;
+    this.completedArchive[active.mission.id] = {
+      missionId: active.mission.id,
+      completions: (prevRecord?.completions ?? 0) + 1,
+      bestRating,
+      lastCompletedAt: result.completedAt,
+    };
+    this.saveCompletedArchive();
 
     this.activeMission = null;
     this.lastCompletion = result;

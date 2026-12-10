@@ -1366,10 +1366,15 @@ export default function App() {
                         { id: 'flatbed_heavy', name: 'Prancha Pesada / Escavadora', badge: 'C+E', req: 'CE' },
                         { id: 'timber', name: 'Florestal / Toros de Madeira', badge: 'C+E', req: 'CE' },
                         { id: 'tanker_fuel', name: 'Cisterna Petróleo / Combustível', badge: 'C+E', req: 'CE' },
+                        { id: 'tanker_crude', name: 'Cisterna Crude Pesado', badge: 'C+E', req: 'CE' },
+                        { id: 'flatbed_pipes', name: 'Prancha Condutas Petrolíferas', badge: 'C+E', req: 'CE' },
+                        { id: 'silo_bulk', name: 'Silo Basculante Granel', badge: 'C', req: 'C' },
                         { id: 'bitrem', name: 'Bitrem B-Double Standard', badge: 'H', req: 'H' },
                         { id: 'bitrem_tanker', name: 'Bitrem Cisterna Combustível', badge: 'H', req: 'H' },
                         { id: 'fragile_glass', name: 'Vidro Óptico Especial', badge: 'X', req: 'X' },
                         { id: 'tanker_hazmat', name: 'Cisterna Líquidos Perigosos ADR', badge: 'X', req: 'X' },
+                        { id: 'tanker_chemical', name: 'Cisterna Química Pressurizada', badge: 'X', req: 'X' },
+                        { id: 'container_hazmat', name: 'Contentor ADR Químicos', badge: 'X', req: 'X' },
                       ] as Array<{ id: VehicleConfigType; name: string; badge: string; req: LicenseId }>).map((v) => {
                         const unlocked = v.req === 'C' || (licenses.find((l) => l.id === v.req)?.unlocked ?? false);
                         const lockedByExam = Boolean(activeExam?.active);
@@ -3004,12 +3009,17 @@ export default function App() {
                             ['CE · Prancha', 'flatbed_heavy'],
                             ['CE · Toros', 'timber'],
                             ['CE · Petrol.', 'tanker_fuel'],
+                            ['CE · Crude', 'tanker_crude'],
+                            ['CE · Tubos', 'flatbed_pipes'],
+                            ['C · Silo', 'silo_bulk'],
                             ['H · Bitrem', 'bitrem_lead'],
                             ['H · B.Trás', 'bitrem_pup'],
                             ['H · B.Cist', 'bitrem_tanker_lead'],
                             ['H · B.C.Tr', 'bitrem_tanker_pup'],
                             ['X · Vidro', 'fragile_glass'],
                             ['X · ADR', 'tanker_hazmat'],
+                            ['X · Quím.', 'tanker_chemical'],
+                            ['X · Cont.ADR', 'container_hazmat'],
                           ] as Array<[string, string]>).map(([lbl, val]) => (
                             <button
                               key={val}
@@ -3392,6 +3402,7 @@ export default function App() {
               ReputationSystem.getInstance().resetCareerProgress();
               BaseSystem.getInstance().resetCareerState();
               GarageSystem.getInstance().resetAllHubs();
+              MissionSystem.getInstance().clearCompletedArchive();
               getMainScene()?.syncPlayerBaseWorld(true);
               getMainScene()?.resetVehicleToSpawn(true);
               addToast('Progresso da Carreira reiniciado', 'info', 3000);

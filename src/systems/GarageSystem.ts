@@ -14,6 +14,10 @@ export const MAINLAND_HUB_IDS = [
   'planalto',
   'arctic',
   'desert',
+  'chemical',
+  'oilfield',
+  'east_cove',
+  'ribeira',
 ] as const;
 
 export const ISLAND_HUB_IDS = [
@@ -110,6 +114,7 @@ export class GarageSystem {
   private defaultDocksByHub: Record<string, HubDockSpec[]> = {};
   private initialHubState: Record<string, { progress: number; isDominant: boolean; missionsCompleted: number; contracts: Array<{ id: string; completed: boolean }> }> = {};
   private knownDockLabels = new Map<string, string>();
+  private allDocksById = new Map<string, HubDockSpec>();
   private savedHubState: Record<string, { progress: number; isDominant: boolean; missionsCompleted?: number; contracts?: Array<{ id: string; completed: boolean }> }> = {};
   private activeModifier: WeatherModifier = 'clear';
   private listeners: Array<() => void> = [];
@@ -547,6 +552,168 @@ export class GarageSystem {
           },
         ],
       },
+      chemical: {
+        id: 'chemical',
+        name: 'Fábrica Química de Valongo',
+        badge: 'QUIM',
+        color: '#38bdf8',
+        neonColorHex: 0x38bdf8,
+        locationWorld: { x: 162000, y: -14500 },
+        regionRadius: 4200,
+        specialization: 'Complexo Químico & ADR · Reatores, Ácidos & Polímeros',
+        exclusiveTrailers: ['tanker_chemical', 'container_hazmat', 'tanker_hazmat', 'silo_bulk', 'tanker_fuel'],
+        garageIds: ['wo_chemical_garage'],
+        docks: [
+          { id: 'wo_chemical_dock_1', label: 'Química — Cais ADR 1', x: 161872, y: -14860, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_chemical_dock_2', label: 'Química — Cais ADR 2', x: 162000, y: -14860, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_chemical_dock_3', label: 'Química — Cais Reatores', x: 162128, y: -14860, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['chemical_silo', 'overhead_pipe'],
+        unlockedModifier: 'fog',
+        description: 'Complexo químico de última geração na península nordeste do continente oriental, especializado em reagentes pressurizados e cisternas ADR.',
+        contracts: [
+          {
+            id: 'chem_01',
+            title: 'Reagentes para o Terminal da Enseada',
+            sourceHub: 'chemical',
+            targetHub: 'east_cove',
+            cargoDescription: 'Cisterna química criogénica em rota pelas vilas.',
+            rewardProgress: 50,
+            completed: false,
+            targetX: 225000,
+            targetY: -5860,
+          },
+          {
+            id: 'chem_02',
+            title: 'Polímeros para a Zona Industrial',
+            sourceHub: 'chemical',
+            targetHub: 'industrial',
+            cargoDescription: 'Travessia das pontes orientais em comboio químico.',
+            rewardProgress: 50,
+            completed: false,
+            targetX: 12288,
+            targetY: 8650,
+          },
+        ],
+      },
+      oilfield: {
+        id: 'oilfield',
+        name: 'Campos Petrolíferos Leste',
+        badge: 'PETR',
+        color: '#f97316',
+        neonColorHex: 0xf97316,
+        locationWorld: { x: 204000, y: 26500 },
+        regionRadius: 4600,
+        specialization: 'Extração Petrolífera · Crude, Tubagens & Bombas de Extração',
+        exclusiveTrailers: ['tanker_crude', 'flatbed_pipes', 'tanker_fuel', 'flatbed_heavy', 'bitrem_tanker_lead'],
+        garageIds: ['wo_oilfield_garage'],
+        docks: [
+          { id: 'wo_oilfield_dock_1', label: 'Poços — Cais Crude 1', x: 203872, y: 26140, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_oilfield_dock_2', label: 'Poços — Cais Crude 2', x: 204000, y: 26140, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_oilfield_dock_3', label: 'Poços — Parque Tubagens', x: 204128, y: 26140, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['silo', 'industrial_hazard_stripes'],
+        unlockedModifier: 'night',
+        description: 'Vasta bacia petrolífera a sudeste pontilhada por bombas de extração e pistas de terra, abastecendo refinarias e terminais marítimos.',
+        contracts: [
+          {
+            id: 'oil_01',
+            title: 'Crude Pesado para a Fábrica Química',
+            sourceHub: 'oilfield',
+            targetHub: 'chemical',
+            cargoDescription: 'Transferência de rama petrolífera atravessando as vilas.',
+            rewardProgress: 50,
+            completed: false,
+            targetX: 162000,
+            targetY: -14860,
+          },
+          {
+            id: 'oil_02',
+            title: 'Tubagem de Perfuração para a Enseada',
+            sourceHub: 'oilfield',
+            targetHub: 'east_cove',
+            cargoDescription: 'Prancha com condutas de aço pela estrada costeira.',
+            rewardProgress: 50,
+            completed: false,
+            targetX: 225000,
+            targetY: -5860,
+          },
+        ],
+      },
+      east_cove: {
+        id: 'east_cove',
+        name: 'Terminal da Enseada Leste',
+        badge: 'ENS',
+        color: '#22d3ee',
+        neonColorHex: 0x22d3ee,
+        locationWorld: { x: 225000, y: -5500 },
+        regionRadius: 4200,
+        specialization: 'Terminal Oceânico Leste · Exportação Química & Granéis',
+        exclusiveTrailers: ['container_hazmat', 'tanker_chemical', 'tanker_crude', 'flatbed_pipes', 'container'],
+        garageIds: ['wo_east_cove_garage'],
+        docks: [
+          { id: 'wo_east_cove_dock_1', label: 'Enseada Leste — Cais 1', x: 224872, y: -5860, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_east_cove_dock_2', label: 'Enseada Leste — Cais 2', x: 225000, y: -5860, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_east_cove_dock_3', label: 'Enseada Leste — Cais 3', x: 225128, y: -5860, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['port_crane', 'dock_water_edge'],
+        unlockedModifier: 'rain',
+        description: 'Terminal portuário no cabo mais oriental do continente, recebendo mercadorias químicas e petrolíferas para exportação marítima.',
+        contracts: [
+          {
+            id: 'ecove_01',
+            title: 'Contentores ADR para a Ribeira',
+            sourceHub: 'east_cove',
+            targetHub: 'ribeira',
+            cargoDescription: 'Distribuição técnica pela serra leste sem atalhos.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: 178000,
+            targetY: 3140,
+          },
+        ],
+      },
+      ribeira: {
+        id: 'ribeira',
+        name: 'Entreposto da Ribeira',
+        badge: 'RIB',
+        color: '#84cc16',
+        neonColorHex: 0x84cc16,
+        locationWorld: { x: 178000, y: 3500 },
+        regionRadius: 4000,
+        specialization: 'Entreposto Central Leste · Silos Agrícolas & Distribuição Urbana',
+        exclusiveTrailers: ['silo_bulk', 'standard', 'reefer', 'flatbed_pipes', 'tanker_milk'],
+        garageIds: ['wo_ribeira_garage'],
+        docks: [
+          { id: 'wo_ribeira_dock_1', label: 'Ribeira — Cais 1', x: 177872, y: 3140, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_ribeira_dock_2', label: 'Ribeira — Cais 2', x: 178000, y: 3140, width: 112, height: 300, requiredAngleDeg: 0 },
+          { id: 'wo_ribeira_dock_3', label: 'Ribeira — Cais 3', x: 178128, y: 3140, width: 112, height: 300, requiredAngleDeg: 0 },
+        ],
+        progress: 0,
+        isDominant: false,
+        unlockedBiomeTiles: ['silo', 'farm_crops'],
+        unlockedModifier: 'clear',
+        description: 'Nó logístico agrícola e comercial no coração da região leste, articulando rotas pelas pequenas vilas de passagem obrigatória.',
+        contracts: [
+          {
+            id: 'rib_01',
+            title: 'Silo a Granel para o Porto Comercial',
+            sourceHub: 'ribeira',
+            targetHub: 'harbor',
+            cargoDescription: 'Cereal e farinha industrial cruzando o continente.',
+            rewardProgress: 100,
+            completed: false,
+            targetX: 765,
+            targetY: 798,
+          },
+        ],
+      },
       island_atlantic: {
         id: 'island_atlantic',
         name: 'Ilha Atlântica',
@@ -738,7 +905,19 @@ export class GarageSystem {
       };
       for (const d of hub.docks) {
         this.knownDockLabels.set(d.id, d.label);
+        this.allDocksById.set(d.id, { ...d });
       }
+    }
+    const defaultTownDocks: HubDockSpec[] = [
+      { id: 'wo_town_ponte_dock', label: 'Vila da Ponte — Baía Urbana', x: 141760, y: 2520, width: 112, height: 300, requiredAngleDeg: 0 },
+      { id: 'wo_town_pinhal_dock', label: 'Vila do Pinhal Norte — Baía Urbana', x: 152740, y: -11020, width: 112, height: 300, requiredAngleDeg: 0 },
+      { id: 'wo_town_vcentral_dock', label: 'Vila Central da Ribeira — Baía Urbana', x: 170260, y: 4020, width: 112, height: 300, requiredAngleDeg: 0 },
+      { id: 'wo_town_serraleste_dock', label: 'Aldeia da Serra Leste — Baía Urbana', x: 197740, y: -3020, width: 112, height: 300, requiredAngleDeg: 0 },
+      { id: 'wo_town_pocos_dock', label: 'Vila dos Poços — Baía Urbana', x: 186260, y: 22020, width: 112, height: 300, requiredAngleDeg: 0 },
+    ];
+    for (const td of defaultTownDocks) {
+      this.knownDockLabels.set(td.id, td.label);
+      this.allDocksById.set(td.id, { ...td });
     }
 
     this.loadProgress();
@@ -872,18 +1051,23 @@ export class GarageSystem {
           bestHub = hub;
         }
       }
+      const paramLabel = typeof o.params?.label === 'string' && o.params.label.trim().length > 0 ? o.params.label.trim() : null;
+      const spec: HubDockSpec = {
+        id: o.id,
+        label: paramLabel ?? this.knownDockLabels.get(o.id) ?? (bestHub ? `Doca ${bestHub.badge}` : 'Baía de Entrega'),
+        x: Math.round(o.x),
+        y: Math.round(o.y),
+        width: Math.round(o.w),
+        height: Math.round(o.h),
+        requiredAngleDeg: Math.round(((o.angle || 0) * 180) / Math.PI),
+      };
+      this.allDocksById.set(o.id, spec);
       if (bestHub) {
         const list = docksByHub.get(bestHub.id)!;
-        const label = this.knownDockLabels.get(o.id) ?? `Doca ${bestHub.badge} ${list.length + 1}`;
-        list.push({
-          id: o.id,
-          label,
-          x: Math.round(o.x),
-          y: Math.round(o.y),
-          width: Math.round(o.w),
-          height: Math.round(o.h),
-          requiredAngleDeg: Math.round(((o.angle || 0) * 180) / Math.PI),
-        });
+        if (!paramLabel && !this.knownDockLabels.has(o.id)) {
+          spec.label = `Doca ${bestHub.badge} ${list.length + 1}`;
+        }
+        list.push(spec);
       }
     }
 
@@ -980,6 +1164,8 @@ export class GarageSystem {
         const match = h.docks.find((d) => d.id === dockId);
         if (match) return match;
       }
+      const globalDock = this.allDocksById.get(dockId);
+      if (globalDock) return globalDock;
     }
     if (hub.docks.length > 0) {
       return hub.docks[Math.abs(fallbackIndex) % hub.docks.length];

@@ -59,6 +59,7 @@ import { TimeOfDaySystem } from '../src/systems/TimeOfDaySystem';
 import {
   MissionSystem,
   MISSION_TEMPLATES,
+  TRAILER_TYPE_LABELS,
   getMissionBiomeAdvisories,
   getMissionBiomeCoverage,
   requiresFerryCrossing,
@@ -616,7 +617,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   check(
     'GarageSystem: survives malformed JSON in localStorage with valid default hubs',
-    freshGarage.getHubs().length === 15 && freshGarage.getActiveModifier() === 'clear',
+    freshGarage.getHubs().length === 19 && freshGarage.getActiveModifier() === 'clear',
   );
   check(
     'LicenseSystem: filters invalid entries from localStorage without crashing',
@@ -3126,12 +3127,12 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const clockAdvanced = Math.abs(afterHour - expectedHour) < 0.02;
 
     check(
-      'FerrySystem: rigworld.json v17+ contains all 9 connected ferry terminals, 15 hubs, 5 island road loops & crossing clock advance',
+      'FerrySystem: rigworld.json v17+ contains all 9 connected ferry terminals, 19 hubs, 5 island road loops & crossing clock advance',
       (rawWorldV16.version ?? 0) >= 17 &&
         allTerminalsPresent &&
         allTerminalsHaveRoutes &&
         hasAllIslandRings &&
-        hubSignCount === 15 &&
+        hubSignCount === 19 &&
         clockAdvanced,
       `ver=${rawWorldV16.version}, berths=${worldBerths.length}, hubs=${hubSignCount}, islandRings=${hasAllIslandRings}, clock=${beforeHour.toFixed(1)}->${afterHour.toFixed(1)}`,
     );
@@ -6376,6 +6377,206 @@ async function runAsyncRegressionTests(): Promise<void> {
       TRAFFIC_VEHICLE_SPECS.tractor_semi.heavy === true,
     `hwyPort=${hwyPortCtx.probability}, narrow=${narrowUrbanCtx.probability}, capAllowed=${cappedUrbanCtx.allowed}, ultraLongOnNarrow=${sawUltraLongOnNarrow}`,
   );
+  // 39. Eastern Irregular Expansion, Bridges, Mandatory Pass-Through Towns, 5 New Trailers, Multi-Stage Tractor & Mission Archive
+  {
+    const worldRaw = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
+      version?: number;
+      worldW?: number;
+      roads: Array<{ id: string; layer?: number; width?: number; surface?: string; nodes: Array<{ x: number; y: number }> }>;
+      objects: Array<{ id: string; type: string; variant?: string; x: number; y: number }>;
+    };
+    const wb = new WorldBiomeSystem();
+    const gar = GarageSystem.getInstance();
+    MissionSystem.resetInstanceForTests();
+    ReputationSystem.resetInstanceForTests();
+    store.clear();
+    const freshMis = MissionSystem.getInstance();
+    const freshRep = ReputationSystem.getInstance();
+    freshRep.setGameMode('sandbox');
+
+    // Eastern irregular landmass & bridges
+    const eastBridges = worldRaw.roads.filter(
+      (r) => (r.id === 'rd_east_bridge_north' || r.id === 'rd_east_bridge_south') && r.layer === 1,
+    );
+    const eastHubIds = ['chemical', 'oilfield', 'east_cove', 'ribeira'] as const;
+    const hubsOnDryLand = eastHubIds.every((id) => {
+      const h = gar.getHub(id);
+      return !wb.isWater(h.locationWorld.x, h.locationWorld.y);
+    });
+    const openWaterBetween = wb.isWater(127900, -5200) && wb.isWater(128300, 9800);
+    const townDockIds = [
+      'wo_town_ponte_dock',
+      'wo_town_pinhal_dock',
+      'wo_town_vcentral_dock',
+      'wo_town_serraleste_dock',
+      'wo_town_pocos_dock',
+    ] as const;
+    const resolvedTownDocks = townDockIds.map((id) => gar.resolveLiveDock('ribeira', id, 0));
+    const townDocksValid = resolvedTownDocks.every(
+      (d, idx) => d.id === townDockIds[idx] && !wb.isWater(d.x, d.y),
+    );
+    const bypassHighwaysEast = worldRaw.roads.filter(
+      (r) =>
+        r.surface === 'asphalt' &&
+        (r.width ?? 100) >= 180 &&
+        r.nodes.some((n) => n.x > 132000),
+    );
+
+    check(
+      'EasternExpansion: doubled east world (262144), 2 layer-1 bridges over water, 4 HUBs & 5 pass-through town docks without highway bypasses',
+      worldRaw.worldW === 262144 &&
+        eastBridges.length === 2 &&
+        hubsOnDryLand &&
+        openWaterBetween &&
+        townDocksValid &&
+        bypassHighwaysEast.length === 0,
+      `worldW=${worldRaw.worldW}, bridges=${eastBridges.length}, dryHubs=${hubsOnDryLand}, waterGap=${openWaterBetween}, townDocks=${townDocksValid}, eastHighways=${bypassHighwaysEast.length}`,
+    );
+
+    // 5 new trailers registered across DamageSystem, MissionSystem, SpriteRegistry & WebP sprites on disk
+    const newTrailers = [
+      'tanker_chemical',
+      'tanker_crude',
+      'flatbed_pipes',
+      'silo_bulk',
+      'container_hazmat',
+    ] as const;
+    const trailersWired = newTrailers.every(
+      (tt) => Boolean(CARGO_PROFILES[tt]) && Boolean(TRAILER_TYPE_LABELS[tt]),
+    );
+    const spritesOnDisk = [
+      'public/assets/sprites/buildings/hub_hq_chemical.webp',
+      'public/assets/sprites/buildings/hub_hq_oilfield.webp',
+      'public/assets/sprites/props/chemical_reactor.webp',
+      'public/assets/sprites/props/oil_pumpjack.webp',
+      'public/assets/sprites/vehicles/trailers/tanker_chemical.webp',
+      'public/assets/sprites/vehicles/trailers/tanker_crude.webp',
+    ].every((p) => fs.existsSync(p));
+
+    check(
+      'EasternAssets: 5 new trailer cargo/label specs & all 6 generated WebP sprites present on disk',
+      trailersWired && spritesOnDisk,
+      `trailers=${trailersWired}, sprites=${spritesOnDisk}`,
+    );
+
+    // Multi-stage tractor mission sequential stops (load/unload) + urban town dock + archive persistence
+    const multiAcc = freshMis.acceptMission('tractor_multi_east_chemical_loop', {
+      coupledTrailerType: 'container_hazmat',
+      hasPupTrailer: false,
+    });
+    const offerMulti = multiAcc.state?.mission;
+    const stop0 = offerMulti?.resolvedStops?.[0];
+    const stop1 = offerMulti?.resolvedStops?.[1];
+    const stop2 = offerMulti?.resolvedStops?.[2];
+
+    // Hold in Stop 1 dock -> transitions to Stop 2 without completing
+    for (let i = 0; i < 20; i++) {
+      freshMis.updateActiveMission({
+        dt: 0.1,
+        coupledTrailerType: 'container_hazmat',
+        hasPupTrailer: false,
+        cargoHealth: 100,
+        currentGForce: 0,
+        isJackknifed: false,
+        onDirtOrOffroad: false,
+        speedPxS: 0,
+        speedKmh: 0,
+        inTargetDock: true,
+        dockAlignDeg: 1.2,
+        distToTargetDockPx: 0,
+        newCollisionsDelta: 0,
+        isNightNow: false,
+      });
+    }
+    const afterStop1 = freshMis.getActiveMission();
+    // Hold in Stop 2 dock (operation: 'load') -> transitions to Stop 3
+    for (let i = 0; i < 20; i++) {
+      freshMis.updateActiveMission({
+        dt: 0.1,
+        coupledTrailerType: 'container_hazmat',
+        hasPupTrailer: false,
+        cargoHealth: 100,
+        currentGForce: 0,
+        isJackknifed: false,
+        onDirtOrOffroad: false,
+        speedPxS: 0,
+        speedKmh: 0,
+        inTargetDock: true,
+        dockAlignDeg: 1.0,
+        distToTargetDockPx: 0,
+        newCollisionsDelta: 0,
+        isNightNow: false,
+      });
+    }
+    const afterStop2 = freshMis.getActiveMission();
+    // Hold in Stop 3 dock -> completes & archives
+    let finalRes = null;
+    for (let i = 0; i < 20 && !finalRes; i++) {
+      finalRes = freshMis.updateActiveMission({
+        dt: 0.1,
+        coupledTrailerType: 'container_hazmat',
+        hasPupTrailer: false,
+        cargoHealth: 100,
+        currentGForce: 0,
+        isJackknifed: false,
+        onDirtOrOffroad: false,
+        speedPxS: 0,
+        speedKmh: 0,
+        inTargetDock: true,
+        dockAlignDeg: 1.0,
+        distToTargetDockPx: 0,
+        newCollisionsDelta: 0,
+        isNightNow: false,
+      });
+    }
+
+    const archBefore = freshMis.isMissionCompleted('tractor_multi_east_chemical_loop');
+    const archRec1 = freshMis.getCompletedMissionRecord('tractor_multi_east_chemical_loop');
+
+    // Replay same mission from archive -> completions increments to 2 and persists across reload
+    freshMis.acceptMission('tractor_multi_east_chemical_loop', {
+      coupledTrailerType: 'container_hazmat',
+      hasPupTrailer: false,
+    });
+    freshMis.completeActiveMission(8.0, false, { collisions: 1, minCargoHealth: 90, elapsedSec: 500 });
+    const archRecAfterB = freshMis.getCompletedMissionRecord('tractor_multi_east_chemical_loop');
+
+    // Reload MissionSystem singleton to verify localStorage archive restoration
+    MissionSystem.resetInstanceForTests();
+    const reloadedMis = MissionSystem.getInstance();
+    const reloadedRec = reloadedMis.getCompletedMissionRecord('tractor_multi_east_chemical_loop');
+
+    // Rigid eastern mission covers concrete_mixer_8x4 multi-stop urban towns
+    const eastRigid = reloadedMis
+      .getAllTemplates()
+      .find((t) => t.id === 'rigid_east_towns_concrete');
+    const eastRigidOffer = eastRigid ? reloadedMis.buildOffer(eastRigid) : null;
+
+    reloadedMis.clearCompletedArchive();
+    const archCleared = !reloadedMis.isMissionCompleted('tractor_multi_east_chemical_loop');
+
+    check(
+      'MultiStageAndArchive: tractor 3-stage load/unload advances sequentially, resolves urban town docks, archives with bestRating S & survives reload',
+      multiAcc.ok &&
+        stop0?.dockId === 'wo_town_pinhal_dock' &&
+        stop0?.operation === 'unload' &&
+        stop1?.operation === 'load' &&
+        stop2?.operation === 'unload' &&
+        afterStop1?.currentStopIndex === 1 &&
+        afterStop2?.currentStopIndex === 2 &&
+        Boolean(finalRes) &&
+        archBefore &&
+        archRec1?.bestRating === 'S' &&
+        archRecAfterB?.completions === 2 &&
+        archRecAfterB?.bestRating === 'S' &&
+        reloadedRec?.completions === 2 &&
+        reloadedRec?.bestRating === 'S' &&
+        eastRigidOffer?.resolvedStops?.length === 3 &&
+        eastRigidOffer.resolvedStops[0].dockId === 'wo_town_ponte_dock' &&
+        archCleared,
+      `stops=${afterStop1?.currentStopIndex}->${afterStop2?.currentStopIndex}, rating=${archRec1?.bestRating}->${reloadedRec?.bestRating}(x${reloadedRec?.completions}), rigidStops=${eastRigidOffer?.resolvedStops?.length}`,
+    );
+  }
 }
 
 await runAsyncRegressionTests();

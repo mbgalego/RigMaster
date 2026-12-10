@@ -5151,6 +5151,9 @@ const PORT_INDUSTRIAL_VARIANTS = new Set<string>([
   'hub_hq_shipyard',
   'hub_hq_industrial',
   'hub_hq_quarry',
+  'hub_hq_chemical',
+  'hub_hq_oilfield',
+  'hub_hq_east_cove',
   'warehouse',
   'silo',
 ]);

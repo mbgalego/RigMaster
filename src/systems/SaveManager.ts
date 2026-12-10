@@ -22,6 +22,7 @@ export const SAVE_KEYS = {
   weatherDynamic: 'rigmaster_weather_dynamic_v1',
   playerStats: 'rigmaster_playerStats',
   companyBase: 'rigmaster_companyBase',
+  completedMissions: 'rigmaster_completedMissions',
 } as const;
 
 /** Device/UI preference keys kept separate from Career progression export bundles. */

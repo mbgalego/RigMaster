@@ -57,7 +57,7 @@ const WORLD_MIN_Y = World.WORLD_MIN_Y;
 const WORLD_SPAN_W = World.WORLD_SPAN_W;
 const WORLD_SPAN_H = World.WORLD_SPAN_H;
 const MIN_ZOOM = 1;
-const MAX_ZOOM = 28;
+const MAX_ZOOM = 48;
 
 interface MapCamera {
   zoom: number;

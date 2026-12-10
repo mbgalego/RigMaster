@@ -128,6 +128,10 @@ const COAST_ACTIVE_BOXES: readonly CoastBoundsRect[] = (() => {
   pushEllipse(cfg.downtown.batterySouth);
   pushCapsule(cfg.downtown.neck);
 
+  // Macro cluster 5: Eastern Irregular Continent (Fábrica Química, Ribeira, Enseada, Poços de Petróleo + 5 towns)
+  for (const e of cfg.eastIrregularLand.ellipses) pushEllipse(e);
+  for (const c of cfg.eastIrregularLand.capsules) pushCapsule(c);
+
   for (const islet of cfg.islets) pushEllipse(islet);
   for (const island of OFFSHORE_ISLAND_LIST) {
     pushEllipse(island.core);
@@ -151,6 +155,10 @@ const DEEP_LAND_BOXES: readonly CoastBoundsRect[] = (() => {
     { minX: fc.minX + 3200, maxX: fc.maxX - 3200, minY: fc.minY + 3200, maxY: fc.maxY - 3200 },
     { minX: sc.cx - 18000, maxX: sc.cx + 18000, minY: sc.cy - 8800, maxY: sc.cy + 8800 },
     { minX: dc.cx - 18000, maxX: dc.cx + 18000, minY: dc.cy - 8800, maxY: dc.cy + 8800 },
+    { minX: 154000, maxX: 170000, minY: -20000, maxY: -10500 },
+    { minX: 167000, maxX: 187000, minY: -2000, maxY: 10000 },
+    { minX: 217000, maxX: 235000, minY: -12000, maxY: 0 },
+    { minX: 193000, maxX: 215000, minY: 19500, maxY: 33500 },
   ];
 })();
 
@@ -375,6 +383,20 @@ export class WorldBiomeSystem {
       cfg.downtown.smoothK,
     );
 
+    // 10. Irregular Eastern Archipelago-Continent
+    const ei = cfg.eastIrregularLand;
+    let eastIrregularMass = -10000;
+    if (x > 124000) {
+      for (const e of ei.ellipses) {
+        const m = this.ellipseShapeMetric(x, y, e);
+        eastIrregularMass = eastIrregularMass < -9000 ? m : smoothMax(eastIrregularMass, m, ei.smoothK);
+      }
+      for (const c of ei.capsules) {
+        const m = this.capsuleShapeMetric(x, y, c);
+        eastIrregularMass = smoothMax(eastIrregularMass, m, ei.smoothK);
+      }
+    }
+
     let land = smoothMax(mainBase, nwCape, cfg.nwMassif.unionK);
     land = smoothMax(land, northFoothills, cfg.northFoothills.unionK);
     land = smoothMax(land, westFoothills, cfg.westFoothills.unionK);
@@ -383,6 +405,9 @@ export class WorldBiomeSystem {
     land = smoothMax(land, snowMass, cfg.snowMass.unionK);
     land = smoothMax(land, desertMass, cfg.desertMass.unionK);
     land = smoothMax(land, downtownMass, cfg.downtown.unionK);
+    if (eastIrregularMass > -9000) {
+      land = smoothMax(land, eastIrregularMass, ei.unionK);
+    }
 
     // Outer-edge ocean margin guard
     const edgeX = Math.min(x - bounds.worldMinX, bounds.worldW - x);
@@ -419,7 +444,11 @@ export class WorldBiomeSystem {
     }
 
     const applyFine = x < 0 || y < 0 || x > bounds.origW || y > bounds.origH;
-    return combined + wiggle + (applyFine ? fineWiggle : 0);
+    const eastWiggle =
+      x > 126000
+        ? (this.fbm(x * 0.00075 + 43, y * 0.00075 + 29, 3) - 0.5) * 950 * smoothstep(126000, 134000, x)
+        : 0;
+    return combined + wiggle + (applyFine ? fineWiggle : 0) + eastWiggle;
   }
 
   /**
@@ -532,6 +561,33 @@ export class WorldBiomeSystem {
         const coastTaper = coastM >= 520 ? 1 : smoothstep(50, 520, coastM);
         return Math.max(0, ih * coastTaper);
       }
+    }
+
+    // Irregular Eastern Continent Elevation (peaks, rolling ridges, and flat zones for 4 HUBs & 5 towns)
+    const eastIrreg = elevCfg.eastIrregular;
+    if (x > eastIrreg.maskStartX) {
+      const eastIrregMask = smoothstep(eastIrreg.maskStartX, eastIrreg.maskEndX, x);
+      if (eastIrregMask <= 0.0005) return 0;
+
+      const rollingNoise = this.fbm(x * 0.00022 + 19, y * 0.00022 + 37, 3);
+      let ih = Math.max(0, (rollingNoise - 0.42) * 110);
+      for (const peak of eastIrreg.peaks) {
+        ih = smoothMax(ih, this.peakAltitude(x, y, peak), peak.smoothK);
+      }
+      let flatBlend = 0;
+      for (const fz of eastIrreg.flatZones) {
+        const dx = x - fz.cx;
+        const dy = y - fz.cy;
+        if (dx > -fz.outerR && dx < fz.outerR && dy > -fz.outerR && dy < fz.outerR) {
+          const b = 1 - smoothstep(fz.innerR, fz.outerR, Math.sqrt(dx * dx + dy * dy));
+          if (b > flatBlend) flatBlend = b;
+        }
+      }
+      ih *= 1 - flatBlend;
+      if (ih <= 0.2) return 0;
+      const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
+      const coastTaper = coastM >= 680 ? 1 : smoothstep(50, 680, coastM);
+      return Math.max(0, ih * coastTaper * eastIrregMask);
     }
 
     // Eastern Continent Elevation (Mato/Floresta Highlands, Open-Pit Quarry, Far North Snow & Far South Desert)
@@ -803,6 +859,13 @@ export class WorldBiomeSystem {
       return island.defaultBiome;
     }
 
+    if (x > 128000) {
+      if (x > 186000 && y > 13000) return 'desert';
+      const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
+      if (alt >= 75) return 'alpine';
+      return 'temperate';
+    }
+
     if (x > 13000) {
       const yShift = (this.fbm(x * 0.00018 + 51, y * 0.00018 + 17, 3) - 0.5) * 2600;
       const effY = y + yShift;
@@ -922,6 +985,37 @@ export class WorldBiomeSystem {
           return islandForest > cfg.forestPatchThreshold ? 1 : 0;
         }
       }
+    }
+
+    // Irregular Eastern Continent: 5 pass-through towns, Chemical Plant, Oilfields, East Cove & Ribeira
+    if (x > 128000) {
+      const townCenters = [
+        [141500, 2000, 1100],
+        [153000, -10500, 1050],
+        [170000, 3500, 1050],
+        [198000, -2500, 1050],
+        [186000, 21500, 1050],
+      ];
+      for (const [tx, ty, tr] of townCenters) {
+        if (Math.abs(x - tx) < tr && Math.abs(y - ty) < tr) {
+          if (Math.hypot(x - tx, y - ty) < tr) return 3;
+        }
+      }
+      if (Math.hypot(x - 162000, y + 14500) < 1350) return 4; // Fábrica Química industrial apron
+      if (Math.hypot(x - 225000, y + 5500) < 1350) return 6;  // Terminal da Enseada maritime port apron
+      if (Math.hypot(x - 204000, y - 26500) < 1650) return 18; // Campos de Petróleo industrial gravel pad
+      if (x > 188000 && y > 13000) {
+        const aridPatch = this.fbm(x * 0.00045 + 17, y * 0.00045 + 43, 3);
+        return aridPatch > 0.62 ? 15 : 13;
+      }
+      if (Math.hypot(x - 178000, y - 3500) < 1900) return 2;  // Entreposto da Ribeira farmland belt
+      const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
+      if (alt >= 165) return 8;
+      if (alt >= 75) return 7;
+      const eNoise = this.fbm(x * 0.00035 + 29, y * 0.00035 + 71, 3);
+      if (eNoise > 0.60) return 7;
+      if (eNoise < 0.36) return 17;
+      return eNoise > 0.48 ? 1 : 0;
     }
 
     // Massive Continental Expansion: North Snow / Central Mato & Floresta + Pedreira / South Desert

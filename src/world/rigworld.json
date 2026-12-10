@@ -1,8 +1,8 @@
 {
-  "version": 18,
+  "version": 19,
   "worldMinX": -16384,
   "worldMinY": -65536,
-  "worldW": 131072,
+  "worldW": 262144,
   "worldH": 65536,
   "roads": [
     {
@@ -2948,6 +2948,791 @@
           "x": 42080,
           "y": 40000,
           "w": 128
+        }
+      ]
+    },
+    {
+      "id": "rd_cont_east_bridge_n_app",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 116500,
+          "y": 4500,
+          "w": 128
+        },
+        {
+          "x": 118400,
+          "y": -300,
+          "w": 128
+        },
+        {
+          "x": 120100,
+          "y": -4100,
+          "w": 128
+        },
+        {
+          "x": 122200,
+          "y": -5200,
+          "w": 128
+        }
+      ]
+    },
+    {
+      "id": "rd_cont_east_bridge_s_app",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 116500,
+          "y": 4500,
+          "w": 128
+        },
+        {
+          "x": 118800,
+          "y": 7400,
+          "w": 128
+        },
+        {
+          "x": 120600,
+          "y": 9300,
+          "w": 128
+        },
+        {
+          "x": 122500,
+          "y": 9800,
+          "w": 128
+        }
+      ]
+    },
+    {
+      "id": "rd_east_bridge_north",
+      "surface": "asphalt",
+      "closed": false,
+      "layer": 1,
+      "points": [
+        {
+          "x": 122200,
+          "y": -5200,
+          "w": 128
+        },
+        {
+          "x": 127900,
+          "y": -5200,
+          "w": 128
+        },
+        {
+          "x": 133600,
+          "y": -5200,
+          "w": 128
+        }
+      ]
+    },
+    {
+      "id": "rd_east_bridge_south",
+      "surface": "asphalt",
+      "closed": false,
+      "layer": 1,
+      "points": [
+        {
+          "x": 122500,
+          "y": 9800,
+          "w": 128
+        },
+        {
+          "x": 128300,
+          "y": 9800,
+          "w": 128
+        },
+        {
+          "x": 134200,
+          "y": 9800,
+          "w": 128
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ponte_n_approach",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 133600,
+          "y": -5200,
+          "w": 128
+        },
+        {
+          "x": 136400,
+          "y": -3400,
+          "w": 114
+        },
+        {
+          "x": 138600,
+          "y": -600,
+          "w": 108
+        },
+        {
+          "x": 140200,
+          "y": 2000,
+          "w": 104
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ponte_s_approach",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 134200,
+          "y": 9800,
+          "w": 128
+        },
+        {
+          "x": 136800,
+          "y": 7400,
+          "w": 114
+        },
+        {
+          "x": 138800,
+          "y": 4400,
+          "w": 108
+        },
+        {
+          "x": 140200,
+          "y": 2000,
+          "w": 104
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_ponte_main",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 140200,
+          "y": 2000,
+          "w": 104
+        },
+        {
+          "x": 141500,
+          "y": 2000,
+          "w": 104
+        },
+        {
+          "x": 142800,
+          "y": 2000,
+          "w": 104
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_ponte_cross",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 141500,
+          "y": 1100,
+          "w": 96
+        },
+        {
+          "x": 141500,
+          "y": 2000,
+          "w": 96
+        },
+        {
+          "x": 141500,
+          "y": 2900,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ponte_to_pinhal",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 142800,
+          "y": 2000,
+          "w": 104
+        },
+        {
+          "x": 144800,
+          "y": -1200,
+          "w": 102
+        },
+        {
+          "x": 146900,
+          "y": -4900,
+          "w": 100
+        },
+        {
+          "x": 149600,
+          "y": -8100,
+          "w": 100
+        },
+        {
+          "x": 151700,
+          "y": -10500,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_pinhal_main",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 151700,
+          "y": -10500,
+          "w": 100
+        },
+        {
+          "x": 153000,
+          "y": -10500,
+          "w": 100
+        },
+        {
+          "x": 154300,
+          "y": -10500,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_pinhal_cross",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 153000,
+          "y": -11350,
+          "w": 96
+        },
+        {
+          "x": 153000,
+          "y": -10500,
+          "w": 96
+        },
+        {
+          "x": 153000,
+          "y": -9650,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_east_pinhal_to_chemical",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 154300,
+          "y": -10500,
+          "w": 100
+        },
+        {
+          "x": 156800,
+          "y": -12100,
+          "w": 106
+        },
+        {
+          "x": 159100,
+          "y": -13600,
+          "w": 112
+        },
+        {
+          "x": 161020,
+          "y": -14180,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_chemical_yard_front",
+      "surface": "asphalt",
+      "closed": false,
+      "points": [
+        {
+          "x": 161020,
+          "y": -14180,
+          "w": 112
+        },
+        {
+          "x": 162000,
+          "y": -14180,
+          "w": 112
+        },
+        {
+          "x": 162980,
+          "y": -14180,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_chemical_to_vcentral",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 162980,
+          "y": -14180,
+          "w": 112
+        },
+        {
+          "x": 165400,
+          "y": -10500,
+          "w": 108
+        },
+        {
+          "x": 164800,
+          "y": -5600,
+          "w": 104
+        },
+        {
+          "x": 167200,
+          "y": -1200,
+          "w": 104
+        },
+        {
+          "x": 168700,
+          "y": 3500,
+          "w": 104
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ponte_to_vcentral",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 142800,
+          "y": 2000,
+          "w": 104
+        },
+        {
+          "x": 149500,
+          "y": 3400,
+          "w": 104
+        },
+        {
+          "x": 156800,
+          "y": 1800,
+          "w": 104
+        },
+        {
+          "x": 163200,
+          "y": 3900,
+          "w": 104
+        },
+        {
+          "x": 168700,
+          "y": 3500,
+          "w": 104
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_vcentral_main",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 168700,
+          "y": 3500,
+          "w": 104
+        },
+        {
+          "x": 170000,
+          "y": 3500,
+          "w": 104
+        },
+        {
+          "x": 171300,
+          "y": 3500,
+          "w": 104
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_vcentral_cross",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 170000,
+          "y": 2650,
+          "w": 96
+        },
+        {
+          "x": 170000,
+          "y": 3500,
+          "w": 96
+        },
+        {
+          "x": 170000,
+          "y": 4350,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_east_vcentral_to_ribeira",
+      "surface": "asphalt",
+      "closed": false,
+      "points": [
+        {
+          "x": 171300,
+          "y": 3500,
+          "w": 106
+        },
+        {
+          "x": 174200,
+          "y": 3800,
+          "w": 112
+        },
+        {
+          "x": 177020,
+          "y": 3820,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ribeira_yard_front",
+      "surface": "asphalt",
+      "closed": false,
+      "points": [
+        {
+          "x": 177020,
+          "y": 3820,
+          "w": 112
+        },
+        {
+          "x": 178000,
+          "y": 3820,
+          "w": 112
+        },
+        {
+          "x": 178980,
+          "y": 3820,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ribeira_to_serraleste",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 178980,
+          "y": 3820,
+          "w": 112
+        },
+        {
+          "x": 183600,
+          "y": 2400,
+          "w": 106
+        },
+        {
+          "x": 188900,
+          "y": -900,
+          "w": 102
+        },
+        {
+          "x": 193800,
+          "y": -2900,
+          "w": 100
+        },
+        {
+          "x": 196700,
+          "y": -2500,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_serraleste_main",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 196700,
+          "y": -2500,
+          "w": 100
+        },
+        {
+          "x": 198000,
+          "y": -2500,
+          "w": 100
+        },
+        {
+          "x": 199300,
+          "y": -2500,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_serraleste_cross",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 198000,
+          "y": -3350,
+          "w": 96
+        },
+        {
+          "x": 198000,
+          "y": -2500,
+          "w": 96
+        },
+        {
+          "x": 198000,
+          "y": -1650,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_east_serraleste_to_eastcove",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 199300,
+          "y": -2500,
+          "w": 100
+        },
+        {
+          "x": 204600,
+          "y": -2100,
+          "w": 106
+        },
+        {
+          "x": 210800,
+          "y": -4200,
+          "w": 108
+        },
+        {
+          "x": 217400,
+          "y": -6100,
+          "w": 112
+        },
+        {
+          "x": 224020,
+          "y": -5180,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_eastcove_yard_front",
+      "surface": "asphalt",
+      "closed": false,
+      "points": [
+        {
+          "x": 224020,
+          "y": -5180,
+          "w": 112
+        },
+        {
+          "x": 225000,
+          "y": -5180,
+          "w": 112
+        },
+        {
+          "x": 225980,
+          "y": -5180,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_ribeira_to_pocos",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 178000,
+          "y": 3820,
+          "w": 110
+        },
+        {
+          "x": 179600,
+          "y": 9200,
+          "w": 104
+        },
+        {
+          "x": 181200,
+          "y": 14600,
+          "w": 102
+        },
+        {
+          "x": 183800,
+          "y": 19200,
+          "w": 100
+        },
+        {
+          "x": 184700,
+          "y": 21500,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_pocos_main",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 184700,
+          "y": 21500,
+          "w": 100
+        },
+        {
+          "x": 186000,
+          "y": 21500,
+          "w": 100
+        },
+        {
+          "x": 187300,
+          "y": 21500,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_east_town_pocos_cross",
+      "surface": "cobble",
+      "closed": false,
+      "points": [
+        {
+          "x": 186000,
+          "y": 20650,
+          "w": 96
+        },
+        {
+          "x": 186000,
+          "y": 21500,
+          "w": 96
+        },
+        {
+          "x": 186000,
+          "y": 22350,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_east_pocos_to_oilfield",
+      "surface": "asphalt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 187300,
+          "y": 21500,
+          "w": 100
+        },
+        {
+          "x": 191800,
+          "y": 23600,
+          "w": 102
+        },
+        {
+          "x": 196200,
+          "y": 25400,
+          "w": 106
+        },
+        {
+          "x": 200200,
+          "y": 26600,
+          "w": 110
+        },
+        {
+          "x": 203020,
+          "y": 26820,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_oilfield_yard_front",
+      "surface": "dirt",
+      "closed": false,
+      "points": [
+        {
+          "x": 203020,
+          "y": 26820,
+          "w": 112
+        },
+        {
+          "x": 204000,
+          "y": 26820,
+          "w": 112
+        },
+        {
+          "x": 204980,
+          "y": 26820,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_east_oilfield_to_serraleste",
+      "surface": "dirt",
+      "closed": false,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 204980,
+          "y": 26820,
+          "w": 108
+        },
+        {
+          "x": 210800,
+          "y": 24200,
+          "w": 102
+        },
+        {
+          "x": 215600,
+          "y": 16200,
+          "w": 98
+        },
+        {
+          "x": 213200,
+          "y": 8400,
+          "w": 98
+        },
+        {
+          "x": 206400,
+          "y": 3800,
+          "w": 98
+        },
+        {
+          "x": 198000,
+          "y": -1650,
+          "w": 96
         }
       ]
     }
@@ -16584,6 +17369,2035 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": "wo_chemical_yard",
+      "type": "pad_asphalt",
+      "x": 162000,
+      "y": -14420,
+      "angle": 0,
+      "w": 2040,
+      "h": 1360
+    },
+    {
+      "id": "wo_chemical_sign",
+      "type": "hub_sign",
+      "x": 162000,
+      "y": -14295,
+      "angle": 0,
+      "w": 68,
+      "h": 68,
+      "params": {
+        "hubId": "chemical",
+        "name": "Fábrica Química de Valongo",
+        "badge": "QUIM",
+        "color": "#38bdf8",
+        "regionRadius": 4200
+      }
+    },
+    {
+      "id": "wo_chemical_hq",
+      "type": "building",
+      "x": 162000,
+      "y": -14500,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_chemical",
+      "params": {
+        "hubId": "chemical"
+      }
+    },
+    {
+      "id": "wo_chemical_garage",
+      "type": "building",
+      "x": 162480,
+      "y": -14640,
+      "angle": 0,
+      "w": 320,
+      "h": 200,
+      "variant": "garage"
+    },
+    {
+      "id": "wo_chemical_pump_1",
+      "type": "gas_pump",
+      "x": 161360,
+      "y": -14520,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_chemical_pump_2",
+      "type": "gas_pump",
+      "x": 161470,
+      "y": -14520,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_chemical_fuel_kiosk",
+      "type": "building",
+      "x": 161415,
+      "y": -14680,
+      "angle": 0,
+      "w": 128,
+      "h": 84,
+      "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_chemical_dock_1",
+      "type": "dock",
+      "x": 161872,
+      "y": -14860,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Química — Cais ADR 1"
+      }
+    },
+    {
+      "id": "wo_chemical_dock_2",
+      "type": "dock",
+      "x": 162000,
+      "y": -14860,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Química — Cais ADR 2"
+      }
+    },
+    {
+      "id": "wo_chemical_dock_3",
+      "type": "dock",
+      "x": 162128,
+      "y": -14860,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Química — Cais Reatores"
+      }
+    },
+    {
+      "id": "wo_chemical_pad_1",
+      "type": "parking_pad",
+      "x": 161560,
+      "y": -13940,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_chemical_tr_1",
+      "type": "trailer",
+      "x": 161560,
+      "y": -13940,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "tanker_chemical"
+      }
+    },
+    {
+      "id": "wo_chemical_pad_2",
+      "type": "parking_pad",
+      "x": 161740,
+      "y": -13940,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_chemical_tr_2",
+      "type": "trailer",
+      "x": 161740,
+      "y": -13940,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "container_hazmat"
+      }
+    },
+    {
+      "id": "wo_chemical_pad_3",
+      "type": "parking_pad",
+      "x": 161920,
+      "y": -13940,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_chemical_tr_3",
+      "type": "trailer",
+      "x": 161920,
+      "y": -13940,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "silo_bulk"
+      }
+    },
+    {
+      "id": "wo_chemical_lamp_1",
+      "type": "lamp",
+      "x": 161160,
+      "y": -15020,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_chemical_lamp_2",
+      "type": "lamp",
+      "x": 162840,
+      "y": -15020,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_chemical_reactor_1",
+      "type": "silo",
+      "x": 162820,
+      "y": -14620,
+      "angle": 0,
+      "w": 150,
+      "h": 150,
+      "variant": "chemical_reactor"
+    },
+    {
+      "id": "wo_chemical_reactor_2",
+      "type": "silo",
+      "x": 162820,
+      "y": -14860,
+      "angle": 0,
+      "w": 150,
+      "h": 150,
+      "variant": "chemical_reactor"
+    },
+    {
+      "id": "wo_chemical_reactor_3",
+      "type": "silo",
+      "x": 162480,
+      "y": -14920,
+      "angle": 0,
+      "w": 150,
+      "h": 150,
+      "variant": "chemical_reactor"
+    },
+    {
+      "id": "wo_chemical_tank_wh",
+      "type": "building",
+      "x": 161440,
+      "y": -14900,
+      "angle": 0,
+      "w": 240,
+      "h": 150,
+      "variant": "warehouse"
+    },
+    {
+      "id": "wo_oilfield_yard",
+      "type": "pad_dirt",
+      "x": 204000,
+      "y": 26580,
+      "angle": 0,
+      "w": 2040,
+      "h": 1360
+    },
+    {
+      "id": "wo_oilfield_sign",
+      "type": "hub_sign",
+      "x": 204000,
+      "y": 26705,
+      "angle": 0,
+      "w": 68,
+      "h": 68,
+      "params": {
+        "hubId": "oilfield",
+        "name": "Campos Petrolíferos Leste",
+        "badge": "PETR",
+        "color": "#f97316",
+        "regionRadius": 4600
+      }
+    },
+    {
+      "id": "wo_oilfield_hq",
+      "type": "building",
+      "x": 204000,
+      "y": 26500,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_oilfield",
+      "params": {
+        "hubId": "oilfield"
+      }
+    },
+    {
+      "id": "wo_oilfield_garage",
+      "type": "building",
+      "x": 204480,
+      "y": 26360,
+      "angle": 0,
+      "w": 320,
+      "h": 200,
+      "variant": "garage"
+    },
+    {
+      "id": "wo_oilfield_pump_1",
+      "type": "gas_pump",
+      "x": 203360,
+      "y": 26480,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_oilfield_pump_2",
+      "type": "gas_pump",
+      "x": 203470,
+      "y": 26480,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_oilfield_fuel_kiosk",
+      "type": "building",
+      "x": 203415,
+      "y": 26320,
+      "angle": 0,
+      "w": 128,
+      "h": 84,
+      "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_oilfield_dock_1",
+      "type": "dock",
+      "x": 203872,
+      "y": 26140,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Poços — Cais Crude 1"
+      }
+    },
+    {
+      "id": "wo_oilfield_dock_2",
+      "type": "dock",
+      "x": 204000,
+      "y": 26140,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Poços — Cais Crude 2"
+      }
+    },
+    {
+      "id": "wo_oilfield_dock_3",
+      "type": "dock",
+      "x": 204128,
+      "y": 26140,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Poços — Parque Tubagens"
+      }
+    },
+    {
+      "id": "wo_oilfield_pad_1",
+      "type": "parking_pad",
+      "x": 203560,
+      "y": 27060,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_oilfield_tr_1",
+      "type": "trailer",
+      "x": 203560,
+      "y": 27060,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "tanker_crude"
+      }
+    },
+    {
+      "id": "wo_oilfield_pad_2",
+      "type": "parking_pad",
+      "x": 203740,
+      "y": 27060,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_oilfield_tr_2",
+      "type": "trailer",
+      "x": 203740,
+      "y": 27060,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "flatbed_pipes"
+      }
+    },
+    {
+      "id": "wo_oilfield_pad_3",
+      "type": "parking_pad",
+      "x": 203920,
+      "y": 27060,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_oilfield_tr_3",
+      "type": "trailer",
+      "x": 203920,
+      "y": 27060,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "tanker_fuel"
+      }
+    },
+    {
+      "id": "wo_oilfield_lamp_1",
+      "type": "lamp",
+      "x": 203160,
+      "y": 25980,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_oilfield_lamp_2",
+      "type": "lamp",
+      "x": 204840,
+      "y": 25980,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_oilfield_pumpjack_1",
+      "type": "silo",
+      "x": 204820,
+      "y": 26360,
+      "angle": 0,
+      "w": 160,
+      "h": 120,
+      "variant": "oil_pumpjack"
+    },
+    {
+      "id": "wo_oilfield_pumpjack_2",
+      "type": "silo",
+      "x": 204820,
+      "y": 26120,
+      "angle": 0,
+      "w": 160,
+      "h": 120,
+      "variant": "oil_pumpjack"
+    },
+    {
+      "id": "wo_oilfield_pumpjack_3",
+      "type": "silo",
+      "x": 201800,
+      "y": 25100,
+      "angle": 0.4,
+      "w": 160,
+      "h": 120,
+      "variant": "oil_pumpjack"
+    },
+    {
+      "id": "wo_oilfield_pumpjack_4",
+      "type": "silo",
+      "x": 206400,
+      "y": 25200,
+      "angle": -0.3,
+      "w": 160,
+      "h": 120,
+      "variant": "oil_pumpjack"
+    },
+    {
+      "id": "wo_oilfield_pumpjack_5",
+      "type": "silo",
+      "x": 206900,
+      "y": 28100,
+      "angle": 1.2,
+      "w": 160,
+      "h": 120,
+      "variant": "oil_pumpjack"
+    },
+    {
+      "id": "wo_oilfield_pumpjack_6",
+      "type": "silo",
+      "x": 201600,
+      "y": 28300,
+      "angle": 0.8,
+      "w": 160,
+      "h": 120,
+      "variant": "oil_pumpjack"
+    },
+    {
+      "id": "wo_oilfield_silo_1",
+      "type": "silo",
+      "x": 204480,
+      "y": 26080,
+      "angle": 0,
+      "w": 130,
+      "h": 130
+    },
+    {
+      "id": "wo_east_cove_yard",
+      "type": "pad_asphalt",
+      "x": 225000,
+      "y": -5420,
+      "angle": 0,
+      "w": 2040,
+      "h": 1360
+    },
+    {
+      "id": "wo_east_cove_sign",
+      "type": "hub_sign",
+      "x": 225000,
+      "y": -5295,
+      "angle": 0,
+      "w": 68,
+      "h": 68,
+      "params": {
+        "hubId": "east_cove",
+        "name": "Terminal da Enseada Leste",
+        "badge": "ENS",
+        "color": "#22d3ee",
+        "regionRadius": 4200
+      }
+    },
+    {
+      "id": "wo_east_cove_hq",
+      "type": "building",
+      "x": 225000,
+      "y": -5500,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_east_cove",
+      "params": {
+        "hubId": "east_cove"
+      }
+    },
+    {
+      "id": "wo_east_cove_garage",
+      "type": "building",
+      "x": 225480,
+      "y": -5640,
+      "angle": 0,
+      "w": 320,
+      "h": 200,
+      "variant": "garage"
+    },
+    {
+      "id": "wo_east_cove_pump_1",
+      "type": "gas_pump",
+      "x": 224360,
+      "y": -5520,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_east_cove_pump_2",
+      "type": "gas_pump",
+      "x": 224470,
+      "y": -5520,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_east_cove_fuel_kiosk",
+      "type": "building",
+      "x": 224415,
+      "y": -5680,
+      "angle": 0,
+      "w": 128,
+      "h": 84,
+      "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_east_cove_dock_1",
+      "type": "dock",
+      "x": 224872,
+      "y": -5860,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Enseada Leste — Cais 1"
+      }
+    },
+    {
+      "id": "wo_east_cove_dock_2",
+      "type": "dock",
+      "x": 225000,
+      "y": -5860,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Enseada Leste — Cais 2"
+      }
+    },
+    {
+      "id": "wo_east_cove_dock_3",
+      "type": "dock",
+      "x": 225128,
+      "y": -5860,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Enseada Leste — Cais 3"
+      }
+    },
+    {
+      "id": "wo_east_cove_pad_1",
+      "type": "parking_pad",
+      "x": 224560,
+      "y": -4940,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_east_cove_tr_1",
+      "type": "trailer",
+      "x": 224560,
+      "y": -4940,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "container_hazmat"
+      }
+    },
+    {
+      "id": "wo_east_cove_pad_2",
+      "type": "parking_pad",
+      "x": 224740,
+      "y": -4940,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_east_cove_tr_2",
+      "type": "trailer",
+      "x": 224740,
+      "y": -4940,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "tanker_chemical"
+      }
+    },
+    {
+      "id": "wo_east_cove_pad_3",
+      "type": "parking_pad",
+      "x": 224920,
+      "y": -4940,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_east_cove_tr_3",
+      "type": "trailer",
+      "x": 224920,
+      "y": -4940,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "flatbed_pipes"
+      }
+    },
+    {
+      "id": "wo_east_cove_lamp_1",
+      "type": "lamp",
+      "x": 224160,
+      "y": -6020,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_east_cove_lamp_2",
+      "type": "lamp",
+      "x": 225840,
+      "y": -6020,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_east_cove_crane_1",
+      "type": "crane",
+      "x": 224560,
+      "y": -5920,
+      "angle": 0,
+      "w": 140,
+      "h": 280
+    },
+    {
+      "id": "wo_east_cove_crane_2",
+      "type": "crane",
+      "x": 225520,
+      "y": -5920,
+      "angle": 0,
+      "w": 140,
+      "h": 280
+    },
+    {
+      "id": "wo_east_cove_stack_1",
+      "type": "container_stack",
+      "x": 225620,
+      "y": -4960,
+      "angle": 0,
+      "w": 220,
+      "h": 120,
+      "variant": "teal"
+    },
+    {
+      "id": "wo_east_cove_stack_2",
+      "type": "container_stack",
+      "x": 225620,
+      "y": -4780,
+      "angle": 0,
+      "w": 220,
+      "h": 120,
+      "variant": "orange"
+    },
+    {
+      "id": "wo_ribeira_yard",
+      "type": "pad_asphalt",
+      "x": 178000,
+      "y": 3580,
+      "angle": 0,
+      "w": 2040,
+      "h": 1360
+    },
+    {
+      "id": "wo_ribeira_sign",
+      "type": "hub_sign",
+      "x": 178000,
+      "y": 3705,
+      "angle": 0,
+      "w": 68,
+      "h": 68,
+      "params": {
+        "hubId": "ribeira",
+        "name": "Entreposto da Ribeira",
+        "badge": "RIB",
+        "color": "#84cc16",
+        "regionRadius": 4000
+      }
+    },
+    {
+      "id": "wo_ribeira_hq",
+      "type": "building",
+      "x": 178000,
+      "y": 3500,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_ribeira",
+      "params": {
+        "hubId": "ribeira"
+      }
+    },
+    {
+      "id": "wo_ribeira_garage",
+      "type": "building",
+      "x": 178480,
+      "y": 3360,
+      "angle": 0,
+      "w": 320,
+      "h": 200,
+      "variant": "garage"
+    },
+    {
+      "id": "wo_ribeira_pump_1",
+      "type": "gas_pump",
+      "x": 177360,
+      "y": 3480,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_ribeira_pump_2",
+      "type": "gas_pump",
+      "x": 177470,
+      "y": 3480,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_ribeira_fuel_kiosk",
+      "type": "building",
+      "x": 177415,
+      "y": 3320,
+      "angle": 0,
+      "w": 128,
+      "h": 84,
+      "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_ribeira_dock_1",
+      "type": "dock",
+      "x": 177872,
+      "y": 3140,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Ribeira — Cais 1"
+      }
+    },
+    {
+      "id": "wo_ribeira_dock_2",
+      "type": "dock",
+      "x": 178000,
+      "y": 3140,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Ribeira — Cais 2"
+      }
+    },
+    {
+      "id": "wo_ribeira_dock_3",
+      "type": "dock",
+      "x": 178128,
+      "y": 3140,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Ribeira — Cais 3"
+      }
+    },
+    {
+      "id": "wo_ribeira_pad_1",
+      "type": "parking_pad",
+      "x": 177560,
+      "y": 4060,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_ribeira_tr_1",
+      "type": "trailer",
+      "x": 177560,
+      "y": 4060,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "silo_bulk"
+      }
+    },
+    {
+      "id": "wo_ribeira_pad_2",
+      "type": "parking_pad",
+      "x": 177740,
+      "y": 4060,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_ribeira_tr_2",
+      "type": "trailer",
+      "x": 177740,
+      "y": 4060,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "standard"
+      }
+    },
+    {
+      "id": "wo_ribeira_pad_3",
+      "type": "parking_pad",
+      "x": 177920,
+      "y": 4060,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_ribeira_tr_3",
+      "type": "trailer",
+      "x": 177920,
+      "y": 4060,
+      "angle": 180,
+      "w": 46,
+      "h": 260,
+      "params": {
+        "trailer": "flatbed_pipes"
+      }
+    },
+    {
+      "id": "wo_ribeira_lamp_1",
+      "type": "lamp",
+      "x": 177160,
+      "y": 2980,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_ribeira_lamp_2",
+      "type": "lamp",
+      "x": 178840,
+      "y": 2980,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_ribeira_silo_1",
+      "type": "silo",
+      "x": 178540,
+      "y": 4060,
+      "angle": 0,
+      "w": 130,
+      "h": 130
+    },
+    {
+      "id": "wo_ribeira_silo_2",
+      "type": "silo",
+      "x": 178760,
+      "y": 4060,
+      "angle": 0,
+      "w": 130,
+      "h": 130
+    },
+    {
+      "id": "wo_ribeira_wh_1",
+      "type": "building",
+      "x": 177440,
+      "y": 3100,
+      "angle": 0,
+      "w": 240,
+      "h": 150,
+      "variant": "warehouse"
+    },
+    {
+      "id": "wo_town_ponte_tl_n",
+      "type": "traffic_light",
+      "x": 141582,
+      "y": 2120,
+      "angle": 0,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "n",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_ponte_tl_s",
+      "type": "traffic_light",
+      "x": 141418,
+      "y": 1880,
+      "angle": 180,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "s",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_ponte_tl_e",
+      "type": "traffic_light",
+      "x": 141380,
+      "y": 2082,
+      "angle": 90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "e",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_ponte_tl_w",
+      "type": "traffic_light",
+      "x": 141620,
+      "y": 1918,
+      "angle": -90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "w",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_ponte_cw_n",
+      "type": "crosswalk",
+      "x": 141500,
+      "y": 1904,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_ponte_cw_s",
+      "type": "crosswalk",
+      "x": 141500,
+      "y": 2096,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_ponte_cw_w",
+      "type": "crosswalk",
+      "x": 141404,
+      "y": 2000,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_ponte_cw_e",
+      "type": "crosswalk",
+      "x": 141596,
+      "y": 2000,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_ponte_b_nw",
+      "type": "building",
+      "x": 141240,
+      "y": 1770,
+      "angle": 0,
+      "w": 190,
+      "h": 140,
+      "variant": "convenience_store"
+    },
+    {
+      "id": "wo_town_ponte_b_ne",
+      "type": "building",
+      "x": 141760,
+      "y": 1770,
+      "angle": 0,
+      "w": 200,
+      "h": 145,
+      "variant": "restaurant"
+    },
+    {
+      "id": "wo_town_ponte_b_sw",
+      "type": "building",
+      "x": 141240,
+      "y": 2230,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_ponte_b_se",
+      "type": "building",
+      "x": 141760,
+      "y": 2230,
+      "angle": 0,
+      "w": 170,
+      "h": 130,
+      "variant": "church"
+    },
+    {
+      "id": "wo_town_ponte_b_w2",
+      "type": "building",
+      "x": 140940,
+      "y": 1790,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_ponte_b_e2",
+      "type": "building",
+      "x": 142060,
+      "y": 2210,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_ponte_lamp_1",
+      "type": "lamp",
+      "x": 141080,
+      "y": 1910,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_ponte_lamp_2",
+      "type": "lamp",
+      "x": 141920,
+      "y": 2090,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_ponte_lamp_3",
+      "type": "lamp",
+      "x": 141080,
+      "y": 2090,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_ponte_lamp_4",
+      "type": "lamp",
+      "x": 141920,
+      "y": 1910,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_ponte_pad",
+      "type": "pad_asphalt",
+      "x": 141760,
+      "y": 2520,
+      "angle": 0,
+      "w": 300,
+      "h": 380
+    },
+    {
+      "id": "wo_town_ponte_dock",
+      "type": "dock",
+      "x": 141760,
+      "y": 2520,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Vila da Ponte — Baía Urbana"
+      }
+    },
+    {
+      "id": "wo_town_pinhal_tl_n",
+      "type": "traffic_light",
+      "x": 153082,
+      "y": -10380,
+      "angle": 0,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "n",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_pinhal_tl_s",
+      "type": "traffic_light",
+      "x": 152918,
+      "y": -10620,
+      "angle": 180,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "s",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_pinhal_tl_e",
+      "type": "traffic_light",
+      "x": 152880,
+      "y": -10418,
+      "angle": 90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "e",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_pinhal_tl_w",
+      "type": "traffic_light",
+      "x": 153120,
+      "y": -10582,
+      "angle": -90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "w",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_pinhal_cw_n",
+      "type": "crosswalk",
+      "x": 153000,
+      "y": -10596,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pinhal_cw_s",
+      "type": "crosswalk",
+      "x": 153000,
+      "y": -10404,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pinhal_cw_w",
+      "type": "crosswalk",
+      "x": 152904,
+      "y": -10500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pinhal_cw_e",
+      "type": "crosswalk",
+      "x": 153096,
+      "y": -10500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pinhal_b_nw",
+      "type": "building",
+      "x": 152740,
+      "y": -10730,
+      "angle": 0,
+      "w": 190,
+      "h": 140,
+      "variant": "convenience_store"
+    },
+    {
+      "id": "wo_town_pinhal_b_ne",
+      "type": "building",
+      "x": 153260,
+      "y": -10730,
+      "angle": 0,
+      "w": 200,
+      "h": 145,
+      "variant": "restaurant"
+    },
+    {
+      "id": "wo_town_pinhal_b_sw",
+      "type": "building",
+      "x": 152740,
+      "y": -10270,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_pinhal_b_se",
+      "type": "building",
+      "x": 153260,
+      "y": -10270,
+      "angle": 0,
+      "w": 170,
+      "h": 130,
+      "variant": "church"
+    },
+    {
+      "id": "wo_town_pinhal_b_w2",
+      "type": "building",
+      "x": 152440,
+      "y": -10710,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_pinhal_b_e2",
+      "type": "building",
+      "x": 153560,
+      "y": -10290,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_pinhal_lamp_1",
+      "type": "lamp",
+      "x": 152580,
+      "y": -10590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_pinhal_lamp_2",
+      "type": "lamp",
+      "x": 153420,
+      "y": -10410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_pinhal_lamp_3",
+      "type": "lamp",
+      "x": 152580,
+      "y": -10410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_pinhal_lamp_4",
+      "type": "lamp",
+      "x": 153420,
+      "y": -10590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_pinhal_pad",
+      "type": "pad_asphalt",
+      "x": 152740,
+      "y": -11020,
+      "angle": 0,
+      "w": 300,
+      "h": 380
+    },
+    {
+      "id": "wo_town_pinhal_dock",
+      "type": "dock",
+      "x": 152740,
+      "y": -11020,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Vila do Pinhal Norte — Baía Urbana"
+      }
+    },
+    {
+      "id": "wo_town_vcentral_tl_n",
+      "type": "traffic_light",
+      "x": 170082,
+      "y": 3620,
+      "angle": 0,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "n",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_vcentral_tl_s",
+      "type": "traffic_light",
+      "x": 169918,
+      "y": 3380,
+      "angle": 180,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "s",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_vcentral_tl_e",
+      "type": "traffic_light",
+      "x": 169880,
+      "y": 3582,
+      "angle": 90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "e",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_vcentral_tl_w",
+      "type": "traffic_light",
+      "x": 170120,
+      "y": 3418,
+      "angle": -90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "w",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_vcentral_cw_n",
+      "type": "crosswalk",
+      "x": 170000,
+      "y": 3404,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_vcentral_cw_s",
+      "type": "crosswalk",
+      "x": 170000,
+      "y": 3596,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_vcentral_cw_w",
+      "type": "crosswalk",
+      "x": 169904,
+      "y": 3500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_vcentral_cw_e",
+      "type": "crosswalk",
+      "x": 170096,
+      "y": 3500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_vcentral_b_nw",
+      "type": "building",
+      "x": 169740,
+      "y": 3270,
+      "angle": 0,
+      "w": 190,
+      "h": 140,
+      "variant": "convenience_store"
+    },
+    {
+      "id": "wo_town_vcentral_b_ne",
+      "type": "building",
+      "x": 170260,
+      "y": 3270,
+      "angle": 0,
+      "w": 200,
+      "h": 145,
+      "variant": "restaurant"
+    },
+    {
+      "id": "wo_town_vcentral_b_sw",
+      "type": "building",
+      "x": 169740,
+      "y": 3730,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_vcentral_b_se",
+      "type": "building",
+      "x": 170260,
+      "y": 3730,
+      "angle": 0,
+      "w": 170,
+      "h": 130,
+      "variant": "church"
+    },
+    {
+      "id": "wo_town_vcentral_b_w2",
+      "type": "building",
+      "x": 169440,
+      "y": 3290,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_vcentral_b_e2",
+      "type": "building",
+      "x": 170560,
+      "y": 3710,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_vcentral_lamp_1",
+      "type": "lamp",
+      "x": 169580,
+      "y": 3410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_vcentral_lamp_2",
+      "type": "lamp",
+      "x": 170420,
+      "y": 3590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_vcentral_lamp_3",
+      "type": "lamp",
+      "x": 169580,
+      "y": 3590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_vcentral_lamp_4",
+      "type": "lamp",
+      "x": 170420,
+      "y": 3410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_vcentral_pad",
+      "type": "pad_asphalt",
+      "x": 170260,
+      "y": 4020,
+      "angle": 0,
+      "w": 300,
+      "h": 380
+    },
+    {
+      "id": "wo_town_vcentral_dock",
+      "type": "dock",
+      "x": 170260,
+      "y": 4020,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Vila Central da Ribeira — Baía Urbana"
+      }
+    },
+    {
+      "id": "wo_town_serraleste_tl_n",
+      "type": "traffic_light",
+      "x": 198082,
+      "y": -2380,
+      "angle": 0,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "n",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_serraleste_tl_s",
+      "type": "traffic_light",
+      "x": 197918,
+      "y": -2620,
+      "angle": 180,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "s",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_serraleste_tl_e",
+      "type": "traffic_light",
+      "x": 197880,
+      "y": -2418,
+      "angle": 90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "e",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_serraleste_tl_w",
+      "type": "traffic_light",
+      "x": 198120,
+      "y": -2582,
+      "angle": -90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "w",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_serraleste_cw_n",
+      "type": "crosswalk",
+      "x": 198000,
+      "y": -2596,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_serraleste_cw_s",
+      "type": "crosswalk",
+      "x": 198000,
+      "y": -2404,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_serraleste_cw_w",
+      "type": "crosswalk",
+      "x": 197904,
+      "y": -2500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_serraleste_cw_e",
+      "type": "crosswalk",
+      "x": 198096,
+      "y": -2500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_serraleste_b_nw",
+      "type": "building",
+      "x": 197740,
+      "y": -2730,
+      "angle": 0,
+      "w": 190,
+      "h": 140,
+      "variant": "convenience_store"
+    },
+    {
+      "id": "wo_town_serraleste_b_ne",
+      "type": "building",
+      "x": 198260,
+      "y": -2730,
+      "angle": 0,
+      "w": 200,
+      "h": 145,
+      "variant": "restaurant"
+    },
+    {
+      "id": "wo_town_serraleste_b_sw",
+      "type": "building",
+      "x": 197740,
+      "y": -2270,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_serraleste_b_se",
+      "type": "building",
+      "x": 198260,
+      "y": -2270,
+      "angle": 0,
+      "w": 170,
+      "h": 130,
+      "variant": "church"
+    },
+    {
+      "id": "wo_town_serraleste_b_w2",
+      "type": "building",
+      "x": 197440,
+      "y": -2710,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_serraleste_b_e2",
+      "type": "building",
+      "x": 198560,
+      "y": -2290,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_serraleste_lamp_1",
+      "type": "lamp",
+      "x": 197580,
+      "y": -2590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_serraleste_lamp_2",
+      "type": "lamp",
+      "x": 198420,
+      "y": -2410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_serraleste_lamp_3",
+      "type": "lamp",
+      "x": 197580,
+      "y": -2410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_serraleste_lamp_4",
+      "type": "lamp",
+      "x": 198420,
+      "y": -2590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_serraleste_pad",
+      "type": "pad_asphalt",
+      "x": 197740,
+      "y": -3020,
+      "angle": 0,
+      "w": 300,
+      "h": 380
+    },
+    {
+      "id": "wo_town_serraleste_dock",
+      "type": "dock",
+      "x": 197740,
+      "y": -3020,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Aldeia da Serra Leste — Baía Urbana"
+      }
+    },
+    {
+      "id": "wo_town_pocos_tl_n",
+      "type": "traffic_light",
+      "x": 186082,
+      "y": 21620,
+      "angle": 0,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "n",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_pocos_tl_s",
+      "type": "traffic_light",
+      "x": 185918,
+      "y": 21380,
+      "angle": 180,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "s",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_pocos_tl_e",
+      "type": "traffic_light",
+      "x": 185880,
+      "y": 21582,
+      "angle": 90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "e",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_pocos_tl_w",
+      "type": "traffic_light",
+      "x": 186120,
+      "y": 21418,
+      "angle": -90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "w",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_pocos_cw_n",
+      "type": "crosswalk",
+      "x": 186000,
+      "y": 21404,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pocos_cw_s",
+      "type": "crosswalk",
+      "x": 186000,
+      "y": 21596,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pocos_cw_w",
+      "type": "crosswalk",
+      "x": 185904,
+      "y": 21500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pocos_cw_e",
+      "type": "crosswalk",
+      "x": 186096,
+      "y": 21500,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_pocos_b_nw",
+      "type": "building",
+      "x": 185740,
+      "y": 21270,
+      "angle": 0,
+      "w": 190,
+      "h": 140,
+      "variant": "convenience_store"
+    },
+    {
+      "id": "wo_town_pocos_b_ne",
+      "type": "building",
+      "x": 186260,
+      "y": 21270,
+      "angle": 0,
+      "w": 200,
+      "h": 145,
+      "variant": "restaurant"
+    },
+    {
+      "id": "wo_town_pocos_b_sw",
+      "type": "building",
+      "x": 185740,
+      "y": 21730,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_pocos_b_se",
+      "type": "building",
+      "x": 186260,
+      "y": 21730,
+      "angle": 0,
+      "w": 170,
+      "h": 130,
+      "variant": "church"
+    },
+    {
+      "id": "wo_town_pocos_b_w2",
+      "type": "building",
+      "x": 185440,
+      "y": 21290,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_pocos_b_e2",
+      "type": "building",
+      "x": 186560,
+      "y": 21710,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_pocos_lamp_1",
+      "type": "lamp",
+      "x": 185580,
+      "y": 21410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_pocos_lamp_2",
+      "type": "lamp",
+      "x": 186420,
+      "y": 21590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "historic"
+    },
+    {
+      "id": "wo_town_pocos_lamp_3",
+      "type": "lamp",
+      "x": 185580,
+      "y": 21590,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_pocos_lamp_4",
+      "type": "lamp",
+      "x": 186420,
+      "y": 21410,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_pocos_pad",
+      "type": "pad_asphalt",
+      "x": 186260,
+      "y": 22020,
+      "angle": 0,
+      "w": 300,
+      "h": 380
+    },
+    {
+      "id": "wo_town_pocos_dock",
+      "type": "dock",
+      "x": 186260,
+      "y": 22020,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Vila dos Poços — Baía Urbana"
       }
     }
   ]

@@ -43,7 +43,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 18;
+  private static readonly OFFICIAL_VERSION = 19;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -274,6 +274,11 @@ export class World {
       const hasQuarryContinental =
         roads.some((r) => r?.id === 'rd_cont_mato_west') &&
         objects.some((o) => o?.id === 'wo_quarry_sign');
+      const hasEastIrregular =
+        roads.some((r) => r?.id === 'rd_east_bridge_north') &&
+        objects.some((o) => o?.id === 'wo_chemical_sign') &&
+        objects.some((o) => o?.id === 'wo_oilfield_sign') &&
+        objects.some((o) => o?.id === 'wo_town_ponte_dock');
       const hasPlayerBase = objects.some(
         (o) => o?.id === PLAYER_BASE_OBJECT_ID || o?.params?.isPlayerBase === true,
       );
@@ -320,6 +325,7 @@ export class World {
         !hasIslandRoads ||
         !hasMegaIslandRoads ||
         !hasQuarryContinental ||
+        !hasEastIrregular ||
         !hasPlayerBase ||
         draftVer < World.OFFICIAL_VERSION
       ) {
@@ -328,7 +334,7 @@ export class World {
         const existingObjIds = new Set(workingObjects.map((o) => o?.id));
 
         if (
-          (!hasNwRoads || !hasEastBiomeRoads || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || draftVer < World.OFFICIAL_VERSION) &&
+          (!hasNwRoads || !hasEastBiomeRoads || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || !hasEastIrregular || draftVer < World.OFFICIAL_VERSION) &&
           Array.isArray(official.roads)
         ) {
           for (const r of official.roads) {
@@ -336,9 +342,9 @@ export class World {
               Array.isArray(r?.points) &&
               r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0 || Number(p?.x) > 13400 || Number(p?.y) > 10300);
             const isFerryOrIslandRoad =
-              (draftVer < 17 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads) &&
+              (draftVer < 19 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasEastIrregular) &&
               typeof r?.id === 'string' &&
-              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_'));
+              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_') || r.id.startsWith('rd_east_'));
             if ((touchesExpansion || isFerryOrIslandRoad) && !existingRoadIds.has(r.id)) {
               workingRoads.push(r);
               existingRoadIds.add(r.id);
@@ -347,7 +353,7 @@ export class World {
           }
         }
         if (
-          (!hasNwObjects || !hasEastBiomeObjects || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || draftVer < World.OFFICIAL_VERSION) &&
+          (!hasNwObjects || !hasEastBiomeObjects || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || !hasEastIrregular || draftVer < World.OFFICIAL_VERSION) &&
           Array.isArray(official.objects)
         ) {
           const existingHubIds = new Set<string>(
@@ -395,7 +401,12 @@ export class World {
                   o.id.startsWith('wo_mato_') ||
                   o.id.startsWith('wo_cabo_leste_') ||
                   o.id.startsWith('wo_passo_artico_') ||
-                  o.id.startsWith('wo_canyon_gate_')));
+                  o.id.startsWith('wo_canyon_gate_') ||
+                  o.id.startsWith('wo_chemical_') ||
+                  o.id.startsWith('wo_oilfield_') ||
+                  o.id.startsWith('wo_east_cove_') ||
+                  o.id.startsWith('wo_ribeira_') ||
+                  o.id.startsWith('wo_town_')));
             const officialHubId = typeof o?.params?.hubId === 'string' ? o.params.hubId : null;
             const isMissingOfficialHubSign =
               o?.type === 'hub_sign' &&

@@ -235,6 +235,10 @@ export const HUB_HQ_VARIANTS = [
   'hub_hq_planalto',
   'hub_hq_arctic',
   'hub_hq_desert',
+  'hub_hq_chemical',
+  'hub_hq_oilfield',
+  'hub_hq_east_cove',
+  'hub_hq_ribeira',
 ] as const;
 
 export type HubHqVariant = (typeof HUB_HQ_VARIANTS)[number];
@@ -250,7 +254,11 @@ export function isHubHqVariant(variant?: string): variant is HubHqVariant {
     variant === 'hub_hq_floresta' ||
     variant === 'hub_hq_planalto' ||
     variant === 'hub_hq_arctic' ||
-    variant === 'hub_hq_desert'
+    variant === 'hub_hq_desert' ||
+    variant === 'hub_hq_chemical' ||
+    variant === 'hub_hq_oilfield' ||
+    variant === 'hub_hq_east_cove' ||
+    variant === 'hub_hq_ribeira'
   );
 }
 
@@ -268,6 +276,10 @@ const HUB_HQ_DEFAULTS: Record<
   hub_hq_planalto: { hubId: 'planalto', name: 'Miradouro do Planalto', color: '#14b8a6', colorHex: 0x14b8a6 },
   hub_hq_arctic: { hubId: 'arctic', name: 'Base Ártica — Pico Branco', color: '#38bdf8', colorHex: 0x38bdf8 },
   hub_hq_desert: { hubId: 'desert', name: 'Oásis do Deserto', color: '#f59e0b', colorHex: 0xf59e0b },
+  hub_hq_chemical: { hubId: 'chemical', name: 'Fábrica Química de Valongo', color: '#38bdf8', colorHex: 0x38bdf8 },
+  hub_hq_oilfield: { hubId: 'oilfield', name: 'Campos Petrolíferos Leste', color: '#f97316', colorHex: 0xf97316 },
+  hub_hq_east_cove: { hubId: 'east_cove', name: 'Terminal da Enseada Leste', color: '#22d3ee', colorHex: 0x22d3ee },
+  hub_hq_ribeira: { hubId: 'ribeira', name: 'Entreposto da Ribeira', color: '#84cc16', colorHex: 0x84cc16 },
 };
 
 function parseHexColorInt(hex: string | undefined, fallback: number): number {
@@ -7428,6 +7440,41 @@ export class WorldObjects {
             break;
           }
 
+          if (isHubHqVariant(o.variant)) {
+            const accent = HUB_HQ_DEFAULTS[o.variant].colorHex;
+            const svcW = Math.min(Math.max(180, o.w - 40), 270);
+            const svcH = 126;
+            g.fillStyle(accent, 0.14);
+            g.fillRect(o.x - svcW / 2, y0 + o.h + 12, svcW, svcH);
+            g.lineStyle(2, accent, 0.72);
+            g.strokeRect(o.x - svcW / 2, y0 + o.h + 12, svcW, svcH);
+            g.lineStyle(1.5, 0xf8fafc, 0.45);
+            g.strokeRect(o.x - svcW / 2 + 8, y0 + o.h + 20, svcW - 16, svcH - 16);
+            for (const bx of [o.x - svcW / 2 - 6, o.x + svcW / 2 + 6]) {
+              g.fillStyle(accent, 1);
+              g.fillCircle(bx, y0 + o.h + 6, 4);
+            }
+            // Bespoke architectural roof for procedural regional HUB HQs
+            const isCove = o.variant === 'hub_hq_east_cove';
+            const isRibeira = o.variant === 'hub_hq_ribeira';
+            g.fillStyle(isCove ? 0x0f2744 : isRibeira ? 0x365314 : 0x1e293b, 1);
+            g.fillRect(x0, y0, o.w, o.h);
+            g.fillStyle(isCove ? 0xdbeafe : isRibeira ? 0xe7e5e4 : 0xcbd5e1, 1);
+            g.fillRect(x0 + 6, y0 + 6, o.w - 12, o.h - 12);
+            g.fillStyle(accent, 0.92);
+            g.fillRect(x0 + 6, y0 + o.h - 22, o.w - 12, 8);
+            // Skylights + solar/radar deck
+            g.fillStyle(isCove ? 0x0284c7 : 0x4d7c0f, 0.75);
+            g.fillRect(x0 + 24, y0 + 22, o.w * 0.44, o.h * 0.28);
+            g.fillStyle(0x334155, 1);
+            g.fillCircle(x0 + o.w - 44, y0 + 44, 15);
+            g.fillStyle(accent, 0.95);
+            g.fillCircle(x0 + o.w - 44, y0 + 44, 7);
+            g.lineStyle(2, 0x0f172a, 0.95);
+            g.strokeRect(x0, y0, o.w, o.h);
+            break;
+          }
+
           // 'warehouse' (Edifício urbano padrão): terraço plano em betão/arenito com caixa de escadas e AC
           g.fillStyle(0x57534e, 1);
           g.fillRect(x0, y0, o.w, o.h);
@@ -7645,10 +7692,46 @@ export class WorldObjects {
           break;
         }
         case 'silo': {
-          const siloImg = solidTex?.images.prop_silo;
-          if (solidTex && siloImg) {
+          const propImg =
+            o.variant === 'chemical_reactor'
+              ? solidTex?.images.prop_chemical_reactor
+              : o.variant === 'oil_pumpjack'
+                ? solidTex?.images.prop_oil_pumpjack
+                : solidTex?.images.prop_silo;
+          if (solidTex && propImg) {
             const d = Math.min(o.w, o.h);
-            this.drawTexturedProp(solidTex, o, siloImg, 'medium', d, d);
+            this.drawTexturedProp(solidTex, o, propImg, 'medium', d, d);
+            break;
+          }
+          if (o.variant === 'oil_pumpjack') {
+            // Nodding donkey oil pumpjack concrete pad & walking beam fallback
+            g.fillStyle(0x000000, 0.28);
+            g.fillRect(x0 + 6, y0 + 8, o.w, o.h);
+            g.fillStyle(0x57534e, 1);
+            g.fillRoundedRect(x0 + 4, y0 + 4, o.w - 8, o.h - 8, 6);
+            g.fillStyle(0x1e293b, 1);
+            g.fillRect(o.x - 10, y0 + 14, 20, o.h - 28);
+            g.fillStyle(0xf97316, 1);
+            g.fillRect(o.x - 16, o.y - 12, 32, 24);
+            g.fillStyle(0xdc2626, 1);
+            g.fillCircle(o.x, y0 + 22, 10);
+            g.lineStyle(2, 0x0f172a, 0.95);
+            g.strokeRoundedRect(x0 + 4, y0 + 4, o.w - 8, o.h - 8, 6);
+            break;
+          }
+          if (o.variant === 'chemical_reactor') {
+            // Stainless steel chemical reactor vessel + pipes fallback
+            const r = Math.min(o.w, o.h) / 2;
+            g.fillStyle(0x000000, 0.3);
+            g.fillCircle(o.x + 6, o.y + 7, r);
+            g.fillStyle(0x334155, 1);
+            g.fillCircle(o.x, o.y, r);
+            g.fillStyle(0xcbd5e1, 1);
+            g.fillCircle(o.x, o.y, r * 0.84);
+            g.lineStyle(3, 0x38bdf8, 0.9);
+            g.strokeCircle(o.x, o.y, r * 0.65);
+            g.fillStyle(0xfacc15, 0.9);
+            g.fillCircle(o.x, o.y, r * 0.24);
             break;
           }
           // Silo industrial cilíndrico: base de betão com parafusos, cobertura cónica nervurada, cúpula de carga e escada com gaiola

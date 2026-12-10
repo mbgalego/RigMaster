@@ -103,7 +103,9 @@ export type BuildingAssetKey =
   | 'building_archway'
   | 'building_hub_hq_quarry'
   | 'building_hub_hq_floresta'
-  | 'building_hub_hq_planalto';
+  | 'building_hub_hq_planalto'
+  | 'building_hub_hq_chemical'
+  | 'building_hub_hq_oilfield';
 
 export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_warehouse_big',
@@ -170,6 +172,8 @@ export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_hub_hq_quarry',
   'building_hub_hq_floresta',
   'building_hub_hq_planalto',
+  'building_hub_hq_chemical',
+  'building_hub_hq_oilfield',
 ] as const;
 
 export type PropAssetKey =
@@ -254,7 +258,9 @@ export type PropAssetKey =
   | 'prop_lamp_solar'
   | 'prop_lamp_floodlight'
   | 'prop_traffic_light'
-  | 'prop_hub_sign_pedestal';
+  | 'prop_hub_sign_pedestal'
+  | 'prop_chemical_reactor'
+  | 'prop_oil_pumpjack';
 
 export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_container_base',
@@ -332,6 +338,8 @@ export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_lamp_floodlight',
   'prop_traffic_light',
   'prop_hub_sign_pedestal',
+  'prop_chemical_reactor',
+  'prop_oil_pumpjack',
 ] as const;
 
 export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
@@ -400,6 +408,8 @@ export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
   'prop_lamp_solar',
   'prop_lamp_floodlight',
   'prop_hub_sign_pedestal',
+  'prop_chemical_reactor',
+  'prop_oil_pumpjack',
 ] as const;
 
 export const STATIC_PROP_FLAT_KEYS: readonly PropAssetKey[] = [
@@ -526,6 +536,8 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'trailer_bitrem_tanker_pup', url: '/assets/sprites/vehicles/trailers/bitrem_tanker_pup.webp', category: 'trailer', critical: true },
   { key: 'trailer_fragile_glass', url: '/assets/sprites/vehicles/trailers/fragile_glass.webp', category: 'trailer', critical: true },
   { key: 'trailer_tanker_hazmat', url: '/assets/sprites/vehicles/trailers/tanker_hazmat.webp', category: 'trailer', critical: true },
+  { key: 'trailer_tanker_chemical', url: '/assets/sprites/vehicles/trailers/tanker_chemical.webp', category: 'trailer' },
+  { key: 'trailer_tanker_crude', url: '/assets/sprites/vehicles/trailers/tanker_crude.webp', category: 'trailer' },
 
   // Phase D3.1 — Building Roofs & City/Civic Architecture (22/22 — RGBA WebP, top-down 90°)
   { key: 'building_warehouse_big', url: '/assets/sprites/buildings/warehouse_big.webp', category: 'building', critical: true },
@@ -595,6 +607,8 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_hub_hq_quarry', url: '/assets/sprites/buildings/hub_hq_quarry.webp', category: 'building' },
   { key: 'building_hub_hq_floresta', url: '/assets/sprites/buildings/hub_hq_floresta.webp', category: 'building' },
   { key: 'building_hub_hq_planalto', url: '/assets/sprites/buildings/hub_hq_planalto.webp', category: 'building' },
+  { key: 'building_hub_hq_chemical', url: '/assets/sprites/buildings/hub_hq_chemical.webp', category: 'building' },
+  { key: 'building_hub_hq_oilfield', url: '/assets/sprites/buildings/hub_hq_oilfield.webp', category: 'building' },
 
   // Phase D3.2 — Containers, Vegetation, Rocks & Industrial/Service Station Props (12/12 — RGBA WebP)
   { key: 'prop_container_base', url: '/assets/sprites/props/container_base.webp', category: 'prop', critical: true },
@@ -652,9 +666,11 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_desert_rock_cactus', url: '/assets/sprites/props/desert_rock_cactus.webp', category: 'prop' },
   { key: 'prop_desert_oasis_palms', url: '/assets/sprites/props/desert_oasis_palms.webp', category: 'prop' },
 
-  // Estruturas Industriais, Portuárias & Docas (6/6 — RGBA WebP)
+  // Estruturas Industriais, Portuárias & Docas (8/8 — RGBA WebP)
   { key: 'prop_crane', url: '/assets/sprites/props/crane.webp', category: 'prop' },
   { key: 'prop_silo', url: '/assets/sprites/props/silo.webp', category: 'prop' },
+  { key: 'prop_chemical_reactor', url: '/assets/sprites/props/chemical_reactor.webp', category: 'prop' },
+  { key: 'prop_oil_pumpjack', url: '/assets/sprites/props/oil_pumpjack.webp', category: 'prop' },
   { key: 'prop_wind_turbine_base', url: '/assets/sprites/props/wind_turbine_base.webp', category: 'prop' },
   { key: 'prop_dock_wall', url: '/assets/sprites/props/dock_wall.webp', category: 'prop' },
   { key: 'prop_dock', url: '/assets/sprites/props/dock.webp', category: 'prop' },
@@ -771,6 +787,11 @@ export const TRAILER_SIDEVIEW_SPRITES: Record<TrailerType, string> = {
   bitrem_tanker_pup: '/assets/sprites/vehicles/trailers/menu/bitrem_tanker_pup_sideview.webp',
   fragile_glass: '/assets/sprites/vehicles/trailers/menu/fragile_glass_sideview.webp',
   tanker_hazmat: '/assets/sprites/vehicles/trailers/menu/tanker_hazmat_sideview.webp',
+  tanker_chemical: '/assets/sprites/vehicles/trailers/menu/tanker_hazmat_sideview.webp',
+  tanker_crude: '/assets/sprites/vehicles/trailers/menu/tanker_fuel_sideview.webp',
+  flatbed_pipes: '/assets/sprites/vehicles/trailers/menu/flatbed_heavy_sideview.webp',
+  silo_bulk: '/assets/sprites/vehicles/trailers/menu/tanker_milk_sideview.webp',
+  container_hazmat: '/assets/sprites/vehicles/trailers/menu/container_sideview.webp',
 };
 
 /**
@@ -811,6 +832,10 @@ export const HUB_BANNER_SPRITES: Record<string, string> = {
   quarry: '/assets/sprites/ui/hubs/hub_quarry.jpg',
   floresta: '/assets/sprites/ui/hubs/hub_floresta.jpg',
   planalto: '/assets/sprites/ui/hubs/hub_planalto.jpg',
+  chemical: '/assets/sprites/buildings/hub_hq_chemical.webp',
+  oilfield: '/assets/sprites/buildings/hub_hq_oilfield.webp',
+  east_cove: '/assets/sprites/ui/hubs/hub_harbor.jpg',
+  ribeira: '/assets/sprites/ui/hubs/hub_floresta.jpg',
   arctic: '/assets/sprites/buildings/arctic_outpost.webp',
   desert: '/assets/sprites/buildings/desert_outpost.webp',
   island_atlantic: '/assets/sprites/ui/hubs/hub_island_atlantic.jpg',
@@ -1102,6 +1127,10 @@ export class SpriteRegistry {
         return 'building_hub_hq_floresta';
       case 'hub_hq_planalto':
         return 'building_hub_hq_planalto';
+      case 'hub_hq_chemical':
+        return 'building_hub_hq_chemical';
+      case 'hub_hq_oilfield':
+        return 'building_hub_hq_oilfield';
       case 'dealership_euro':
         return 'building_dealership_euro';
       case 'dealership_nordic':

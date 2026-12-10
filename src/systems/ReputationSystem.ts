@@ -917,6 +917,9 @@ export class ReputationSystem {
     // 1. ADR_Basic: 3 fuel/ADR tanker missions rating A+ without repairing
     const isFuelOrAdrTanker =
       input.trailerType === 'tanker_fuel' ||
+      input.trailerType === 'tanker_crude' ||
+      input.trailerType === 'tanker_chemical' ||
+      input.trailerType === 'container_hazmat' ||
       input.trailerType === 'bitrem_tanker_lead' ||
       input.trailerType === 'tanker_hazmat';
     if (isFuelOrAdrTanker) {
@@ -946,9 +949,12 @@ export class ReputationSystem {
       advance('Offroad_Master', isAPlus && !input.hadJackknife);
     }
 
-    // 6. Fragile_Expert: 3 fragile_glass or tanker_hazmat missions rating S with cargoHealth >= 95%
+    // 6. Fragile_Expert: 3 fragile_glass or ADR missions rating S with cargoHealth >= 95%
     const isFragileOrAdr =
-      input.trailerType === 'fragile_glass' || input.trailerType === 'tanker_hazmat';
+      input.trailerType === 'fragile_glass' ||
+      input.trailerType === 'tanker_hazmat' ||
+      input.trailerType === 'tanker_chemical' ||
+      input.trailerType === 'container_hazmat';
     if (isFragileOrAdr) {
       advance('Fragile_Expert', input.rating === 'S' && input.minCargoHealth >= 95);
     }
@@ -1613,6 +1619,7 @@ export class ReputationSystem {
     safeRemoveStorage(STORAGE_KEYS.certificateProgress);
     safeRemoveStorage(STORAGE_KEYS.truckFleet);
     safeRemoveStorage(STORAGE_KEYS.activeTruckId);
+    safeRemoveStorage(STORAGE_KEYS.completedMissions);
     BaseSystem.getInstance().resetCareerState();
     this.notify();
   }

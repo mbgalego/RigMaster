@@ -145,6 +145,41 @@ export const CARGO_PROFILES: Record<TrailerType, CargoSensitivityProfile> = {
     offroadPenaltyRate: 2.4,
     jackknifeRate: 9.5,
   },
+  tanker_chemical: {
+    minImpactPxS: 16,
+    impactScale: 0.34,
+    lateralGThreshold: 80,
+    offroadPenaltyRate: 2.2,
+    jackknifeRate: 9.0,
+  },
+  tanker_crude: {
+    minImpactPxS: 22,
+    impactScale: 0.22,
+    lateralGThreshold: 92,
+    offroadPenaltyRate: 0.65,
+    jackknifeRate: 6.4,
+  },
+  flatbed_pipes: {
+    minImpactPxS: 28,
+    impactScale: 0.17,
+    lateralGThreshold: 106,
+    offroadPenaltyRate: 0.35,
+    jackknifeRate: 5.0,
+  },
+  silo_bulk: {
+    minImpactPxS: 25,
+    impactScale: 0.18,
+    lateralGThreshold: 102,
+    offroadPenaltyRate: 0.55,
+    jackknifeRate: 5.2,
+  },
+  container_hazmat: {
+    minImpactPxS: 18,
+    impactScale: 0.31,
+    lateralGThreshold: 88,
+    offroadPenaltyRate: 1.9,
+    jackknifeRate: 8.2,
+  },
 };
 
 /** World scale: 13.6m trailer = 220px (~16.2 px/m). 1g (9.81 m/s^2) ≈ 159 px/s^2. */

@@ -20,6 +20,11 @@ export const TRAILER_TYPE_TO_LICENSE: Record<TrailerType, LicenseId> = {
   bitrem_tanker_pup: 'H',
   fragile_glass: 'X',
   tanker_hazmat: 'X',
+  tanker_chemical: 'X',
+  container_hazmat: 'X',
+  tanker_crude: 'CE',
+  flatbed_pipes: 'CE',
+  silo_bulk: 'C',
 };
 
 export interface CouplingCandidate {

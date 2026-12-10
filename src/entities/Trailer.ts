@@ -38,6 +38,11 @@ export type TrailerType =
   | 'flatbed_heavy'
   | 'timber'
   | 'tanker_fuel'
+  | 'tanker_chemical'
+  | 'tanker_crude'
+  | 'flatbed_pipes'
+  | 'silo_bulk'
+  | 'container_hazmat'
   | 'bitrem_lead'
   | 'bitrem_pup'
   | 'bitrem_tanker_lead'
@@ -58,6 +63,9 @@ export function isTankerType(type: TrailerType): boolean {
     type === 'tanker_milk' ||
     type === 'tanker_fuel' ||
     type === 'tanker_hazmat' ||
+    type === 'tanker_chemical' ||
+    type === 'tanker_crude' ||
+    type === 'silo_bulk' ||
     type === 'bitrem_tanker_lead' ||
     type === 'bitrem_tanker_pup'
   );
@@ -203,6 +211,33 @@ export class Trailer {
         this.length = config.length || 248;
         this.cargoName = config.cargoName || 'Cisterna Petróleo / Combustível (C+E)';
         break;
+      case 'tanker_chemical':
+        this.width = config.width || 46;
+        this.length = config.length || 235;
+        this.cargoName = config.cargoName || 'Cisterna Química Pressurizada (X)';
+        this.isFragile = true;
+        break;
+      case 'tanker_crude':
+        this.width = config.width || 46;
+        this.length = config.length || 256;
+        this.cargoName = config.cargoName || 'Cisterna Crude Pesado (C+E)';
+        break;
+      case 'flatbed_pipes':
+        this.width = config.width || 48;
+        this.length = config.length || 265;
+        this.cargoName = config.cargoName || 'Prancha Condutas Petrolíferas (C+E)';
+        break;
+      case 'silo_bulk':
+        this.width = config.width || 46;
+        this.length = config.length || 230;
+        this.cargoName = config.cargoName || 'Silo Basculante Granel (C)';
+        break;
+      case 'container_hazmat':
+        this.width = config.width || 46;
+        this.length = config.length || 225;
+        this.cargoName = config.cargoName || 'Contentor ADR Químicos (X)';
+        this.isFragile = true;
+        break;
       case 'bitrem_lead':
       case 'bitrem_pup':
         this.width = config.width || 46;
@@ -262,7 +297,7 @@ export class Trailer {
     // the tractor's front-solid zone during articulation.
     if (this.type === 'long_cargo') {
       this.kingpinDist = (this.length / 2) - 18;
-    } else if (this.type === 'flatbed_heavy') {
+    } else if (this.type === 'flatbed_heavy' || this.type === 'flatbed_pipes') {
       this.kingpinDist = (this.length / 2) - 16;
     } else {
       this.kingpinDist = (this.length / 2) - 14;
@@ -274,9 +309,14 @@ export class Trailer {
     if (config.mass === undefined) {
       if (this.type === 'long_cargo') trailerMass = 120;
       else if (this.type === 'flatbed_heavy') trailerMass = 135;
+      else if (this.type === 'flatbed_pipes') trailerMass = 128;
+      else if (this.type === 'tanker_crude') trailerMass = 126;
       else if (this.type === 'timber') trailerMass = 115;
       else if (this.type === 'tanker_fuel') trailerMass = 118;
+      else if (this.type === 'tanker_chemical') trailerMass = 112;
+      else if (this.type === 'silo_bulk') trailerMass = 110;
       else if (this.type === 'tanker_hazmat') trailerMass = 105;
+      else if (this.type === 'container_hazmat') trailerMass = 98;
       else if (this.type === 'tanker_milk') trailerMass = 95;
       else if (this.type === 'container') trailerMass = 92;
       else if (this.type === 'reefer') trailerMass = 90;
@@ -1003,6 +1043,116 @@ export class Trailer {
         catwalk: true,
         adrKind: 'hazmat',
       });
+    } else if (this.type === 'tanker_chemical') {
+      drawChassisFrame(0x0f172a, 0x38bdf8);
+      drawCylindricalTank({
+        base: 0xe2e8f0,
+        darkEdge: 0x475569,
+        highlight: 0xffffff,
+        stripe: 0x0284c7,
+        band: 0x38bdf8,
+        topY: -hl + 10,
+        botY: hl - 12,
+        hatches: 4,
+        catwalk: true,
+        adrKind: 'hazmat',
+      });
+    } else if (this.type === 'tanker_crude') {
+      drawChassisFrame(0x18181b, 0xf97316);
+      drawCylindricalTank({
+        base: 0x27272a,
+        darkEdge: 0x09090b,
+        highlight: 0x52525b,
+        stripe: 0xf97316,
+        band: 0xea580c,
+        topY: -hl + 10,
+        botY: hl - 12,
+        hatches: 4,
+        catwalk: true,
+        adrKind: 'fuel',
+      });
+    } else if (this.type === 'silo_bulk') {
+      // Pressurized aluminum conical dry-bulk grain / cement silo
+      drawChassisFrame(0x1e293b, 0x84cc16);
+      drawCylindricalTank({
+        base: 0xd1d5db,
+        darkEdge: 0x6b7280,
+        highlight: 0xf9fafb,
+        stripe: 0x65a30d,
+        band: 0x4b5563,
+        topY: -hl + 12,
+        botY: hl - 14,
+        hatches: 4,
+        catwalk: true,
+        adrKind: 'none',
+      });
+      // Pneumatic discharge air manifold along side & rear hopper cone
+      g.fillStyle(0x475569, 1);
+      g.fillRect(-hw + 4, -12, 4, l * 0.45);
+      g.fillStyle(0x84cc16, 0.9);
+      g.fillTriangle(-9, hl - 22, 9, hl - 22, 0, hl - 8);
+    } else if (this.type === 'flatbed_pipes') {
+      // Flatbed oilfield pipe carrier carrying 5 heavy welded steel pipelines + cradles
+      drawChassisFrame(0x1e293b, 0xf97316);
+      // Deck wood planks
+      g.fillStyle(0x6b4c2a, 1);
+      g.fillRect(-hw + 4, -hl + 12, w - 8, l - 22);
+      // Front steel headboard
+      g.fillStyle(0xf97316, 1);
+      g.fillRect(-hw + 3, -hl + 5, w - 6, 8);
+      // 5 steel industrial pipeline segments with yellow beveled collars
+      const pipeOffsets = [-12.5, -6.2, 0, 6.2, 12.5];
+      for (const px of pipeOffsets) {
+        g.fillStyle(0x475569, 1);
+        g.fillRoundedRect(px - 2.6, -hl + 16, 5.2, l - 30, 2);
+        g.fillStyle(0x94a3b8, 0.8);
+        g.fillRect(px - 0.8, -hl + 18, 1.6, l - 34);
+        // Yellow machined pipe end bevels
+        g.fillStyle(0xfacc15, 0.95);
+        g.fillRect(px - 2.6, -hl + 16, 5.2, 3);
+        g.fillRect(px - 2.6, hl - 17, 5.2, 3);
+      }
+      // 4 heavy orange pipe cradles & tension ratchet straps
+      for (let sy = -hl + 36; sy <= hl - 34; sy += (l - 70) / 3) {
+        g.fillStyle(0xea580c, 1);
+        g.fillRect(-hw + 1, sy - 3, w - 2, 6);
+        g.lineStyle(1.6, 0xfef08a, 0.9);
+        g.lineBetween(-hw + 2, sy, hw - 2, sy);
+      }
+    } else if (this.type === 'container_hazmat') {
+      // Skeletal ISO frame carrying a high-visibility orange/charcoal ADR tank/hazmat container
+      drawChassisFrame(0x0f172a, 0x22d3ee);
+      const cw = w - 6;
+      const cl = l - 16;
+      g.fillStyle(0xc2410c, 1);
+      g.fillRoundedRect(-cw / 2, -cl / 2, cw, cl, 2);
+      for (let ry = -cl / 2 + 8; ry < cl / 2 - 8; ry += 10) {
+        g.fillStyle(0x9a3412, 0.85);
+        g.fillRect(-cw / 2 + 4, ry, cw - 8, 3.5);
+        g.fillStyle(0xfb923c, 0.35);
+        g.fillRect(-cw / 2 + 4, ry + 3.5, cw - 8, 1.5);
+      }
+      // Yellow/black ADR hazard band + orange ADR placard
+      g.fillStyle(0xfacc15, 1);
+      g.fillRect(-cw / 2 + 2, -10, cw - 4, 20);
+      g.fillStyle(0x0f172a, 0.88);
+      for (let hx = -cw / 2 + 4; hx < cw / 2 - 5; hx += 8) {
+        g.fillRect(hx, -10, 4, 20);
+      }
+      g.fillStyle(0xf97316, 1);
+      g.fillRect(-9, cl / 2 - 22, 18, 9);
+      g.lineStyle(1, 0x0f172a, 1);
+      g.strokeRect(-9, cl / 2 - 22, 18, 9);
+      // 4 cyan twist-lock corner castings
+      g.fillStyle(0x22d3ee, 0.95);
+      for (const [kx, ky] of [
+        [-cw / 2, -cl / 2], [cw / 2 - 5, -cl / 2],
+        [-cw / 2, cl / 2 - 5], [cw / 2 - 5, cl / 2 - 5],
+      ]) {
+        g.fillRect(kx, ky, 5, 5);
+      }
+      g.lineStyle(1.5, 0x0f172a, 0.95);
+      g.strokeRoundedRect(-cw / 2, -cl / 2, cw, cl, 2);
     } else if (this.type === 'reefer') {
       // Insulated refrigerated box with front ThermoKing cooling unit
       g.fillStyle(0xf8fafc, 1);
@@ -1138,8 +1288,12 @@ export class Trailer {
     const isTriAxle =
       this.type === 'long_cargo' ||
       this.type === 'flatbed_heavy' ||
+      this.type === 'flatbed_pipes' ||
       this.type === 'timber' ||
       this.type === 'tanker_fuel' ||
+      this.type === 'tanker_chemical' ||
+      this.type === 'tanker_crude' ||
+      this.type === 'silo_bulk' ||
       this.type === 'tanker_hazmat';
     if (isTriAxle) {
       for (const dy of [-22, 0, 22]) {
