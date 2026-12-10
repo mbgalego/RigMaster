@@ -25,6 +25,8 @@ export const TRAILER_TYPE_TO_LICENSE: Record<TrailerType, LicenseId> = {
   tanker_crude: 'CE',
   flatbed_pipes: 'CE',
   silo_bulk: 'C',
+  livestock_cattle: 'CE',
+  livestock_equine: 'C',
 };
 
 export interface CouplingCandidate {

@@ -105,7 +105,9 @@ export type BuildingAssetKey =
   | 'building_hub_hq_floresta'
   | 'building_hub_hq_planalto'
   | 'building_hub_hq_chemical'
-  | 'building_hub_hq_oilfield';
+  | 'building_hub_hq_oilfield'
+  | 'building_hub_hq_savana_rancho'
+  | 'building_hub_hq_savana_reserva';
 
 export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_warehouse_big',
@@ -174,6 +176,8 @@ export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_hub_hq_planalto',
   'building_hub_hq_chemical',
   'building_hub_hq_oilfield',
+  'building_hub_hq_savana_rancho',
+  'building_hub_hq_savana_reserva',
 ] as const;
 
 export type PropAssetKey =
@@ -538,6 +542,8 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'trailer_tanker_hazmat', url: '/assets/sprites/vehicles/trailers/tanker_hazmat.webp', category: 'trailer', critical: true },
   { key: 'trailer_tanker_chemical', url: '/assets/sprites/vehicles/trailers/tanker_chemical.webp', category: 'trailer' },
   { key: 'trailer_tanker_crude', url: '/assets/sprites/vehicles/trailers/tanker_crude.webp', category: 'trailer' },
+  { key: 'trailer_livestock_cattle', url: '/assets/sprites/vehicles/trailers/livestock_cattle.webp', category: 'trailer' },
+  { key: 'trailer_livestock_equine', url: '/assets/sprites/vehicles/trailers/livestock_equine.webp', category: 'trailer' },
 
   // Phase D3.1 — Building Roofs & City/Civic Architecture (22/22 — RGBA WebP, top-down 90°)
   { key: 'building_warehouse_big', url: '/assets/sprites/buildings/warehouse_big.webp', category: 'building', critical: true },
@@ -609,6 +615,8 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_hub_hq_planalto', url: '/assets/sprites/buildings/hub_hq_planalto.webp', category: 'building' },
   { key: 'building_hub_hq_chemical', url: '/assets/sprites/buildings/hub_hq_chemical.webp', category: 'building' },
   { key: 'building_hub_hq_oilfield', url: '/assets/sprites/buildings/hub_hq_oilfield.webp', category: 'building' },
+  { key: 'building_hub_hq_savana_rancho', url: '/assets/sprites/buildings/hub_hq_savana_rancho.webp', category: 'building' },
+  { key: 'building_hub_hq_savana_reserva', url: '/assets/sprites/buildings/hub_hq_savana_reserva.webp', category: 'building' },
 
   // Phase D3.2 — Containers, Vegetation, Rocks & Industrial/Service Station Props (12/12 — RGBA WebP)
   { key: 'prop_container_base', url: '/assets/sprites/props/container_base.webp', category: 'prop', critical: true },
@@ -792,6 +800,8 @@ export const TRAILER_SIDEVIEW_SPRITES: Record<TrailerType, string> = {
   flatbed_pipes: '/assets/sprites/vehicles/trailers/menu/flatbed_heavy_sideview.webp',
   silo_bulk: '/assets/sprites/vehicles/trailers/menu/tanker_milk_sideview.webp',
   container_hazmat: '/assets/sprites/vehicles/trailers/menu/container_sideview.webp',
+  livestock_cattle: '/assets/sprites/vehicles/trailers/menu/livestock_cattle_sideview.webp',
+  livestock_equine: '/assets/sprites/vehicles/trailers/menu/livestock_equine_sideview.webp',
 };
 
 /**
@@ -837,7 +847,10 @@ export const HUB_BANNER_SPRITES: Record<string, string> = {
   east_cove: '/assets/sprites/ui/hubs/hub_harbor.jpg',
   ribeira: '/assets/sprites/ui/hubs/hub_floresta.jpg',
   arctic: '/assets/sprites/buildings/arctic_outpost.webp',
+  cordilheira: '/assets/sprites/buildings/arctic_outpost.webp',
   desert: '/assets/sprites/buildings/desert_outpost.webp',
+  savana_rancho: '/assets/sprites/buildings/hub_hq_savana_rancho.webp',
+  savana_reserva: '/assets/sprites/buildings/hub_hq_savana_reserva.webp',
   island_atlantic: '/assets/sprites/ui/hubs/hub_island_atlantic.jpg',
   island_frost: '/assets/sprites/ui/hubs/hub_island_frost.jpg',
   island_dunes: '/assets/sprites/ui/hubs/hub_island_dunes.jpg',
@@ -1131,6 +1144,10 @@ export class SpriteRegistry {
         return 'building_hub_hq_chemical';
       case 'hub_hq_oilfield':
         return 'building_hub_hq_oilfield';
+      case 'hub_hq_savana_rancho':
+        return 'building_hub_hq_savana_rancho';
+      case 'hub_hq_savana_reserva':
+        return 'building_hub_hq_savana_reserva';
       case 'dealership_euro':
         return 'building_dealership_euro';
       case 'dealership_nordic':

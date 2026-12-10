@@ -278,19 +278,24 @@ export class WeatherRenderer {
     // 2. Atmospheric fog: drifting world-space mist banks + calibrated visibility-pocket fog veil
     const isSnowBiome = biome === 'snow';
     const isDesertBiome = biome === 'desert';
+    const isSavannaBiome = biome === 'savanna';
     // In Desert biome, rain/storm cells manifest as warm blowing sandstorms + amber haze
-    const desertDustBoost = isDesertBiome ? Math.max(lw.rainIntensity * 0.45, lw.stormIntensity * 0.62) : 0;
+    const desertDustBoost = isDesertBiome
+      ? Math.max(lw.rainIntensity * 0.45, lw.stormIntensity * 0.62)
+      : isSavannaBiome
+        ? lw.windGustIntensity * 0.16
+        : 0;
     const fogRaw = Phaser.Math.Clamp(Math.max(lw.fogDensity, desertDustBoost), 0, 1);
     const fogVis = fogRaw >= 0.03 ? Math.pow(fogRaw, 0.72) : 0;
     const nightT = Phaser.Math.Clamp(snap.lampFactor, 0, 1);
     const fogR = Math.round(
-      Phaser.Math.Linear(isDesertBiome ? 218 : isSnowBiome ? 236 : 224, isDesertBiome ? 116 : 82, nightT),
+      Phaser.Math.Linear(isDesertBiome || isSavannaBiome ? 218 : isSnowBiome ? 236 : 224, isDesertBiome || isSavannaBiome ? 116 : 82, nightT),
     );
     const fogG = Math.round(
-      Phaser.Math.Linear(isDesertBiome ? 162 : isSnowBiome ? 244 : 234, isDesertBiome ? 84 : 102, nightT),
+      Phaser.Math.Linear(isDesertBiome || isSavannaBiome ? 162 : isSnowBiome ? 244 : 234, isDesertBiome || isSavannaBiome ? 84 : 102, nightT),
     );
     const fogB = Math.round(
-      Phaser.Math.Linear(isDesertBiome ? 96 : isSnowBiome ? 255 : 244, isDesertBiome ? 48 : 126, nightT),
+      Phaser.Math.Linear(isDesertBiome || isSavannaBiome ? 96 : isSnowBiome ? 255 : 244, isDesertBiome || isSavannaBiome ? 48 : 126, nightT),
     );
     const fogTint = (fogR << 16) | (fogG << 8) | fogB;
 

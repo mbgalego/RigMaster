@@ -6,7 +6,7 @@
  * as a single source of truth across terrain generation, ferry routing, and Node tests.
  */
 
-export type GeographyBiome = 'temperate' | 'alpine' | 'snow' | 'desert';
+export type GeographyBiome = 'temperate' | 'alpine' | 'snow' | 'desert' | 'savanna';
 
 export type OffshoreIslandKey =
   | 'atlantic_island'
@@ -66,9 +66,9 @@ export const WORLD_GEOGRAPHY_CONFIG = {
     /** Original RigWorld island dimensions (kept intact so existing hubs stay 100% preserved). */
     origW: 13824,
     origH: 10240,
-    /** Massive continental expansion + 5 offshore islands + Irregular East Continent (~278.5 km × 131.1 km). */
+    /** Massive continental expansion + Northern Mountain Continent + 5 offshore islands + Irregular East Continent (~278.5 km × 196.6 km). */
     worldMinX: -16384,
-    worldMinY: -65536,
+    worldMinY: -131072,
     worldW: 262144,
     worldH: 65536,
   },
@@ -194,6 +194,46 @@ export const WORLD_GEOGRAPHY_CONFIG = {
       smoothK: 1350,
       unionK: 950,
     },
+    /** Far North Mountainous Cordillera Continent connected north of the Arctic/Tundra landmass (y ~ -52k..-120k). */
+    northMountainLand: {
+      ellipses: [
+        { cx: 84500, cy: -66500, rx: 12500, ry: 7200 },   // Tundra Pass Foothills Gateway
+        { cx: 61500, cy: -84500, rx: 16500, ry: 14500 },  // Western Alpine Massif
+        { cx: 83000, cy: -86500, rx: 20500, ry: 16500 },  // Central Cordillera Heart
+        { cx: 80500, cy: -104500, rx: 17500, ry: 12500 }, // High Summit Crown (cordilheira HUB)
+        { cx: 105500, cy: -80500, rx: 14500, ry: 11200 }, // East Jagged Ridge Peninsula
+        { cx: 103000, cy: -99500, rx: 11500, ry: 8800 },  // Northeast Fjord Headland
+        { cx: 56500, cy: -102500, rx: 11500, ry: 8800 },  // Northwest Fjord Headland
+      ] as readonly EllipseShape[],
+      capsules: [
+        { ax: 88000, ay: -48500, bx: 84500, by: -65500, radius: 6400 },   // Tundra Mountain Isthmus
+        { ax: 63500, ay: -84500, bx: 101500, by: -82000, radius: 9200 },  // Central E-W Cordillera Spine
+        { ax: 60000, ay: -99500, bx: 100500, by: -98500, radius: 8500 },  // North High-Ridge Spine
+        { ax: 82000, ay: -68000, bx: 80500, by: -102000, radius: 10200 }, // Main N-S Mountain Backbone
+      ] as readonly CapsuleShape[],
+      smoothK: 1450,
+      unionK: 1050,
+    },
+    /** Far Northeast Savanna Continent connected north of East Irregular Continent (y ~ -38k..-112k, x ~ 144k..242k). */
+    northEastSavannaLand: {
+      ellipses: [
+        { cx: 174000, cy: -67000, rx: 19500, ry: 14500 },  // South-Central Rancho Savanna Plains
+        { cx: 155500, cy: -64000, rx: 10500, ry: 8500 },   // Western Baobab Peninsula
+        { cx: 162000, cy: -89000, rx: 13500, ry: 10500 },  // Northwest Kopje & Plains
+        { cx: 196000, cy: -74000, rx: 16500, ry: 12500 },  // Central Acacia Steppe & Waterhole Basin
+        { cx: 214000, cy: -92000, rx: 18500, ry: 14000 },  // Northeast Wildlife Reserve Savanna (savana_reserva HUB)
+        { cx: 229500, cy: -73500, rx: 11200, ry: 9500 },   // East Savanna Sea Cliff Cape
+        { cx: 190000, cy: -102500, rx: 12500, ry: 8200 },  // Northern Horizon Savanna Ridge
+      ] as readonly EllipseShape[],
+      capsules: [
+        { ax: 183500, ay: -29500, bx: 179500, by: -51500, radius: 7400 },  // Savanna Isthmus (from East North Cape)
+        { ax: 174000, ay: -67000, bx: 212000, by: -91000, radius: 10500 }, // Main SW–NE Savanna Spine
+        { ax: 163000, ay: -86000, bx: 196000, by: -76000, radius: 8200 },  // NW–Central Acacia Corridor
+        { ax: 214000, ay: -86000, bx: 226000, by: -74000, radius: 7800 },  // East Cape Link
+      ] as readonly CapsuleShape[],
+      smoothK: 1450,
+      unionK: 1020,
+    },
     islets: [
       { cx: 10550, cy: -2550, rx: 640, ry: 340 },
       { cx: 11420, cy: -2050, rx: 260, ry: 190 },
@@ -209,6 +249,12 @@ export const WORLD_GEOGRAPHY_CONFIG = {
       { cx: 247500, cy: -3500, rx: 1300, ry: 780 },
       { cx: 195000, cy: -41000, rx: 1450, ry: 880 },
       { cx: 243000, cy: 26000, rx: 1250, ry: 720 },
+      { cx: 43000, cy: -91500, rx: 1350, ry: 820 },
+      { cx: 120500, cy: -89500, rx: 1400, ry: 880 },
+      { cx: 65500, cy: -120500, rx: 1250, ry: 740 },
+      { cx: 97000, cy: -115500, rx: 1300, ry: 780 },
+      { cx: 146500, cy: -80500, rx: 1150, ry: 720 },
+      { cx: 237500, cy: -97500, rx: 1350, ry: 820 },
     ] as readonly EllipseShape[],
   },
   offshoreIslands: {
@@ -377,6 +423,51 @@ export const WORLD_GEOGRAPHY_CONFIG = {
         { cx: 170000, cy: 3500, innerR: 1300, outerR: 2600 },   // Vila Central da Ribeira
         { cx: 198000, cy: -2500, innerR: 1300, outerR: 2600 },  // Aldeia da Serra Leste
         { cx: 186000, cy: 21500, innerR: 1300, outerR: 2600 },  // Vila dos Poços
+      ],
+    },
+    northMountain: {
+      maskStartY: -54500,
+      maskEndY: -59500,
+      midShelf: { cx: 82500, cy: -79000, rx: 17500, ry: 11800, heightM: 325, innerEdge: 0.62, outerEdge: 1.04, smoothK: 55 } satisfies ElevationPeakSpec,
+      cordilheiraPlateau: { cx: 80500, cy: -96500, rx: 14500, ry: 10200, heightM: 540, innerEdge: 0.66, outerEdge: 1.02, smoothK: 55 } satisfies ElevationPeakSpec,
+      westShelf: { cx: 61500, cy: -85500, rx: 12000, ry: 9200, heightM: 350, innerEdge: 0.56, outerEdge: 1.04, smoothK: 55 } satisfies ElevationPeakSpec,
+      eastShelf: { cx: 103500, cy: -83500, rx: 11200, ry: 8500, heightM: 330, innerEdge: 0.52, outerEdge: 1.04, smoothK: 55 } satisfies ElevationPeakSpec,
+      summitMassif: { cx: 81500, cy: -108500, rx: 5600, ry: 4600, heightM: 720, innerEdge: 0.36, outerEdge: 1.04, smoothK: 60 } satisfies ElevationPeakSpec,
+      peaks: [
+        { cx: 53000, cy: -78000, rx: 6600, ry: 5200, heightM: 760, innerEdge: 0.14, outerEdge: 1.02, smoothK: 60 },
+        { cx: 65000, cy: -94000, rx: 6400, ry: 5200, heightM: 810, innerEdge: 0.14, outerEdge: 1.02, smoothK: 60 },
+        { cx: 70000, cy: -74500, rx: 5800, ry: 4600, heightM: 690, innerEdge: 0.14, outerEdge: 1.02, smoothK: 55 },
+        { cx: 93500, cy: -76000, rx: 6800, ry: 5400, heightM: 750, innerEdge: 0.14, outerEdge: 1.02, smoothK: 60 },
+        { cx: 109500, cy: -79500, rx: 6800, ry: 5400, heightM: 740, innerEdge: 0.16, outerEdge: 1.02, smoothK: 60 },
+        { cx: 98500, cy: -94500, rx: 6600, ry: 5200, heightM: 830, innerEdge: 0.15, outerEdge: 1.02, smoothK: 60 },
+        { cx: 70000, cy: -107500, rx: 6800, ry: 4800, heightM: 870, innerEdge: 0.14, outerEdge: 1.02, smoothK: 65 },
+        { cx: 93000, cy: -107500, rx: 6800, ry: 4800, heightM: 890, innerEdge: 0.14, outerEdge: 1.02, smoothK: 65 },
+        { cx: 57500, cy: -102500, rx: 6400, ry: 4800, heightM: 720, innerEdge: 0.14, outerEdge: 1.02, smoothK: 60 },
+        { cx: 104500, cy: -99000, rx: 6200, ry: 4800, heightM: 710, innerEdge: 0.14, outerEdge: 1.02, smoothK: 60 },
+      ] as readonly ElevationPeakSpec[],
+      flatZones: [
+        { cx: 80500, cy: -96500, innerR: 1550, outerR: 3000, targetAltM: 540 }, // HUB Observatório da Cordilheira Norte
+        { cx: 60500, cy: -86500, innerR: 950, outerR: 1950, targetAltM: 340 },  // Posto Alpino Oeste
+        { cx: 81500, cy: -108500, innerR: 850, outerR: 1850, targetAltM: 720 }, // Miradouro do Glaciar (Cume Norte)
+        { cx: 85000, cy: -65000, innerR: 1050, outerR: 2300, targetAltM: 110 }, // Passo da Tundra (Entrada das Serpentinas)
+      ],
+    },
+    eastSavanna: {
+      maskStartX: 140000,
+      maskEndX: 148000,
+      maskStartY: -39500,
+      maskEndY: -47500,
+      peaks: [
+        { cx: 193500, cy: -69500, rx: 5600, ry: 4200, heightM: 185, innerEdge: 0.42, outerEdge: 1.02, smoothK: 48 },
+        { cx: 162500, cy: -88500, rx: 6200, ry: 4600, heightM: 165, innerEdge: 0.36, outerEdge: 1.04, smoothK: 48 },
+        { cx: 226500, cy: -74500, rx: 5200, ry: 3900, heightM: 210, innerEdge: 0.40, outerEdge: 1.02, smoothK: 48 },
+        { cx: 191000, cy: -101000, rx: 5800, ry: 4100, heightM: 225, innerEdge: 0.38, outerEdge: 1.02, smoothK: 50 },
+      ] as readonly ElevationPeakSpec[],
+      flatZones: [
+        { cx: 174000, cy: -68000, innerR: 1900, outerR: 3800, targetAltM: 28 },  // HUB Rancho Pecuário da Savana
+        { cx: 212000, cy: -92000, innerR: 1900, outerR: 3800, targetAltM: 64 },  // HUB Entreposto Savana Norte / Reserva
+        { cx: 184000, cy: -52000, innerR: 1300, outerR: 2600, targetAltM: 18 },  // Vila da Acácia (pass-through)
+        { cx: 195500, cy: -80500, innerR: 1500, outerR: 2900, targetAltM: 12 },  // Lagoa / Charco da Savana
       ],
     },
     serraDosVentos: {

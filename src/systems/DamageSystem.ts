@@ -180,6 +180,20 @@ export const CARGO_PROFILES: Record<TrailerType, CargoSensitivityProfile> = {
     offroadPenaltyRate: 1.9,
     jackknifeRate: 8.2,
   },
+  livestock_cattle: {
+    minImpactPxS: 19,
+    impactScale: 0.29,
+    lateralGThreshold: 84,
+    offroadPenaltyRate: 1.4,
+    jackknifeRate: 8.5,
+  },
+  livestock_equine: {
+    minImpactPxS: 17,
+    impactScale: 0.33,
+    lateralGThreshold: 78,
+    offroadPenaltyRate: 1.8,
+    jackknifeRate: 9.2,
+  },
 };
 
 /** World scale: 13.6m trailer = 220px (~16.2 px/m). 1g (9.81 m/s^2) ≈ 159 px/s^2. */

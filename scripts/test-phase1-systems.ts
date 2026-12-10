@@ -99,8 +99,8 @@ check(
 const garage = GarageSystem.getInstance();
 const hubs = garage.getHubs();
 check(
-  'GarageSystem mantém os 14 hubs continentais + 5 ilhas (19 hubs) com coordenadas reais em RigWorld',
-  hubs.length === 19 &&
+  'GarageSystem mantém os 17 hubs continentais + 5 ilhas (22 hubs) com coordenadas reais em RigWorld',
+  hubs.length === 22 &&
     garage.getHub('harbor').name === 'Porto Comercial' &&
     garage.getHub('shipyard').name === 'Estaleiro Logístico' &&
     garage.getHub('industrial').name === 'Zona Industrial Sul' &&
@@ -113,6 +113,11 @@ check(
     garage.getHub('oilfield').locationWorld.x > 190000 &&
     garage.getHub('east_cove').locationWorld.x > 215000 &&
     garage.getHub('ribeira').locationWorld.x > 170000 &&
+    garage.getHub('cordilheira').locationWorld.y < -90000 &&
+    garage.getHub('savana_rancho').locationWorld.x > 170000 &&
+    garage.getHub('savana_rancho').locationWorld.y < -60000 &&
+    garage.getHub('savana_reserva').locationWorld.x > 205000 &&
+    garage.getHub('savana_reserva').locationWorld.y < -85000 &&
     garage.getHub('arctic').locationWorld.y < -25000 &&
     garage.getHub('desert').locationWorld.y > 25000 &&
     garage.getHub('island_atlantic').locationWorld.y > 13000 &&
@@ -579,11 +584,11 @@ check(
   const coveredRigidIds = new Set(rigidTemplates.flatMap((t) => t.allowedRigidTypes ?? []));
   const coveredHubs = new Set(rigidTemplates.map((t) => t.originHub));
   check(
-    'Missões vocacionais rígidas: 19 missões cobrem os 5 camiões rígidos e 11 HUBs continentais',
-    rigidTemplates.length === 19 &&
+    'Missões vocacionais rígidas: 25 missões cobrem os 5 camiões rígidos e 14 HUBs continentais',
+    rigidTemplates.length === 25 &&
       rigidTruckIds.length === 5 &&
       rigidTruckIds.every((id) => coveredRigidIds.has(id)) &&
-      coveredHubs.size === 11,
+      coveredHubs.size === 14,
     `rigidMissions=${rigidTemplates.length}, rigidTrucks=${rigidTruckIds.length}, coveredTrucks=${coveredRigidIds.size}, hubs=${coveredHubs.size}`,
   );
 }

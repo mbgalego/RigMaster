@@ -43,7 +43,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 19;
+  private static readonly OFFICIAL_VERSION = 21;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -279,6 +279,14 @@ export class World {
         objects.some((o) => o?.id === 'wo_chemical_sign') &&
         objects.some((o) => o?.id === 'wo_oilfield_sign') &&
         objects.some((o) => o?.id === 'wo_town_ponte_dock');
+      const hasNorthCordilheira =
+        roads.some((r) => r?.id === 'rd_north_serpentine_ascent') &&
+        objects.some((o) => o?.id === 'wo_cordilheira_sign');
+      const hasNorthEastSavanna =
+        roads.some((r) => r?.id === 'rd_savanna_isthmus_south') &&
+        objects.some((o) => o?.id === 'wo_savana_rancho_sign') &&
+        objects.some((o) => o?.id === 'wo_savana_reserva_sign') &&
+        objects.some((o) => o?.id === 'wo_town_acacia_dock');
       const hasPlayerBase = objects.some(
         (o) => o?.id === PLAYER_BASE_OBJECT_ID || o?.params?.isPlayerBase === true,
       );
@@ -326,6 +334,8 @@ export class World {
         !hasMegaIslandRoads ||
         !hasQuarryContinental ||
         !hasEastIrregular ||
+        !hasNorthCordilheira ||
+        !hasNorthEastSavanna ||
         !hasPlayerBase ||
         draftVer < World.OFFICIAL_VERSION
       ) {
@@ -334,17 +344,25 @@ export class World {
         const existingObjIds = new Set(workingObjects.map((o) => o?.id));
 
         if (
-          (!hasNwRoads || !hasEastBiomeRoads || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || !hasEastIrregular || draftVer < World.OFFICIAL_VERSION) &&
+          (!hasNwRoads || !hasEastBiomeRoads || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || !hasEastIrregular || !hasNorthCordilheira || !hasNorthEastSavanna || draftVer < World.OFFICIAL_VERSION) &&
           Array.isArray(official.roads)
         ) {
+          if (!hasNorthCordilheira) {
+            const offArctic = official.roads.find((r) => r?.id === 'rd_cont_arctic_main');
+            const curArctic = workingRoads.find((r) => r?.id === 'rd_cont_arctic_main');
+            if (offArctic?.points && curArctic) {
+              curArctic.points = offArctic.points.map((p) => ({ ...p }));
+              migrated = true;
+            }
+          }
           for (const r of official.roads) {
             const touchesExpansion =
               Array.isArray(r?.points) &&
               r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0 || Number(p?.x) > 13400 || Number(p?.y) > 10300);
             const isFerryOrIslandRoad =
-              (draftVer < 19 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasEastIrregular) &&
+              (draftVer < 21 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasEastIrregular || !hasNorthCordilheira || !hasNorthEastSavanna) &&
               typeof r?.id === 'string' &&
-              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_') || r.id.startsWith('rd_east_'));
+              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_') || r.id.startsWith('rd_east_') || r.id.startsWith('rd_north_') || r.id.startsWith('rd_savanna_'));
             if ((touchesExpansion || isFerryOrIslandRoad) && !existingRoadIds.has(r.id)) {
               workingRoads.push(r);
               existingRoadIds.add(r.id);
@@ -353,7 +371,7 @@ export class World {
           }
         }
         if (
-          (!hasNwObjects || !hasEastBiomeObjects || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || !hasEastIrregular || draftVer < World.OFFICIAL_VERSION) &&
+          (!hasNwObjects || !hasEastBiomeObjects || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasQuarryContinental || !hasEastIrregular || !hasNorthCordilheira || !hasNorthEastSavanna || draftVer < World.OFFICIAL_VERSION) &&
           Array.isArray(official.objects)
         ) {
           const existingHubIds = new Set<string>(
@@ -406,7 +424,10 @@ export class World {
                   o.id.startsWith('wo_oilfield_') ||
                   o.id.startsWith('wo_east_cove_') ||
                   o.id.startsWith('wo_ribeira_') ||
-                  o.id.startsWith('wo_town_')));
+                  o.id.startsWith('wo_town_') ||
+                  o.id.startsWith('wo_cordilheira_') ||
+                  o.id.startsWith('wo_north_') ||
+                  o.id.startsWith('wo_savana_')));
             const officialHubId = typeof o?.params?.hubId === 'string' ? o.params.hubId : null;
             const isMissingOfficialHubSign =
               o?.type === 'hub_sign' &&

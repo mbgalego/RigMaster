@@ -226,6 +226,8 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'trailer', w: 48, h: 265, params: { trailer: 'flatbed_pipes' }, label: 'Prancha Condutas (C+E)' }, icon: Truck },
       { spec: { type: 'trailer', w: 46, h: 230, params: { trailer: 'silo_bulk' }, label: 'Silo Granel (C)' }, icon: Truck },
       { spec: { type: 'trailer', w: 46, h: 225, params: { trailer: 'container_hazmat' }, label: 'Contentor ADR (X)' }, icon: Container },
+      { spec: { type: 'trailer', w: 46, h: 235, params: { trailer: 'livestock_cattle' }, label: 'Boiadeiro Bovino (C+E)' }, icon: Truck },
+      { spec: { type: 'trailer', w: 46, h: 220, params: { trailer: 'livestock_equine' }, label: 'Transporte Equino (C)' }, icon: Truck },
     ],
   },
   {
@@ -389,6 +391,9 @@ export const CREATE_CATALOG: EditorCatalogCategory[] = [
       { spec: { type: 'building', w: 360, h: 230, variant: 'hub_hq_east_cove', params: { hubId: 'east_cove' }, label: 'Despacho Enseada Leste' }, icon: Anchor },
       { spec: { type: 'building', w: 350, h: 230, variant: 'hub_hq_ribeira', params: { hubId: 'ribeira' }, label: 'Despacho Ribeira' }, icon: Landmark },
       { spec: { type: 'building', w: 360, h: 260, variant: 'hub_hq_arctic', params: { hubId: 'arctic' }, label: 'Despacho Base Ártica' }, icon: Snowflake },
+      { spec: { type: 'building', w: 360, h: 240, variant: 'hub_hq_cordilheira', params: { hubId: 'cordilheira' }, label: 'Despacho Cordilheira Norte' }, icon: Mountain },
+      { spec: { type: 'building', w: 360, h: 240, variant: 'hub_hq_savana_rancho', params: { hubId: 'savana_rancho' }, label: 'Despacho Rancho Savana' }, icon: Trees },
+      { spec: { type: 'building', w: 360, h: 240, variant: 'hub_hq_savana_reserva', params: { hubId: 'savana_reserva' }, label: 'Despacho Reserva Savana' }, icon: Trees },
       { spec: { type: 'building', w: 360, h: 260, variant: 'hub_hq_desert', params: { hubId: 'desert' }, label: 'Despacho Oásis Deserto' }, icon: Sun },
       { spec: { type: 'building', w: 380, h: 240, variant: 'dealership_euro', label: 'Stand Ibérico EuroTruck' }, icon: Store },
       { spec: { type: 'building', w: 380, h: 240, variant: 'dealership_nordic', label: 'Stand Nórdico Heavy' }, icon: Store },

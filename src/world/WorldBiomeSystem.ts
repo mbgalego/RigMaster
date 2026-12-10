@@ -26,7 +26,7 @@ export interface TerrainSlopeSample {
   slopePercent: number;
 }
 
-export type WorldBiome = 'temperate' | 'alpine' | 'snow' | 'desert';
+export type WorldBiome = 'temperate' | 'alpine' | 'snow' | 'desert' | 'savanna';
 
 export function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -132,6 +132,14 @@ const COAST_ACTIVE_BOXES: readonly CoastBoundsRect[] = (() => {
   for (const e of cfg.eastIrregularLand.ellipses) pushEllipse(e);
   for (const c of cfg.eastIrregularLand.capsules) pushCapsule(c);
 
+  // Macro cluster 6: Far North Mountainous Cordillera Continent (above Tundra/Arctic)
+  for (const e of cfg.northMountainLand.ellipses) pushEllipse(e);
+  for (const c of cfg.northMountainLand.capsules) pushCapsule(c);
+
+  // Macro cluster 7: Far Northeast Savanna Continent (north of East Irregular Continent)
+  for (const e of cfg.northEastSavannaLand.ellipses) pushEllipse(e);
+  for (const c of cfg.northEastSavannaLand.capsules) pushCapsule(c);
+
   for (const islet of cfg.islets) pushEllipse(islet);
   for (const island of OFFSHORE_ISLAND_LIST) {
     pushEllipse(island.core);
@@ -159,6 +167,10 @@ const DEEP_LAND_BOXES: readonly CoastBoundsRect[] = (() => {
     { minX: 167000, maxX: 187000, minY: -2000, maxY: 10000 },
     { minX: 217000, maxX: 235000, minY: -12000, maxY: 0 },
     { minX: 193000, maxX: 215000, minY: 19500, maxY: 33500 },
+    { minX: 73000, maxX: 92000, minY: -107500, maxY: -76000 },
+    { minX: 55000, maxX: 73000, minY: -92000, maxY: -77500 },
+    { minX: 163000, maxX: 185000, minY: -75000, maxY: -59000 },
+    { minX: 202000, maxX: 223000, minY: -99000, maxY: -83000 },
   ];
 })();
 
@@ -397,6 +409,34 @@ export class WorldBiomeSystem {
       }
     }
 
+    // 10b. Far North Mountainous Cordillera Continent (north of Arctic/Tundra)
+    const nm = cfg.northMountainLand;
+    let northMountainMass = -10000;
+    if (y < -41000 && x > 42000 && x < 126000) {
+      for (const e of nm.ellipses) {
+        const m = this.ellipseShapeMetric(x, y, e);
+        northMountainMass = northMountainMass < -9000 ? m : smoothMax(northMountainMass, m, nm.smoothK);
+      }
+      for (const c of nm.capsules) {
+        const m = this.capsuleShapeMetric(x, y, c);
+        northMountainMass = smoothMax(northMountainMass, m, nm.smoothK);
+      }
+    }
+
+    // 10c. Far Northeast Savanna Continent (north of East Irregular Continent)
+    const nes = cfg.northEastSavannaLand;
+    let eastSavannaMass = -10000;
+    if (y < -20000 && x > 140000) {
+      for (const e of nes.ellipses) {
+        const m = this.ellipseShapeMetric(x, y, e);
+        eastSavannaMass = eastSavannaMass < -9000 ? m : smoothMax(eastSavannaMass, m, nes.smoothK);
+      }
+      for (const c of nes.capsules) {
+        const m = this.capsuleShapeMetric(x, y, c);
+        eastSavannaMass = smoothMax(eastSavannaMass, m, nes.smoothK);
+      }
+    }
+
     let land = smoothMax(mainBase, nwCape, cfg.nwMassif.unionK);
     land = smoothMax(land, northFoothills, cfg.northFoothills.unionK);
     land = smoothMax(land, westFoothills, cfg.westFoothills.unionK);
@@ -407,6 +447,12 @@ export class WorldBiomeSystem {
     land = smoothMax(land, downtownMass, cfg.downtown.unionK);
     if (eastIrregularMass > -9000) {
       land = smoothMax(land, eastIrregularMass, ei.unionK);
+    }
+    if (northMountainMass > -9000) {
+      land = smoothMax(land, northMountainMass, nm.unionK);
+    }
+    if (eastSavannaMass > -9000) {
+      land = smoothMax(land, eastSavannaMass, nes.unionK);
     }
 
     // Outer-edge ocean margin guard
@@ -448,7 +494,11 @@ export class WorldBiomeSystem {
       x > 126000
         ? (this.fbm(x * 0.00075 + 43, y * 0.00075 + 29, 3) - 0.5) * 950 * smoothstep(126000, 134000, x)
         : 0;
-    return combined + wiggle + (applyFine ? fineWiggle : 0) + eastWiggle;
+    const northFjordWiggle =
+      y < -56000
+        ? (this.fbm(x * 0.0008 + 61, y * 0.0008 + 13, 3) - 0.5) * 780 * smoothstep(-56000, -64000, y)
+        : 0;
+    return combined + wiggle + (applyFine ? fineWiggle : 0) + eastWiggle + northFjordWiggle;
   }
 
   /**
@@ -563,7 +613,7 @@ export class WorldBiomeSystem {
       }
     }
 
-    // Irregular Eastern Continent Elevation (peaks, rolling ridges, and flat zones for 4 HUBs & 5 towns)
+    // Irregular Eastern Continent Elevation (peaks, rolling ridges, flat zones for 4 HUBs & 5 towns + Savanna north)
     const eastIrreg = elevCfg.eastIrregular;
     if (x > eastIrreg.maskStartX) {
       const eastIrregMask = smoothstep(eastIrreg.maskStartX, eastIrreg.maskEndX, x);
@@ -584,6 +634,32 @@ export class WorldBiomeSystem {
         }
       }
       ih *= 1 - flatBlend;
+
+      const savCfg = elevCfg.eastSavanna;
+      if (y < savCfg.maskStartY && x > savCfg.maskStartX) {
+        const savMask =
+          smoothstep(savCfg.maskStartY, savCfg.maskEndY, y) *
+          smoothstep(savCfg.maskStartX, savCfg.maskEndX, x);
+        if (savMask > 0.0005) {
+          const savPlainNoise = this.fbm(x * 0.00019 + 41, y * 0.00019 + 13, 3);
+          let sh = 14 + Math.max(0, (savPlainNoise - 0.35) * 62);
+          for (const peak of savCfg.peaks) {
+            sh = smoothMax(sh, this.peakAltitude(x, y, peak), peak.smoothK);
+          }
+          for (const fz of savCfg.flatZones) {
+            const dx = x - fz.cx;
+            const dy = y - fz.cy;
+            if (dx > -fz.outerR && dx < fz.outerR && dy > -fz.outerR && dy < fz.outerR) {
+              const b = 1 - smoothstep(fz.innerR, fz.outerR, Math.sqrt(dx * dx + dy * dy));
+              if (b > 0.001) {
+                sh = linearInterp(sh, fz.targetAltM, b);
+              }
+            }
+          }
+          ih = linearInterp(ih, sh, savMask);
+        }
+      }
+
       if (ih <= 0.2) return 0;
       const coastM = knownCoastMetric !== undefined ? knownCoastMetric : this.coastMetric(x, y);
       const coastTaper = coastM >= 680 ? 1 : smoothstep(50, 680, coastM);
@@ -750,6 +826,35 @@ export class WorldBiomeSystem {
       }
       eh *= 1 - Math.max(arcticFlat, lakeFlat, oasisFlat);
 
+      let nmFlatProtect = 0;
+      const nmCfg = elevCfg.northMountain;
+      if (y < nmCfg.maskStartY) {
+        const nmMask = smoothstep(nmCfg.maskStartY, nmCfg.maskEndY, y);
+        const ridgeRaw = 1 - Math.abs(this.fbm(x * 0.00021 + 23, y * 0.00021 + 59, 3) * 2 - 1);
+        const mtnFactor = smoothstep(-64000, -69500, y);
+        let nmAlt = 55 + Math.pow(ridgeRaw, 1.25) * (55 + mtnFactor * 185);
+        nmAlt = smoothMax(nmAlt, this.peakAltitude(x, y, nmCfg.midShelf), nmCfg.midShelf.smoothK);
+        nmAlt = smoothMax(nmAlt, this.peakAltitude(x, y, nmCfg.cordilheiraPlateau), nmCfg.cordilheiraPlateau.smoothK);
+        nmAlt = smoothMax(nmAlt, this.peakAltitude(x, y, nmCfg.westShelf), nmCfg.westShelf.smoothK);
+        nmAlt = smoothMax(nmAlt, this.peakAltitude(x, y, nmCfg.eastShelf), nmCfg.eastShelf.smoothK);
+        nmAlt = smoothMax(nmAlt, this.peakAltitude(x, y, nmCfg.summitMassif), nmCfg.summitMassif.smoothK);
+        for (const peak of nmCfg.peaks) {
+          nmAlt = smoothMax(nmAlt, this.peakAltitude(x, y, peak), peak.smoothK);
+        }
+        for (const fz of nmCfg.flatZones) {
+          const dx = x - fz.cx;
+          const dy = y - fz.cy;
+          if (dx > -fz.outerR && dx < fz.outerR && dy > -fz.outerR && dy < fz.outerR) {
+            const b = 1 - smoothstep(fz.innerR, fz.outerR, Math.sqrt(dx * dx + dy * dy));
+            if (b > 0.001) {
+              nmAlt = linearInterp(nmAlt, fz.targetAltM, b);
+              if (b > nmFlatProtect) nmFlatProtect = b;
+            }
+          }
+        }
+        eh = linearInterp(eh, nmAlt, nmMask);
+      }
+
       if (eh <= 0.2) return 0;
       const noise = (this.fbm(x * 0.0012 + 31, y * 0.0012 + 17, 3) - 0.5) * 26;
       const onProtectedPlateau = Math.max(
@@ -760,6 +865,7 @@ export class WorldBiomeSystem {
         fHubBlend,
         pHubBlend,
         qYardBlend,
+        nmFlatProtect,
       );
       eh = Math.max(0, eh + noise * (1 - onProtectedPlateau) * Math.min(1, eh / 100));
 
@@ -860,6 +966,10 @@ export class WorldBiomeSystem {
     }
 
     if (x > 128000) {
+      if (y < -40500) {
+        const yShift = (this.fbm(x * 0.0002 + 23, y * 0.0002 + 41, 2) - 0.5) * 1800;
+        if (y + yShift < -40500) return 'savanna';
+      }
       if (x > 186000 && y > 13000) return 'desert';
       const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
       if (alt >= 75) return 'alpine';
@@ -869,6 +979,13 @@ export class WorldBiomeSystem {
     if (x > 13000) {
       const yShift = (this.fbm(x * 0.00018 + 51, y * 0.00018 + 17, 3) - 0.5) * 2600;
       const effY = y + yShift;
+      if (effY < -54500) {
+        const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
+        if (effY > -67500) {
+          return alt >= 480 ? 'snow' : 'alpine';
+        }
+        return alt >= 455 || (effY < -104000 && alt >= 380) ? 'snow' : 'alpine';
+      }
       if (effY < -22500) return 'snow';
       if (effY > 23500) return 'desert';
       const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y);
@@ -987,8 +1104,21 @@ export class WorldBiomeSystem {
       }
     }
 
-    // Irregular Eastern Continent: 5 pass-through towns, Chemical Plant, Oilfields, East Cove & Ribeira
+    // Irregular Eastern Continent: 5 pass-through towns, Chemical Plant, Oilfields, East Cove, Ribeira & NE Savanna
     if (x > 128000) {
+      // Northeast Savanna Biome (y < -40500)
+      const savYShift = (this.fbm(x * 0.0002 + 23, y * 0.0002 + 41, 2) - 0.5) * 1800;
+      if (y + savYShift < -40500) {
+        if (Math.hypot(x - 184000, y + 52000) < 950) return 3; // Vila da Acácia town apron
+        // Watering hole lush oasis basin
+        const whNoise = (this.fbm(x * 0.0011 + 17, y * 0.0011 + 53, 2) - 0.5) * 280;
+        if (Math.hypot(x - 195500, y + 80500) + whNoise < 1250) return 16;
+        const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
+        if (alt >= 115) return 20; // Savanna kopje & thorn-scrub highlands
+        const savPatch = this.fbm(x * 0.00032 + 67, y * 0.00032 + 19, 3);
+        return savPatch > 0.58 ? 20 : 19; // 20 = Acacia scrubland, 19 = Golden savanna plains
+      }
+
       const townCenters = [
         [141500, 2000, 1100],
         [153000, -10500, 1050],
@@ -1027,7 +1157,21 @@ export class WorldBiomeSystem {
         const effY = y + yShift;
         const alt = knownAlt !== undefined ? knownAlt : this.elevationAt(x, y, knownCoastMetric);
 
-        // Far North Snow Biome
+        // Far North Snow & Cordillera Mountain Continents
+        if (effY < -52500) {
+          if (effY > -67500) {
+            if (alt >= 260) return 8;
+            if (alt >= 165) return 7;
+            return 10; // Frosted tundra mountain pass transition
+          }
+          const ridgePatch = this.fbm(x * 0.00038 + 17, y * 0.00038 + 43, 3);
+          if (alt >= 675) return 12; // Glacial ice crown
+          if (alt >= 500) return 11; // High alpine snowfields
+          if (alt >= 395) return ridgePatch > 0.52 ? 11 : 9;
+          if (alt >= 210) return 8;  // Steep alpine granite & scree
+          if (alt >= 115) return ridgePatch > 0.50 ? 7 : 8;
+          return ridgePatch > 0.56 ? 7 : 10;
+        }
         if (effY < -22500) {
           if (effY > -25600) {
             return alt >= 195 ? 8 : 10; // Frosted tundra transition
@@ -1127,6 +1271,18 @@ export class WorldBiomeSystem {
 
     let base: string;
     switch (region) {
+      case 20: {
+        // Savanna Kopje & Thorn-Scrub (warm olive-ochre bush & rust kopje slopes)
+        const sv = this.fbm(x * 0.0085 + 41, y * 0.0085 + 23, 3);
+        base = sv > 0.60 ? '#8c773d' : sv > 0.34 ? '#756837' : '#5e592f';
+        break;
+      }
+      case 19: {
+        // Golden Savanna Plains (sun-baked ochre-gold tall grasslands)
+        const sg = this.fbm(x * 0.0075 + 17, y * 0.0075 + 61, 3);
+        base = sg > 0.62 ? '#c49d4d' : sg > 0.35 ? '#b08b41' : '#9b7836';
+        break;
+      }
       case 18: {
         // Open-Pit Limestone Quarry Terraces (tiered pale gravel & ochre rock benches)
         const q = this.fbm(x * 0.009 + 31, y * 0.009 + 7, 3);
@@ -1222,7 +1378,7 @@ export class WorldBiomeSystem {
       }
     }
 
-    if (allowMountainShade && ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18)) {
+    if (allowMountainShade && ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18 || region === 19 || region === 20)) {
       const s = this.slopeAt(x, y);
       if (s.slopePercent > 1.2) {
         const lightDot = (s.dhdx * 0.707 + s.dhdy * 0.707) * 16.2;

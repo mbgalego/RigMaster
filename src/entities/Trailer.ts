@@ -48,7 +48,9 @@ export type TrailerType =
   | 'bitrem_tanker_lead'
   | 'bitrem_tanker_pup'
   | 'fragile_glass'
-  | 'tanker_hazmat';
+  | 'tanker_hazmat'
+  | 'livestock_cattle'
+  | 'livestock_equine';
 
 export function isBitremLeadType(type: TrailerType): boolean {
   return type === 'bitrem_lead' || type === 'bitrem_tanker_lead';
@@ -262,6 +264,18 @@ export class Trailer {
         this.cargoName = config.cargoName || 'Cisterna Líquidos Perigosos ADR (X)';
         this.isFragile = true;
         break;
+      case 'livestock_cattle':
+        this.width = config.width || 46;
+        this.length = config.length || 235;
+        this.cargoName = config.cargoName || 'Boiadeiro 2 Pisos Bovino (C+E)';
+        this.isFragile = true;
+        break;
+      case 'livestock_equine':
+        this.width = config.width || 46;
+        this.length = config.length || 220;
+        this.cargoName = config.cargoName || 'Transporte Equestre & Fauna (C)';
+        this.isFragile = true;
+        break;
       case 'tanker_milk':
         this.width = config.width || 46;
         this.length = config.length || 220;
@@ -312,11 +326,12 @@ export class Trailer {
       else if (this.type === 'flatbed_pipes') trailerMass = 128;
       else if (this.type === 'tanker_crude') trailerMass = 126;
       else if (this.type === 'timber') trailerMass = 115;
-      else if (this.type === 'tanker_fuel') trailerMass = 118;
+      else if (this.type === 'tanker_fuel' || this.type === 'livestock_cattle') trailerMass = 118;
       else if (this.type === 'tanker_chemical') trailerMass = 112;
       else if (this.type === 'silo_bulk') trailerMass = 110;
       else if (this.type === 'tanker_hazmat') trailerMass = 105;
       else if (this.type === 'container_hazmat') trailerMass = 98;
+      else if (this.type === 'livestock_equine') trailerMass = 96;
       else if (this.type === 'tanker_milk') trailerMass = 95;
       else if (this.type === 'container') trailerMass = 92;
       else if (this.type === 'reefer') trailerMass = 90;
@@ -1259,6 +1274,36 @@ export class Trailer {
         catwalk: true,
         adrKind: 'fuel',
       });
+    } else if (this.type === 'livestock_cattle') {
+      // Double-deck slatted aluminum cattle transporter with ventilated roof hatches
+      g.fillStyle(0x94a3b8, 1);
+      g.lineStyle(2, 0xb45309, 0.95);
+      g.fillRoundedRect(-hw, -hl, w, l, 4);
+      g.strokeRoundedRect(-hw, -hl, w, l, 4);
+      g.fillStyle(0xe2e8f0, 0.95);
+      g.fillRoundedRect(-hw + 4, -hl + 10, w - 8, l - 18, 3);
+      g.fillStyle(0x475569, 0.85);
+      for (let vy = -hl + 22; vy < hl - 18; vy += 18) {
+        g.fillRect(-hw + 2, vy, 3, 9);
+        g.fillRect(hw - 5, vy, 3, 9);
+        g.fillRect(-hw + 9, vy + 2, w - 18, 4);
+      }
+      g.fillStyle(0xd97706, 0.9);
+      g.fillRect(-hw + 3, -hl + 4, w - 6, 5);
+    } else if (this.type === 'livestock_equine') {
+      // Forest-green & champagne safari equine/wildlife transporter with roof vents
+      g.fillStyle(0x14532d, 1);
+      g.lineStyle(2, 0xd97706, 0.95);
+      g.fillRoundedRect(-hw, -hl, w, l, 6);
+      g.strokeRoundedRect(-hw, -hl, w, l, 6);
+      g.fillStyle(0xfef3c7, 0.92);
+      g.fillRoundedRect(-hw + 5, -hl + 14, w - 10, l - 26, 4);
+      g.fillStyle(0x166534, 0.9);
+      g.fillRect(-6, -hl + 18, 12, l - 34);
+      for (const vy of [-hl + 48, 0, hl - 48]) {
+        g.fillStyle(0x0f172a, 0.85);
+        g.fillRoundedRect(-9, vy - 5, 18, 10, 2);
+      }
     } else {
       // Standard & bitrem_pup
       g.fillStyle(0x0f172a, 1);
@@ -1294,7 +1339,8 @@ export class Trailer {
       this.type === 'tanker_chemical' ||
       this.type === 'tanker_crude' ||
       this.type === 'silo_bulk' ||
-      this.type === 'tanker_hazmat';
+      this.type === 'tanker_hazmat' ||
+      this.type === 'livestock_cattle';
     if (isTriAxle) {
       for (const dy of [-22, 0, 22]) {
         drawTrailerWheel(-hw - 2, axleY + dy);

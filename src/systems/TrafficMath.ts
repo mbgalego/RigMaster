@@ -4700,10 +4700,10 @@ export type TrafficTimePeriodTag =
   | 'evening_rush'
   | 'evening';
 
-export type TrafficBiomeKind = 'temperate' | 'alpine' | 'snow' | 'desert';
+export type TrafficBiomeKind = 'temperate' | 'alpine' | 'snow' | 'desert' | 'savanna';
 
 export function isSparseTrafficBiome(biome: TrafficBiomeKind): boolean {
-  return biome === 'snow' || biome === 'desert';
+  return biome === 'snow' || biome === 'desert' || biome === 'savanna';
 }
 
 export function isSparseTrafficSurface(surface: RoadSurface): boolean {

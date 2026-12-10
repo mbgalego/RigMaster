@@ -139,7 +139,9 @@ export type VehicleConfigType =
   | 'bitrem'
   | 'bitrem_tanker'
   | 'fragile_glass'
-  | 'tanker_hazmat';
+  | 'tanker_hazmat'
+  | 'livestock_cattle'
+  | 'livestock_equine';
 
 export class MainScene extends Phaser.Scene {
   public truck!: Truck;
@@ -1904,9 +1906,11 @@ export class MainScene extends Phaser.Scene {
       case 'timber': base = 131; break;
       case 'tanker_fuel': base = 128; break;
       case 'tanker_chemical': base = 122; break;
+      case 'livestock_cattle': base = 122; break;
       case 'silo_bulk': base = 119; break;
       case 'container_hazmat': base = 117; break;
       case 'tanker_hazmat': base = 117; break;
+      case 'livestock_equine': base = 115; break;
       case 'bitrem':
       case 'bitrem_tanker': base = 87.5; break;
       default: base = 115; break;

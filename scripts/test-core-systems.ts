@@ -617,7 +617,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
 
   check(
     'GarageSystem: survives malformed JSON in localStorage with valid default hubs',
-    freshGarage.getHubs().length === 19 && freshGarage.getActiveModifier() === 'clear',
+    freshGarage.getHubs().length === 22 && freshGarage.getActiveModifier() === 'clear',
   );
   check(
     'LicenseSystem: filters invalid entries from localStorage without crashing',
@@ -3127,12 +3127,12 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const clockAdvanced = Math.abs(afterHour - expectedHour) < 0.02;
 
     check(
-      'FerrySystem: rigworld.json v17+ contains all 9 connected ferry terminals, 19 hubs, 5 island road loops & crossing clock advance',
+      'FerrySystem: rigworld.json v17+ contains all 9 connected ferry terminals, 22 hubs, 5 island road loops & crossing clock advance',
       (rawWorldV16.version ?? 0) >= 17 &&
         allTerminalsPresent &&
         allTerminalsHaveRoutes &&
         hasAllIslandRings &&
-        hubSignCount === 19 &&
+        hubSignCount === 22 &&
         clockAdvanced,
       `ver=${rawWorldV16.version}, berths=${worldBerths.length}, hubs=${hubSignCount}, islandRings=${hasAllIslandRings}, clock=${beforeHour.toFixed(1)}->${afterHour.toFixed(1)}`,
     );
@@ -6575,6 +6575,161 @@ async function runAsyncRegressionTests(): Promise<void> {
         eastRigidOffer.resolvedStops[0].dockId === 'wo_town_ponte_dock' &&
         archCleared,
       `stops=${afterStop1?.currentStopIndex}->${afterStop2?.currentStopIndex}, rating=${archRec1?.bestRating}->${reloadedRec?.bestRating}(x${reloadedRec?.completions}), rigidStops=${eastRigidOffer?.resolvedStops?.length}`,
+    );
+
+    // Northern Mountainous Continent & Serpentine Cordilheira HUB
+    const rawAny = worldRaw as unknown as {
+      worldMinY?: number;
+      roads: Array<{ id: string; surface: string; points: Array<{ x: number; y: number; w: number }>; layer?: number; guardrail?: string }>;
+    };
+    const cordHub = gar.getHub('cordilheira');
+    const cordAlt = wb.elevationAt(cordHub.locationWorld.x, cordHub.locationWorld.y);
+    const summitAlt = wb.elevationAt(81500, -108500);
+    const tundraIsthmusDry = !wb.isWater(87000, -56000) && !wb.isWater(85000, -65000);
+    const northRoads = rawAny.roads.filter((r) => String(r.id).startsWith('rd_north_'));
+    const allNorthRoadsDry = northRoads.every((r) =>
+      RoadNetwork.sampleRoad(
+        { id: r.id, points: r.points, surface: r.surface as any, oneWay: false, closed: false, lanesPerDir: 1, layer: r.layer ?? 0 },
+        120,
+      ).every((s) => !wb.isWater(s.x, s.y)),
+    );
+    const rnNorth = RoadNetwork.getInstance();
+    rnNorth.fromJSON(rawAny.roads as any);
+    IntersectionSystem.getInstance().rebuild(rnNorth);
+    const gpsNorth = new GpsSystem();
+    gpsNorth.ensureGraph(rnNorth);
+    const cordGps = gpsNorth.computeRoute(74000, -43000, 0, cordHub.locationWorld.x, cordHub.locationWorld.y - 360);
+    const cordMissions = reloadedMis
+      .getAllTemplates()
+      .filter((t) => t.originHub === 'cordilheira' || t.targetHub === 'cordilheira');
+    const cordCov = getMissionBiomeCoverage({ originHub: 'arctic', targetHub: 'cordilheira' });
+
+    check(
+      'NorthernMountainExpansion: worldMinY=-131072, Cordilheira HUB (540m) + summit (720m), tundra link, 6 dry serpentine roads, GPS & missions',
+      rawAny.worldMinY === -131072 &&
+        !wb.isWater(cordHub.locationWorld.x, cordHub.locationWorld.y) &&
+        Math.abs(cordAlt - 540) < 15 &&
+        Math.abs(summitAlt - 720) < 15 &&
+        tundraIsthmusDry &&
+        northRoads.length === 6 &&
+        allNorthRoadsDry &&
+        cordGps.length > 200 &&
+        cordMissions.length >= 9 &&
+        cordCov.includesArctic,
+      `minY=${rawAny.worldMinY}, cordAlt=${cordAlt.toFixed(1)}, summitAlt=${summitAlt.toFixed(1)}, roads=${northRoads.length}(dry=${allNorthRoadsDry}), gpsPts=${cordGps.length}, missions=${cordMissions.length}`,
+    );
+
+    // Savanna Biome, 2 New Savanna HUBs, Vila da Acácia, Livestock Trailers & Missions
+    const ranchoHub = gar.getHub('savana_rancho');
+    const reservaHub = gar.getHub('savana_reserva');
+    const acaciaDock = gar.resolveLiveDock('savana_rancho', 'wo_town_acacia_dock', 0);
+    const ranchoBiome = wb.biomeAt(ranchoHub.locationWorld.x, ranchoHub.locationWorld.y);
+    const reservaBiome = wb.biomeAt(reservaHub.locationWorld.x, reservaHub.locationWorld.y);
+    const oasisBiome = wb.biomeAt(195500, -80500);
+    const ranchoAlt = wb.elevationAt(ranchoHub.locationWorld.x, ranchoHub.locationWorld.y);
+    const reservaAlt = wb.elevationAt(reservaHub.locationWorld.x, reservaHub.locationWorld.y);
+    const oasisAlt = wb.elevationAt(195500, -80500);
+    const ranchoSolid =
+      classifyTerrainHazard({
+        layer: 0,
+        elevationZ: 0,
+        roadSurface: 'offroad',
+        padGrip: 0,
+        onFerryDeck: false,
+        activeFerryCrossing: false,
+        paintedMaterial: null,
+        coastMetric: wb.coastMetric(ranchoHub.locationWorld.x, ranchoHub.locationWorld.y),
+        isBeach: false,
+        shoreKind: 'sand',
+        biome: ranchoBiome,
+        region: 0,
+      }) === 'solid';
+
+    const savannaRoads = rawAny.roads.filter((r) => String(r.id).startsWith('rd_savanna_'));
+    const allSavannaRoadsDry = savannaRoads.every((r) =>
+      RoadNetwork.sampleRoad(
+        { id: r.id, points: r.points, surface: r.surface as any, oneWay: false, closed: false, lanesPerDir: 1, layer: r.layer ?? 0 },
+        120,
+      ).every((s) => !wb.isWater(s.x, s.y)),
+    );
+    const harborToRanchoGps = gpsNorth.computeRoute(
+      1470,
+      1450,
+      0,
+      ranchoHub.locationWorld.x,
+      ranchoHub.locationWorld.y + 320,
+    );
+    const ranchoToReservaGps = gpsNorth.computeRoute(
+      ranchoHub.locationWorld.x,
+      ranchoHub.locationWorld.y + 320,
+      0,
+      reservaHub.locationWorld.x,
+      reservaHub.locationWorld.y + 320,
+    );
+    const chemicalToAcaciaGps = gpsNorth.computeRoute(162000, -14500, 0, acaciaDock.x, acaciaDock.y);
+
+    const savannaSpriteRegSrc = fs.readFileSync('src/systems/SpriteRegistry.ts', 'utf8');
+    const trSrc = fs.readFileSync('src/entities/Trailer.ts', 'utf8');
+    const cattleWired =
+      Boolean(CARGO_PROFILES.livestock_cattle?.impactScale) &&
+      (CARGO_PROFILES.livestock_cattle?.lateralGThreshold ?? 999) < 90 &&
+      Boolean(TRAILER_TYPE_LABELS.livestock_cattle) &&
+      trSrc.includes("'livestock_cattle'") &&
+      savannaSpriteRegSrc.includes('livestock_cattle_sideview.webp');
+    const equineWired =
+      Boolean(CARGO_PROFILES.livestock_equine?.impactScale) &&
+      (CARGO_PROFILES.livestock_equine?.lateralGThreshold ?? 999) < 90 &&
+      Boolean(TRAILER_TYPE_LABELS.livestock_equine) &&
+      trSrc.includes("'livestock_equine'") &&
+      savannaSpriteRegSrc.includes('livestock_equine_sideview.webp');
+    const savannaSpritesOnDisk = [
+      'public/assets/sprites/vehicles/trailers/livestock_cattle.webp',
+      'public/assets/sprites/vehicles/trailers/livestock_equine.webp',
+      'public/assets/sprites/vehicles/trailers/menu/livestock_cattle_sideview.webp',
+      'public/assets/sprites/vehicles/trailers/menu/livestock_equine_sideview.webp',
+      'public/assets/sprites/buildings/hub_hq_savana_rancho.webp',
+      'public/assets/sprites/buildings/hub_hq_savana_reserva.webp',
+    ].every((p) => fs.existsSync(p));
+
+    const tmSrc = fs.readFileSync('src/systems/TrailerManager.ts', 'utf8');
+    const livestockLicensesOk =
+      tmSrc.includes("livestock_cattle: 'CE'") && tmSrc.includes("livestock_equine: 'C'");
+
+    const savannaMissions = reloadedMis
+      .getAllTemplates()
+      .filter((t) => t.originHub === 'savana_rancho' || t.targetHub === 'savana_rancho' || t.originHub === 'savana_reserva' || t.targetHub === 'savana_reserva');
+    const savannaMulti = reloadedMis.getAllTemplates().find((t) => t.id === 'tractor_multi_savanna_circuit');
+    const savannaMultiOffer = savannaMulti ? reloadedMis.buildOffer(savannaMulti) : null;
+    const savannaRigidCount = reloadedMis
+      .getAllTemplates()
+      .filter((t) => t.vehicleMode === 'rigid' && t.id.startsWith('rigid_savana_')).length;
+
+    check(
+      'SavannaExpansion: savanna biome, 2 dry HUBs (Rancho + Reserva), Vila da Acácia dock, 9 dry roads, GPS, 2 livestock trailers & missions',
+      ranchoBiome === 'savanna' &&
+        reservaBiome === 'savanna' &&
+        oasisBiome === 'savanna' &&
+        ranchoSolid &&
+        !wb.isWater(ranchoHub.locationWorld.x, ranchoHub.locationWorld.y) &&
+        !wb.isWater(reservaHub.locationWorld.x, reservaHub.locationWorld.y) &&
+        !wb.isWater(acaciaDock.x, acaciaDock.y) &&
+        acaciaDock.id === 'wo_town_acacia_dock' &&
+        Math.abs(ranchoAlt - 28) < 10 &&
+        Math.abs(reservaAlt - 64) < 12 &&
+        Math.abs(oasisAlt - 12) < 8 &&
+        savannaRoads.length === 9 &&
+        allSavannaRoadsDry &&
+        harborToRanchoGps.length > 200 &&
+        ranchoToReservaGps.length > 50 &&
+        chemicalToAcaciaGps.length > 40 &&
+        cattleWired &&
+        equineWired &&
+        livestockLicensesOk &&
+        savannaSpritesOnDisk &&
+        savannaMissions.length >= 13 &&
+        savannaMultiOffer?.resolvedStops?.[0]?.dockId === 'wo_town_acacia_dock' &&
+        savannaRigidCount === 3,
+      `biomes=${ranchoBiome}/${reservaBiome}/${oasisBiome}, alts=${ranchoAlt.toFixed(1)}/${reservaAlt.toFixed(1)}/${oasisAlt.toFixed(1)}, roads=${savannaRoads.length}(dry=${allSavannaRoadsDry}), gps=${harborToRanchoGps.length}/${ranchoToReservaGps.length}/${chemicalToAcaciaGps.length}, sprites=${savannaSpritesOnDisk}, missions=${savannaMissions.length}`,
     );
   }
 }

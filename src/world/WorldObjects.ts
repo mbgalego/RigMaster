@@ -239,6 +239,9 @@ export const HUB_HQ_VARIANTS = [
   'hub_hq_oilfield',
   'hub_hq_east_cove',
   'hub_hq_ribeira',
+  'hub_hq_cordilheira',
+  'hub_hq_savana_rancho',
+  'hub_hq_savana_reserva',
 ] as const;
 
 export type HubHqVariant = (typeof HUB_HQ_VARIANTS)[number];
@@ -258,7 +261,10 @@ export function isHubHqVariant(variant?: string): variant is HubHqVariant {
     variant === 'hub_hq_chemical' ||
     variant === 'hub_hq_oilfield' ||
     variant === 'hub_hq_east_cove' ||
-    variant === 'hub_hq_ribeira'
+    variant === 'hub_hq_ribeira' ||
+    variant === 'hub_hq_cordilheira' ||
+    variant === 'hub_hq_savana_rancho' ||
+    variant === 'hub_hq_savana_reserva'
   );
 }
 
@@ -280,6 +286,9 @@ const HUB_HQ_DEFAULTS: Record<
   hub_hq_oilfield: { hubId: 'oilfield', name: 'Campos Petrolíferos Leste', color: '#f97316', colorHex: 0xf97316 },
   hub_hq_east_cove: { hubId: 'east_cove', name: 'Terminal da Enseada Leste', color: '#22d3ee', colorHex: 0x22d3ee },
   hub_hq_ribeira: { hubId: 'ribeira', name: 'Entreposto da Ribeira', color: '#84cc16', colorHex: 0x84cc16 },
+  hub_hq_cordilheira: { hubId: 'cordilheira', name: 'Observatório da Cordilheira Norte', color: '#818cf8', colorHex: 0x818cf8 },
+  hub_hq_savana_rancho: { hubId: 'savana_rancho', name: 'Rancho Pecuário da Savana', color: '#f59e0b', colorHex: 0xf59e0b },
+  hub_hq_savana_reserva: { hubId: 'savana_reserva', name: 'Entreposto Savana Norte / Reserva', color: '#84cc16', colorHex: 0x84cc16 },
 };
 
 function parseHexColorInt(hex: string | undefined, fallback: number): number {
@@ -7457,19 +7466,26 @@ export class WorldObjects {
             // Bespoke architectural roof for procedural regional HUB HQs
             const isCove = o.variant === 'hub_hq_east_cove';
             const isRibeira = o.variant === 'hub_hq_ribeira';
-            g.fillStyle(isCove ? 0x0f2744 : isRibeira ? 0x365314 : 0x1e293b, 1);
+            const isCordilheira = o.variant === 'hub_hq_cordilheira';
+            const isSavana = o.variant === 'hub_hq_savana_rancho' || o.variant === 'hub_hq_savana_reserva';
+            g.fillStyle(isCove ? 0x0f2744 : isRibeira ? 0x365314 : isCordilheira ? 0x1e1b4b : isSavana ? 0x78350f : 0x1e293b, 1);
             g.fillRect(x0, y0, o.w, o.h);
-            g.fillStyle(isCove ? 0xdbeafe : isRibeira ? 0xe7e5e4 : 0xcbd5e1, 1);
+            g.fillStyle(isCove ? 0xdbeafe : isRibeira ? 0xe7e5e4 : isCordilheira ? 0xe0e7ff : isSavana ? 0xfef3c7 : 0xcbd5e1, 1);
             g.fillRect(x0 + 6, y0 + 6, o.w - 12, o.h - 12);
+            if (isCordilheira) {
+              // Alpine snow drift trim along roof parapet
+              g.fillStyle(0xf8fafc, 0.9);
+              g.fillRect(x0 + 6, y0 + 6, o.w - 12, 10);
+            }
             g.fillStyle(accent, 0.92);
             g.fillRect(x0 + 6, y0 + o.h - 22, o.w - 12, 8);
             // Skylights + solar/radar deck
-            g.fillStyle(isCove ? 0x0284c7 : 0x4d7c0f, 0.75);
+            g.fillStyle(isCove ? 0x0284c7 : isCordilheira ? 0x4338ca : 0x4d7c0f, 0.75);
             g.fillRect(x0 + 24, y0 + 22, o.w * 0.44, o.h * 0.28);
             g.fillStyle(0x334155, 1);
-            g.fillCircle(x0 + o.w - 44, y0 + 44, 15);
+            g.fillCircle(x0 + o.w - 44, y0 + 44, isCordilheira ? 19 : 15);
             g.fillStyle(accent, 0.95);
-            g.fillCircle(x0 + o.w - 44, y0 + 44, 7);
+            g.fillCircle(x0 + o.w - 44, y0 + 44, isCordilheira ? 10 : 7);
             g.lineStyle(2, 0x0f172a, 0.95);
             g.strokeRect(x0, y0, o.w, o.h);
             break;

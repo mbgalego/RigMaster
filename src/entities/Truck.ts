@@ -1339,7 +1339,14 @@ export class Truck {
       const coldBiomeBoost = this.currentBiome === 'snow' ? 1.7 : this.currentBiome === 'alpine' ? 1.25 : 1.0;
       this.engineHeat = Math.max(0, this.engineHeat - (0.048 + 0.03 * absSpeedNorm) * coldBiomeBoost * dt);
     }
-    const baseTempC = this.currentBiome === 'desert' ? 92 : this.currentBiome === 'snow' ? 78 : 86;
+    const baseTempC =
+      this.currentBiome === 'desert'
+        ? 92
+        : this.currentBiome === 'savanna'
+          ? 89
+          : this.currentBiome === 'snow'
+            ? 78
+            : 86;
     this.engineTempC = Math.round(Phaser.Math.Linear(baseTempC, 124, this.engineHeat));
 
     if (this.isAccelerating && absSpeedNorm > 0.05) {

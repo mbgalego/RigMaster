@@ -1,7 +1,7 @@
 {
-  "version": 19,
+  "version": 21,
   "worldMinX": -16384,
-  "worldMinY": -65536,
+  "worldMinY": -131072,
   "worldW": 262144,
   "worldH": 65536,
   "roads": [
@@ -2658,6 +2658,11 @@
           "w": 128
         },
         {
+          "x": 88500,
+          "y": -45875,
+          "w": 128
+        },
+        {
           "x": 94500,
           "y": -45500,
           "w": 128
@@ -3732,6 +3737,928 @@
         {
           "x": 198000,
           "y": -1650,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_north_cordilheira_yard_front",
+      "surface": "asphalt",
+      "layer": 0,
+      "points": [
+        {
+          "x": 79520,
+          "y": -96180,
+          "w": 124
+        },
+        {
+          "x": 80500,
+          "y": -96180,
+          "w": 124
+        },
+        {
+          "x": 81480,
+          "y": -96180,
+          "w": 124
+        }
+      ]
+    },
+    {
+      "id": "rd_north_tundra_gate",
+      "surface": "asphalt",
+      "layer": 0,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 88500,
+          "y": -45875,
+          "w": 132
+        },
+        {
+          "x": 88900,
+          "y": -48600,
+          "w": 130
+        },
+        {
+          "x": 87400,
+          "y": -51800,
+          "w": 128
+        },
+        {
+          "x": 85100,
+          "y": -55200,
+          "w": 128
+        },
+        {
+          "x": 86700,
+          "y": -58600,
+          "w": 128
+        },
+        {
+          "x": 86200,
+          "y": -61800,
+          "w": 128
+        },
+        {
+          "x": 85000,
+          "y": -65000,
+          "w": 132
+        }
+      ]
+    },
+    {
+      "id": "rd_north_serpentine_ascent",
+      "surface": "asphalt",
+      "layer": 0,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 85000,
+          "y": -65000,
+          "w": 132
+        },
+        {
+          "x": 82900,
+          "y": -66900,
+          "w": 128
+        },
+        {
+          "x": 79100,
+          "y": -68700,
+          "w": 126
+        },
+        {
+          "x": 75300,
+          "y": -70400,
+          "w": 126
+        },
+        {
+          "x": 73900,
+          "y": -71300,
+          "w": 126
+        },
+        {
+          "x": 74400,
+          "y": -72500,
+          "w": 126
+        },
+        {
+          "x": 78100,
+          "y": -73900,
+          "w": 126
+        },
+        {
+          "x": 83200,
+          "y": -75100,
+          "w": 126
+        },
+        {
+          "x": 87600,
+          "y": -76300,
+          "w": 126
+        },
+        {
+          "x": 89000,
+          "y": -77300,
+          "w": 126
+        },
+        {
+          "x": 88300,
+          "y": -78500,
+          "w": 126
+        },
+        {
+          "x": 84100,
+          "y": -79200,
+          "w": 126
+        },
+        {
+          "x": 79600,
+          "y": -79500,
+          "w": 126
+        },
+        {
+          "x": 76400,
+          "y": -79800,
+          "w": 128
+        },
+        {
+          "x": 73100,
+          "y": -80400,
+          "w": 126
+        },
+        {
+          "x": 71600,
+          "y": -81500,
+          "w": 126
+        },
+        {
+          "x": 72300,
+          "y": -82800,
+          "w": 126
+        },
+        {
+          "x": 76900,
+          "y": -83900,
+          "w": 126
+        },
+        {
+          "x": 82700,
+          "y": -84800,
+          "w": 126
+        },
+        {
+          "x": 87300,
+          "y": -85800,
+          "w": 126
+        },
+        {
+          "x": 88800,
+          "y": -86900,
+          "w": 126
+        },
+        {
+          "x": 88000,
+          "y": -88200,
+          "w": 126
+        },
+        {
+          "x": 83500,
+          "y": -89200,
+          "w": 126
+        },
+        {
+          "x": 77900,
+          "y": -90000,
+          "w": 126
+        },
+        {
+          "x": 73800,
+          "y": -90900,
+          "w": 126
+        },
+        {
+          "x": 72500,
+          "y": -92000,
+          "w": 126
+        },
+        {
+          "x": 73400,
+          "y": -93200,
+          "w": 126
+        },
+        {
+          "x": 78200,
+          "y": -93900,
+          "w": 126
+        },
+        {
+          "x": 83600,
+          "y": -94500,
+          "w": 126
+        },
+        {
+          "x": 86600,
+          "y": -95300,
+          "w": 126
+        },
+        {
+          "x": 86800,
+          "y": -96200,
+          "w": 126
+        },
+        {
+          "x": 84200,
+          "y": -96300,
+          "w": 126
+        },
+        {
+          "x": 81480,
+          "y": -96180,
+          "w": 126
+        }
+      ]
+    },
+    {
+      "id": "rd_north_west_ridge_loop",
+      "surface": "dirt",
+      "layer": 0,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 76400,
+          "y": -79800,
+          "w": 120
+        },
+        {
+          "x": 72400,
+          "y": -79500,
+          "w": 118
+        },
+        {
+          "x": 67800,
+          "y": -80300,
+          "w": 118
+        },
+        {
+          "x": 63400,
+          "y": -80200,
+          "w": 118
+        },
+        {
+          "x": 60100,
+          "y": -81200,
+          "w": 118
+        },
+        {
+          "x": 59400,
+          "y": -82400,
+          "w": 118
+        },
+        {
+          "x": 61800,
+          "y": -83700,
+          "w": 118
+        },
+        {
+          "x": 63200,
+          "y": -84900,
+          "w": 118
+        },
+        {
+          "x": 62000,
+          "y": -86100,
+          "w": 118
+        },
+        {
+          "x": 60500,
+          "y": -86280,
+          "w": 120
+        },
+        {
+          "x": 57600,
+          "y": -87200,
+          "w": 118
+        },
+        {
+          "x": 55000,
+          "y": -88800,
+          "w": 118
+        },
+        {
+          "x": 54700,
+          "y": -90500,
+          "w": 118
+        },
+        {
+          "x": 57400,
+          "y": -92100,
+          "w": 118
+        },
+        {
+          "x": 59800,
+          "y": -93800,
+          "w": 118
+        },
+        {
+          "x": 59300,
+          "y": -95500,
+          "w": 118
+        },
+        {
+          "x": 56200,
+          "y": -97100,
+          "w": 118
+        },
+        {
+          "x": 54800,
+          "y": -98800,
+          "w": 118
+        },
+        {
+          "x": 55900,
+          "y": -100300,
+          "w": 118
+        },
+        {
+          "x": 60200,
+          "y": -100900,
+          "w": 118
+        },
+        {
+          "x": 65600,
+          "y": -100300,
+          "w": 118
+        },
+        {
+          "x": 71000,
+          "y": -99200,
+          "w": 118
+        },
+        {
+          "x": 75400,
+          "y": -97800,
+          "w": 118
+        },
+        {
+          "x": 78100,
+          "y": -96500,
+          "w": 120
+        },
+        {
+          "x": 79520,
+          "y": -96180,
+          "w": 122
+        }
+      ]
+    },
+    {
+      "id": "rd_north_east_glacial_loop",
+      "surface": "snow",
+      "layer": 0,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 81480,
+          "y": -96180,
+          "w": 122
+        },
+        {
+          "x": 83800,
+          "y": -97500,
+          "w": 120
+        },
+        {
+          "x": 87400,
+          "y": -98800,
+          "w": 120
+        },
+        {
+          "x": 92200,
+          "y": -99600,
+          "w": 120
+        },
+        {
+          "x": 97400,
+          "y": -99800,
+          "w": 120
+        },
+        {
+          "x": 102200,
+          "y": -99000,
+          "w": 120
+        },
+        {
+          "x": 103800,
+          "y": -96600,
+          "w": 120
+        },
+        {
+          "x": 101200,
+          "y": -94200,
+          "w": 120
+        },
+        {
+          "x": 98800,
+          "y": -91800,
+          "w": 120
+        },
+        {
+          "x": 101600,
+          "y": -89200,
+          "w": 120
+        },
+        {
+          "x": 104600,
+          "y": -86600,
+          "w": 120
+        },
+        {
+          "x": 103500,
+          "y": -83500,
+          "w": 122
+        },
+        {
+          "x": 104400,
+          "y": -80400,
+          "w": 120
+        },
+        {
+          "x": 102000,
+          "y": -77800,
+          "w": 120
+        },
+        {
+          "x": 97400,
+          "y": -76400,
+          "w": 120
+        },
+        {
+          "x": 94600,
+          "y": -73800,
+          "w": 120
+        },
+        {
+          "x": 91200,
+          "y": -72600,
+          "w": 120
+        },
+        {
+          "x": 88800,
+          "y": -69800,
+          "w": 122
+        },
+        {
+          "x": 87100,
+          "y": -66800,
+          "w": 124
+        },
+        {
+          "x": 85000,
+          "y": -65000,
+          "w": 126
+        }
+      ]
+    },
+    {
+      "id": "rd_north_summit_spur",
+      "surface": "snow",
+      "layer": 0,
+      "guardrail": "curves",
+      "points": [
+        {
+          "x": 79520,
+          "y": -96180,
+          "w": 120
+        },
+        {
+          "x": 78700,
+          "y": -96900,
+          "w": 118
+        },
+        {
+          "x": 78900,
+          "y": -98400,
+          "w": 118
+        },
+        {
+          "x": 81600,
+          "y": -99600,
+          "w": 116
+        },
+        {
+          "x": 85600,
+          "y": -100800,
+          "w": 116
+        },
+        {
+          "x": 87400,
+          "y": -101900,
+          "w": 116
+        },
+        {
+          "x": 86600,
+          "y": -103100,
+          "w": 116
+        },
+        {
+          "x": 82200,
+          "y": -104100,
+          "w": 116
+        },
+        {
+          "x": 77400,
+          "y": -105100,
+          "w": 116
+        },
+        {
+          "x": 75800,
+          "y": -106200,
+          "w": 116
+        },
+        {
+          "x": 76600,
+          "y": -107300,
+          "w": 116
+        },
+        {
+          "x": 79200,
+          "y": -108000,
+          "w": 118
+        },
+        {
+          "x": 81500,
+          "y": -108260,
+          "w": 120
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_isthmus_south",
+      "surface": "asphalt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 162980,
+          "y": -14180,
+          "w": 112
+        },
+        {
+          "x": 166200,
+          "y": -16800,
+          "w": 106
+        },
+        {
+          "x": 170200,
+          "y": -20200,
+          "w": 104
+        },
+        {
+          "x": 174600,
+          "y": -23600,
+          "w": 104
+        },
+        {
+          "x": 178500,
+          "y": -26800,
+          "w": 104
+        },
+        {
+          "x": 179100,
+          "y": -31500,
+          "w": 102
+        },
+        {
+          "x": 179600,
+          "y": -36500,
+          "w": 102
+        },
+        {
+          "x": 180800,
+          "y": -42000,
+          "w": 102
+        },
+        {
+          "x": 182500,
+          "y": -47500,
+          "w": 102
+        },
+        {
+          "x": 184000,
+          "y": -51150,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_town_acacia_ns",
+      "surface": "cobble",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 184000,
+          "y": -51150,
+          "w": 100
+        },
+        {
+          "x": 184000,
+          "y": -52000,
+          "w": 100
+        },
+        {
+          "x": 184000,
+          "y": -52850,
+          "w": 100
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_town_acacia_ew",
+      "surface": "cobble",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 182800,
+          "y": -52000,
+          "w": 96
+        },
+        {
+          "x": 184000,
+          "y": -52000,
+          "w": 96
+        },
+        {
+          "x": 184950,
+          "y": -52000,
+          "w": 96
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_acacia_to_rancho",
+      "surface": "asphalt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 184000,
+          "y": -52850,
+          "w": 100
+        },
+        {
+          "x": 182500,
+          "y": -55800,
+          "w": 104
+        },
+        {
+          "x": 179200,
+          "y": -59500,
+          "w": 106
+        },
+        {
+          "x": 175600,
+          "y": -63600,
+          "w": 106
+        },
+        {
+          "x": 173500,
+          "y": -66200,
+          "w": 110
+        },
+        {
+          "x": 173020,
+          "y": -67680,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_rancho_yard_front",
+      "surface": "asphalt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 173020,
+          "y": -67680,
+          "w": 112
+        },
+        {
+          "x": 174000,
+          "y": -67680,
+          "w": 112
+        },
+        {
+          "x": 174980,
+          "y": -67680,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_rancho_to_reserva",
+      "surface": "asphalt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 174980,
+          "y": -67680,
+          "w": 112
+        },
+        {
+          "x": 177500,
+          "y": -69500,
+          "w": 106
+        },
+        {
+          "x": 180500,
+          "y": -72500,
+          "w": 104
+        },
+        {
+          "x": 184500,
+          "y": -76000,
+          "w": 104
+        },
+        {
+          "x": 189500,
+          "y": -79200,
+          "w": 104
+        },
+        {
+          "x": 193600,
+          "y": -81600,
+          "w": 102
+        },
+        {
+          "x": 197500,
+          "y": -82200,
+          "w": 102
+        },
+        {
+          "x": 202500,
+          "y": -83000,
+          "w": 104
+        },
+        {
+          "x": 206500,
+          "y": -86500,
+          "w": 106
+        },
+        {
+          "x": 209500,
+          "y": -90000,
+          "w": 110
+        },
+        {
+          "x": 211020,
+          "y": -91680,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_reserva_yard_front",
+      "surface": "asphalt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 211020,
+          "y": -91680,
+          "w": 112
+        },
+        {
+          "x": 212000,
+          "y": -91680,
+          "w": 112
+        },
+        {
+          "x": 212980,
+          "y": -91680,
+          "w": 112
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_safari_west",
+      "surface": "dirt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 173020,
+          "y": -67680,
+          "w": 94
+        },
+        {
+          "x": 167500,
+          "y": -70500,
+          "w": 92
+        },
+        {
+          "x": 163000,
+          "y": -75500,
+          "w": 92
+        },
+        {
+          "x": 161500,
+          "y": -81500,
+          "w": 92
+        },
+        {
+          "x": 166000,
+          "y": -85000,
+          "w": 92
+        },
+        {
+          "x": 174000,
+          "y": -85500,
+          "w": 92
+        },
+        {
+          "x": 183000,
+          "y": -84800,
+          "w": 92
+        },
+        {
+          "x": 191000,
+          "y": -84000,
+          "w": 92
+        },
+        {
+          "x": 193600,
+          "y": -81600,
+          "w": 94
+        }
+      ]
+    },
+    {
+      "id": "rd_savanna_safari_east",
+      "surface": "dirt",
+      "oneWay": false,
+      "closed": false,
+      "lanesPerDir": 1,
+      "layer": 0,
+      "points": [
+        {
+          "x": 197500,
+          "y": -82200,
+          "w": 94
+        },
+        {
+          "x": 205000,
+          "y": -79000,
+          "w": 92
+        },
+        {
+          "x": 214000,
+          "y": -78500,
+          "w": 92
+        },
+        {
+          "x": 222000,
+          "y": -80500,
+          "w": 92
+        },
+        {
+          "x": 226500,
+          "y": -84500,
+          "w": 92
+        },
+        {
+          "x": 224000,
+          "y": -90000,
+          "w": 92
+        },
+        {
+          "x": 218500,
+          "y": -91800,
+          "w": 94
+        },
+        {
+          "x": 212980,
+          "y": -91680,
           "w": 96
         }
       ]
@@ -19399,6 +20326,1346 @@
       "params": {
         "label": "Vila dos Poços — Baía Urbana"
       }
+    },
+    {
+      "id": "wo_cordilheira_yard",
+      "type": "pad_asphalt",
+      "x": 80500,
+      "y": -96420,
+      "w": 2040,
+      "h": 1360,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_sign",
+      "type": "hub_sign",
+      "x": 80500,
+      "y": -96295,
+      "w": 68,
+      "h": 68,
+      "angle": 0,
+      "params": {
+        "hubId": "cordilheira",
+        "name": "Observatório da Cordilheira Norte",
+        "badge": "CORD",
+        "color": "#818cf8",
+        "regionRadius": 4600
+      }
+    },
+    {
+      "id": "wo_cordilheira_hq",
+      "type": "building",
+      "variant": "hub_hq_cordilheira",
+      "x": 80500,
+      "y": -96500,
+      "w": 350,
+      "h": 230,
+      "angle": 0,
+      "params": {
+        "hubId": "cordilheira"
+      }
+    },
+    {
+      "id": "wo_cordilheira_garage",
+      "type": "building",
+      "variant": "garage",
+      "x": 80980,
+      "y": -96640,
+      "w": 320,
+      "h": 200,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_pump_1",
+      "type": "gas_pump",
+      "x": 79860,
+      "y": -96520,
+      "w": 48,
+      "h": 116,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_pump_2",
+      "type": "gas_pump",
+      "x": 79970,
+      "y": -96520,
+      "w": 48,
+      "h": 116,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_fuel_kiosk",
+      "type": "building",
+      "variant": "fuel_kiosk",
+      "x": 79915,
+      "y": -96680,
+      "w": 128,
+      "h": 84,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_dock_1",
+      "type": "dock",
+      "variant": "port",
+      "x": 80372,
+      "y": -96860,
+      "w": 112,
+      "h": 300,
+      "angle": 0,
+      "params": {
+        "label": "Cordilheira Norte — Doca 1"
+      }
+    },
+    {
+      "id": "wo_cordilheira_dock_2",
+      "type": "dock",
+      "variant": "port",
+      "x": 80500,
+      "y": -96860,
+      "w": 112,
+      "h": 300,
+      "angle": 0,
+      "params": {
+        "label": "Cordilheira Norte — Doca 2"
+      }
+    },
+    {
+      "id": "wo_cordilheira_dock_3",
+      "type": "dock",
+      "variant": "port",
+      "x": 80628,
+      "y": -96860,
+      "w": 112,
+      "h": 300,
+      "angle": 0,
+      "params": {
+        "label": "Cordilheira Norte — Doca 3"
+      }
+    },
+    {
+      "id": "wo_cordilheira_pad_1",
+      "type": "parking_pad",
+      "variant": "concrete",
+      "x": 80060,
+      "y": -95940,
+      "w": 140,
+      "h": 320,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_tr_1",
+      "type": "trailer",
+      "x": 80060,
+      "y": -95940,
+      "w": 46,
+      "h": 260,
+      "angle": 0,
+      "params": {
+        "trailer": "tanker"
+      }
+    },
+    {
+      "id": "wo_cordilheira_pad_2",
+      "type": "parking_pad",
+      "variant": "concrete",
+      "x": 80240,
+      "y": -95940,
+      "w": 140,
+      "h": 320,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_tr_2",
+      "type": "trailer",
+      "x": 80240,
+      "y": -95940,
+      "w": 46,
+      "h": 260,
+      "angle": 0,
+      "params": {
+        "trailer": "flatbed"
+      }
+    },
+    {
+      "id": "wo_cordilheira_pad_3",
+      "type": "parking_pad",
+      "variant": "concrete",
+      "x": 80420,
+      "y": -95940,
+      "w": 140,
+      "h": 320,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_tr_3",
+      "type": "trailer",
+      "x": 80420,
+      "y": -95940,
+      "w": 46,
+      "h": 260,
+      "angle": 0,
+      "params": {
+        "trailer": "reefer"
+      }
+    },
+    {
+      "id": "wo_cordilheira_lamp_1",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 79660,
+      "y": -97020,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_lamp_2",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 81340,
+      "y": -97020,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_lamp_3",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 79660,
+      "y": -95820,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_lamp_4",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 81340,
+      "y": -95820,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_wh_1",
+      "type": "building",
+      "variant": "warehouse",
+      "x": 79940,
+      "y": -96900,
+      "w": 240,
+      "h": 150,
+      "angle": 0
+    },
+    {
+      "id": "wo_cordilheira_silo_1",
+      "type": "silo",
+      "x": 81120,
+      "y": -95940,
+      "w": 130,
+      "h": 130,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_west_outpost_pad",
+      "type": "pad_asphalt",
+      "x": 60500,
+      "y": -86580,
+      "w": 860,
+      "h": 520,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_west_outpost_bldg",
+      "type": "building",
+      "variant": "arctic_outpost",
+      "x": 60500,
+      "y": -86620,
+      "w": 320,
+      "h": 240,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_west_outpost_lamp",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 60140,
+      "y": -86520,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_tundra_gate_pad",
+      "type": "pad_asphalt",
+      "x": 85520,
+      "y": -65000,
+      "w": 620,
+      "h": 460,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_tundra_gate_outpost",
+      "type": "building",
+      "variant": "arctic_outpost",
+      "x": 85620,
+      "y": -65000,
+      "w": 280,
+      "h": 200,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_tundra_gate_lamp",
+      "type": "lamp",
+      "variant": "solar",
+      "x": 85360,
+      "y": -64820,
+      "w": 24,
+      "h": 24,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_glacier_pad",
+      "type": "pad_asphalt",
+      "x": 81500,
+      "y": -108540,
+      "w": 960,
+      "h": 540,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_glacier_outpost",
+      "type": "building",
+      "variant": "arctic_outpost",
+      "x": 81500,
+      "y": -108620,
+      "w": 320,
+      "h": 240,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_glacier_turb_1",
+      "type": "building",
+      "variant": "wind_turbine",
+      "x": 82280,
+      "y": -108700,
+      "w": 140,
+      "h": 140,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_glacier_turb_2",
+      "type": "building",
+      "variant": "wind_turbine",
+      "x": 80720,
+      "y": -108700,
+      "w": 140,
+      "h": 140,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_glacier_lamp_1",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 81120,
+      "y": -108450,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_glacier_lamp_2",
+      "type": "lamp",
+      "variant": "floodlight",
+      "x": 81880,
+      "y": -108450,
+      "w": 28,
+      "h": 28,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_east_ridge_turb",
+      "type": "building",
+      "variant": "wind_turbine",
+      "x": 103050,
+      "y": -83500,
+      "w": 140,
+      "h": 140,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_east_ridge_lamp",
+      "type": "lamp",
+      "variant": "solar",
+      "x": 103240,
+      "y": -83360,
+      "w": 24,
+      "h": 24,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_up_1",
+      "type": "sign",
+      "variant": "steep_uphill",
+      "x": 84680,
+      "y": -65450,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_curve_1",
+      "type": "sign",
+      "variant": "danger_curve",
+      "x": 74700,
+      "y": -70850,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_curve_2",
+      "type": "sign",
+      "variant": "danger_curve",
+      "x": 88300,
+      "y": -76850,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_curve_3",
+      "type": "sign",
+      "variant": "danger_curve",
+      "x": 72250,
+      "y": -81050,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_curve_4",
+      "type": "sign",
+      "variant": "danger_curve",
+      "x": 88050,
+      "y": -86450,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_up_2",
+      "type": "sign",
+      "variant": "steep_uphill",
+      "x": 81900,
+      "y": -99200,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_sign_down_1",
+      "type": "sign",
+      "variant": "steep_downhill",
+      "x": 86600,
+      "y": -95750,
+      "w": 36,
+      "h": 36,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_rock_1",
+      "type": "rock_outcrop",
+      "x": 82800,
+      "y": -71800,
+      "w": 180,
+      "h": 150,
+      "angle": 0.4
+    },
+    {
+      "id": "wo_north_rock_2",
+      "type": "rock_outcrop",
+      "x": 79400,
+      "y": -76800,
+      "w": 190,
+      "h": 160,
+      "angle": 1.1
+    },
+    {
+      "id": "wo_north_rock_3",
+      "type": "rock_outcrop",
+      "x": 80200,
+      "y": -82000,
+      "w": 200,
+      "h": 165,
+      "angle": 2
+    },
+    {
+      "id": "wo_north_rock_4",
+      "type": "rock_outcrop",
+      "x": 79800,
+      "y": -87400,
+      "w": 185,
+      "h": 155,
+      "angle": 0.7
+    },
+    {
+      "id": "wo_north_rock_5",
+      "type": "rock_outcrop",
+      "x": 81200,
+      "y": -92100,
+      "w": 210,
+      "h": 170,
+      "angle": 1.7
+    },
+    {
+      "id": "wo_north_rock_6",
+      "type": "rock_outcrop",
+      "x": 81200,
+      "y": -102200,
+      "w": 220,
+      "h": 175,
+      "angle": 0.9
+    },
+    {
+      "id": "wo_north_pine_1",
+      "type": "pine_tree",
+      "variant": "snow",
+      "x": 87400,
+      "y": -56000,
+      "w": 96,
+      "h": 96,
+      "angle": 0
+    },
+    {
+      "id": "wo_north_pine_2",
+      "type": "pine_tree",
+      "variant": "snow",
+      "x": 83400,
+      "y": -57200,
+      "w": 102,
+      "h": 102,
+      "angle": 0.5
+    },
+    {
+      "id": "wo_north_pine_3",
+      "type": "pine_tree",
+      "variant": "snow",
+      "x": 87600,
+      "y": -62800,
+      "w": 98,
+      "h": 98,
+      "angle": 1.2
+    },
+    {
+      "id": "wo_north_pine_4",
+      "type": "pine_tree",
+      "variant": "snow",
+      "x": 64500,
+      "y": -82600,
+      "w": 96,
+      "h": 96,
+      "angle": 0.3
+    },
+    {
+      "id": "wo_north_pine_5",
+      "type": "pine_tree",
+      "variant": "snow",
+      "x": 57200,
+      "y": -94800,
+      "w": 100,
+      "h": 100,
+      "angle": 1.8
+    },
+    {
+      "id": "wo_north_pine_6",
+      "type": "pine_tree",
+      "variant": "snow",
+      "x": 101200,
+      "y": -86200,
+      "w": 96,
+      "h": 96,
+      "angle": 0.9
+    },
+    {
+      "id": "wo_town_acacia_tl_n",
+      "type": "traffic_light",
+      "x": 184082,
+      "y": -51880,
+      "angle": 0,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "n",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_acacia_tl_s",
+      "type": "traffic_light",
+      "x": 183918,
+      "y": -52120,
+      "angle": 180,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "s",
+        "group": 0
+      }
+    },
+    {
+      "id": "wo_town_acacia_tl_e",
+      "type": "traffic_light",
+      "x": 183880,
+      "y": -51918,
+      "angle": 90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "e",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_acacia_tl_w",
+      "type": "traffic_light",
+      "x": 184120,
+      "y": -52082,
+      "angle": -90,
+      "w": 22,
+      "h": 22,
+      "params": {
+        "dir": "w",
+        "group": 1
+      }
+    },
+    {
+      "id": "wo_town_acacia_cw_n",
+      "type": "crosswalk",
+      "x": 184000,
+      "y": -52096,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_acacia_cw_s",
+      "type": "crosswalk",
+      "x": 184000,
+      "y": -51904,
+      "angle": 90,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_acacia_cw_w",
+      "type": "crosswalk",
+      "x": 183904,
+      "y": -52000,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_acacia_cw_e",
+      "type": "crosswalk",
+      "x": 184096,
+      "y": -52000,
+      "angle": 0,
+      "w": 36,
+      "h": 108
+    },
+    {
+      "id": "wo_town_acacia_b_nw",
+      "type": "building",
+      "x": 183740,
+      "y": -52230,
+      "angle": 0,
+      "w": 190,
+      "h": 140,
+      "variant": "convenience_store"
+    },
+    {
+      "id": "wo_town_acacia_b_ne",
+      "type": "building",
+      "x": 184260,
+      "y": -52230,
+      "angle": 0,
+      "w": 200,
+      "h": 145,
+      "variant": "restaurant"
+    },
+    {
+      "id": "wo_town_acacia_b_sw",
+      "type": "building",
+      "x": 183740,
+      "y": -51770,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "house_traditional"
+    },
+    {
+      "id": "wo_town_acacia_b_se",
+      "type": "building",
+      "x": 184260,
+      "y": -51770,
+      "angle": 0,
+      "w": 180,
+      "h": 130,
+      "variant": "gabled"
+    },
+    {
+      "id": "wo_town_acacia_b_w2",
+      "type": "building",
+      "x": 183440,
+      "y": -52210,
+      "angle": 0,
+      "w": 170,
+      "h": 120,
+      "variant": "house_townhouse"
+    },
+    {
+      "id": "wo_town_acacia_lamp_1",
+      "type": "lamp",
+      "x": 183600,
+      "y": -52090,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "solar"
+    },
+    {
+      "id": "wo_town_acacia_lamp_2",
+      "type": "lamp",
+      "x": 184420,
+      "y": -51910,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "solar"
+    },
+    {
+      "id": "wo_town_acacia_lamp_3",
+      "type": "lamp",
+      "x": 183910,
+      "y": -52500,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_acacia_lamp_4",
+      "type": "lamp",
+      "x": 184090,
+      "y": -51500,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "street"
+    },
+    {
+      "id": "wo_town_acacia_tree_1",
+      "type": "garden_tree",
+      "x": 183520,
+      "y": -51780,
+      "angle": 0,
+      "w": 120,
+      "h": 120,
+      "variant": "oasis_palms"
+    },
+    {
+      "id": "wo_town_acacia_tree_2",
+      "type": "garden_tree",
+      "x": 184560,
+      "y": -52220,
+      "angle": 0,
+      "w": 120,
+      "h": 120,
+      "variant": "oak"
+    },
+    {
+      "id": "wo_town_acacia_pad",
+      "type": "pad_asphalt",
+      "x": 184260,
+      "y": -52340,
+      "angle": 0,
+      "w": 300,
+      "h": 380
+    },
+    {
+      "id": "wo_town_acacia_dock",
+      "type": "dock",
+      "x": 184260,
+      "y": -52340,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Vila da Acácia — Baía Urbana"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_yard",
+      "type": "pad_asphalt",
+      "x": 174000,
+      "y": -67920,
+      "angle": 0,
+      "w": 2040,
+      "h": 1360
+    },
+    {
+      "id": "wo_savana_rancho_sign",
+      "type": "hub_sign",
+      "x": 174000,
+      "y": -67795,
+      "angle": 0,
+      "w": 68,
+      "h": 68,
+      "params": {
+        "hubId": "savana_rancho",
+        "name": "Rancho Pecuário da Savana",
+        "badge": "SAV",
+        "color": "#f59e0b",
+        "regionRadius": 4400
+      }
+    },
+    {
+      "id": "wo_savana_rancho_hq",
+      "type": "building",
+      "x": 174000,
+      "y": -68000,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_savana_rancho",
+      "params": {
+        "hubId": "savana_rancho"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_garage",
+      "type": "building",
+      "x": 174480,
+      "y": -68140,
+      "angle": 0,
+      "w": 320,
+      "h": 200,
+      "variant": "garage"
+    },
+    {
+      "id": "wo_savana_rancho_pump_1",
+      "type": "gas_pump",
+      "x": 173360,
+      "y": -68020,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_savana_rancho_pump_2",
+      "type": "gas_pump",
+      "x": 173470,
+      "y": -68020,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_savana_rancho_fuel_kiosk",
+      "type": "building",
+      "x": 173415,
+      "y": -68180,
+      "angle": 0,
+      "w": 128,
+      "h": 84,
+      "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_savana_rancho_dock_1",
+      "type": "dock",
+      "x": 173872,
+      "y": -68360,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Rancho Savana — Cais Boiadeiro 1"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_dock_2",
+      "type": "dock",
+      "x": 174000,
+      "y": -68360,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Rancho Savana — Cais Boiadeiro 2"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_dock_3",
+      "type": "dock",
+      "x": 174128,
+      "y": -68360,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Rancho Savana — Cais Forragem"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_pad_1",
+      "type": "parking_pad",
+      "x": 173560,
+      "y": -67440,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_savana_rancho_tr_1",
+      "type": "trailer",
+      "x": 173560,
+      "y": -67440,
+      "angle": 180,
+      "w": 46,
+      "h": 235,
+      "params": {
+        "trailer": "livestock_cattle"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_pad_2",
+      "type": "parking_pad",
+      "x": 173740,
+      "y": -67440,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_savana_rancho_tr_2",
+      "type": "trailer",
+      "x": 173740,
+      "y": -67440,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "livestock_equine"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_pad_3",
+      "type": "parking_pad",
+      "x": 173920,
+      "y": -67440,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_savana_rancho_tr_3",
+      "type": "trailer",
+      "x": 173920,
+      "y": -67440,
+      "angle": 180,
+      "w": 46,
+      "h": 230,
+      "params": {
+        "trailer": "silo_bulk"
+      }
+    },
+    {
+      "id": "wo_savana_rancho_pasture_1",
+      "type": "building",
+      "x": 174640,
+      "y": -67460,
+      "angle": 0,
+      "w": 420,
+      "h": 210,
+      "variant": "farm_pasture"
+    },
+    {
+      "id": "wo_savana_rancho_silo_1",
+      "type": "silo",
+      "x": 173440,
+      "y": -68400,
+      "angle": 0,
+      "w": 128,
+      "h": 128
+    },
+    {
+      "id": "wo_savana_rancho_wall_n1",
+      "type": "wall",
+      "x": 173350,
+      "y": -68580,
+      "angle": 0,
+      "w": 420,
+      "h": 18,
+      "variant": "wood_fence"
+    },
+    {
+      "id": "wo_savana_rancho_wall_n2",
+      "type": "wall",
+      "x": 174650,
+      "y": -68580,
+      "angle": 0,
+      "w": 420,
+      "h": 18,
+      "variant": "wood_fence"
+    },
+    {
+      "id": "wo_savana_rancho_lamp_1",
+      "type": "lamp",
+      "x": 173160,
+      "y": -68520,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_savana_rancho_lamp_2",
+      "type": "lamp",
+      "x": 174840,
+      "y": -68520,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_savana_rancho_lamp_3",
+      "type": "lamp",
+      "x": 173160,
+      "y": -67320,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "solar"
+    },
+    {
+      "id": "wo_savana_rancho_lamp_4",
+      "type": "lamp",
+      "x": 174840,
+      "y": -67320,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "solar"
+    },
+    {
+      "id": "wo_savana_reserva_yard",
+      "type": "pad_asphalt",
+      "x": 212000,
+      "y": -91920,
+      "angle": 0,
+      "w": 2040,
+      "h": 1360
+    },
+    {
+      "id": "wo_savana_reserva_sign",
+      "type": "hub_sign",
+      "x": 212000,
+      "y": -91795,
+      "angle": 0,
+      "w": 68,
+      "h": 68,
+      "params": {
+        "hubId": "savana_reserva",
+        "name": "Entreposto Savana Norte / Reserva",
+        "badge": "RESV",
+        "color": "#84cc16",
+        "regionRadius": 4400
+      }
+    },
+    {
+      "id": "wo_savana_reserva_hq",
+      "type": "building",
+      "x": 212000,
+      "y": -92000,
+      "angle": 0,
+      "w": 350,
+      "h": 230,
+      "variant": "hub_hq_savana_reserva",
+      "params": {
+        "hubId": "savana_reserva"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_garage",
+      "type": "building",
+      "x": 212480,
+      "y": -92140,
+      "angle": 0,
+      "w": 320,
+      "h": 200,
+      "variant": "garage"
+    },
+    {
+      "id": "wo_savana_reserva_pump_1",
+      "type": "gas_pump",
+      "x": 211360,
+      "y": -92020,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_savana_reserva_pump_2",
+      "type": "gas_pump",
+      "x": 211470,
+      "y": -92020,
+      "angle": 0,
+      "w": 48,
+      "h": 116
+    },
+    {
+      "id": "wo_savana_reserva_fuel_kiosk",
+      "type": "building",
+      "x": 211415,
+      "y": -92180,
+      "angle": 0,
+      "w": 128,
+      "h": 84,
+      "variant": "fuel_kiosk"
+    },
+    {
+      "id": "wo_savana_reserva_dock_1",
+      "type": "dock",
+      "x": 211872,
+      "y": -92360,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Reserva Savana — Cais Fauna 1"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_dock_2",
+      "type": "dock",
+      "x": 212000,
+      "y": -92360,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Reserva Savana — Cais Equestre 2"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_dock_3",
+      "type": "dock",
+      "x": 212128,
+      "y": -92360,
+      "angle": 0,
+      "w": 112,
+      "h": 300,
+      "variant": "port",
+      "params": {
+        "label": "Reserva Savana — Cais Apoio 3"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_pad_1",
+      "type": "parking_pad",
+      "x": 211560,
+      "y": -91440,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_savana_reserva_tr_1",
+      "type": "trailer",
+      "x": 211560,
+      "y": -91440,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "livestock_equine"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_pad_2",
+      "type": "parking_pad",
+      "x": 211740,
+      "y": -91440,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_savana_reserva_tr_2",
+      "type": "trailer",
+      "x": 211740,
+      "y": -91440,
+      "angle": 180,
+      "w": 46,
+      "h": 235,
+      "params": {
+        "trailer": "livestock_cattle"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_pad_3",
+      "type": "parking_pad",
+      "x": 211920,
+      "y": -91440,
+      "angle": 180,
+      "w": 140,
+      "h": 320,
+      "variant": "concrete"
+    },
+    {
+      "id": "wo_savana_reserva_tr_3",
+      "type": "trailer",
+      "x": 211920,
+      "y": -91440,
+      "angle": 180,
+      "w": 46,
+      "h": 220,
+      "params": {
+        "trailer": "reefer"
+      }
+    },
+    {
+      "id": "wo_savana_reserva_wh_1",
+      "type": "building",
+      "x": 212680,
+      "y": -91460,
+      "angle": 0,
+      "w": 280,
+      "h": 170,
+      "variant": "warehouse"
+    },
+    {
+      "id": "wo_savana_reserva_wall_n1",
+      "type": "wall",
+      "x": 211350,
+      "y": -92580,
+      "angle": 0,
+      "w": 420,
+      "h": 24,
+      "variant": "stone"
+    },
+    {
+      "id": "wo_savana_reserva_wall_n2",
+      "type": "wall",
+      "x": 212650,
+      "y": -92580,
+      "angle": 0,
+      "w": 420,
+      "h": 24,
+      "variant": "stone"
+    },
+    {
+      "id": "wo_savana_reserva_lamp_1",
+      "type": "lamp",
+      "x": 211160,
+      "y": -92520,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_savana_reserva_lamp_2",
+      "type": "lamp",
+      "x": 212840,
+      "y": -92520,
+      "angle": 0,
+      "w": 28,
+      "h": 28,
+      "variant": "floodlight"
+    },
+    {
+      "id": "wo_savana_reserva_lamp_3",
+      "type": "lamp",
+      "x": 211160,
+      "y": -91320,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "solar"
+    },
+    {
+      "id": "wo_savana_reserva_lamp_4",
+      "type": "lamp",
+      "x": 212840,
+      "y": -91320,
+      "angle": 0,
+      "w": 20,
+      "h": 20,
+      "variant": "solar"
+    },
+    {
+      "id": "wo_savana_lagoa_palm_1",
+      "type": "garden_tree",
+      "x": 194900,
+      "y": -79800,
+      "angle": 0,
+      "w": 140,
+      "h": 140,
+      "variant": "oasis_palms"
+    },
+    {
+      "id": "wo_savana_lagoa_palm_2",
+      "type": "garden_tree",
+      "x": 196150,
+      "y": -80100,
+      "angle": 0,
+      "w": 140,
+      "h": 140,
+      "variant": "oasis_palms"
+    },
+    {
+      "id": "wo_savana_lagoa_pasture",
+      "type": "building",
+      "x": 195500,
+      "y": -79200,
+      "angle": 0,
+      "w": 380,
+      "h": 190,
+      "variant": "farm_pasture"
+    },
+    {
+      "id": "wo_savana_lagoa_rock_1",
+      "type": "rock_outcrop",
+      "x": 194300,
+      "y": -79600,
+      "angle": 0.4,
+      "w": 110,
+      "h": 96
+    },
+    {
+      "id": "wo_savana_lagoa_rock_2",
+      "type": "rock_outcrop",
+      "x": 196800,
+      "y": -81000,
+      "angle": -0.3,
+      "w": 110,
+      "h": 96
     }
   ]
 }

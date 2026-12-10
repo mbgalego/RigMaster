@@ -1362,9 +1362,11 @@ export default function App() {
                         { id: 'reefer', name: 'Frigorífico 13.6m', badge: 'C', req: 'C' },
                         { id: 'container', name: 'Porta-Contentores ISO 40ft', badge: 'C', req: 'C' },
                         { id: 'tanker_milk', name: 'Cisterna Leite / Alimentar', badge: 'C', req: 'C' },
+                        { id: 'livestock_equine', name: 'Transporte Equestre & Fauna', badge: 'C', req: 'C' },
                         { id: 'long_cargo', name: 'Pá Eólica 62m', badge: 'C+E', req: 'CE' },
                         { id: 'flatbed_heavy', name: 'Prancha Pesada / Escavadora', badge: 'C+E', req: 'CE' },
                         { id: 'timber', name: 'Florestal / Toros de Madeira', badge: 'C+E', req: 'CE' },
+                        { id: 'livestock_cattle', name: 'Boiadeiro 2 Pisos Bovino', badge: 'C+E', req: 'CE' },
                         { id: 'tanker_fuel', name: 'Cisterna Petróleo / Combustível', badge: 'C+E', req: 'CE' },
                         { id: 'tanker_crude', name: 'Cisterna Crude Pesado', badge: 'C+E', req: 'CE' },
                         { id: 'flatbed_pipes', name: 'Prancha Condutas Petrolíferas', badge: 'C+E', req: 'CE' },
@@ -3020,6 +3022,8 @@ export default function App() {
                             ['X · ADR', 'tanker_hazmat'],
                             ['X · Quím.', 'tanker_chemical'],
                             ['X · Cont.ADR', 'container_hazmat'],
+                            ['C · Equino', 'livestock_equine'],
+                            ['CE · Boiad.', 'livestock_cattle'],
                           ] as Array<[string, string]>).map(([lbl, val]) => (
                             <button
                               key={val}

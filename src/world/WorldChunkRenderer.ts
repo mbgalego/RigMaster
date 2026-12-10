@@ -485,6 +485,8 @@ export class WorldChunkRenderer {
           else if (region === 16) tag = 18;
           else if (region === 17) tag = 19;
           else if (region === 18) tag = 20;
+          else if (region === 19) tag = 21;
+          else if (region === 20) tag = 22;
         }
 
         tags[gy * gridN + gx] = tag;
@@ -591,6 +593,22 @@ export class WorldChunkRenderer {
       }
       if ((presentMask & (1 << 20)) !== 0 && this.alpineRockTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.alpineRockTilePattern, 0.46, 20);
+      }
+      if ((presentMask & (1 << 21)) !== 0) {
+        if (this.grassTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.34, 21);
+        }
+        if (this.desertDunesTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.36, 21);
+        }
+      }
+      if ((presentMask & (1 << 22)) !== 0) {
+        if (this.forestTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.32, 22);
+        }
+        if (this.alpineRockTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.alpineRockTilePattern, 0.24, 22);
+        }
       }
     }
 
@@ -721,8 +739,8 @@ export class WorldChunkRenderer {
           continue;
         }
 
-        if (painted === null && (region === 8 || region === 18)) {
-          const rockChance = region === 18 ? 0.055 : 0.14;
+        if (painted === null && (region === 8 || region === 18 || (region === 20 && this.biomeSystem.elevationAt(wx, wy) >= 120))) {
+          const rockChance = region === 18 ? 0.055 : region === 20 ? 0.065 : 0.14;
           if (rand(ix, iy, 11) > rockChance) continue;
           const r = 4 + rand(ix, iy, 13) * 5;
           const worldPad = r * 1.45 * pxToWorld;
@@ -764,17 +782,21 @@ export class WorldChunkRenderer {
             ? 0.30
             : region === 17
               ? 0.22
-              : region === 11
-                ? 0.22
-                : region === 10
-                  ? 0.30
-                  : region === 13
-                    ? 0.04
-                    : region === 7
-                      ? 0.38
-                      : region === 1
-                        ? 0.5
-                        : 0.03;
+              : region === 20
+                ? 0.14
+                : region === 19
+                  ? 0.08
+                  : region === 11
+                    ? 0.22
+                    : region === 10
+                      ? 0.30
+                      : region === 13
+                        ? 0.04
+                        : region === 7
+                          ? 0.38
+                          : region === 1
+                            ? 0.5
+                            : 0.03;
         if (rand(ix, iy, 11) > chance) continue;
 
         if (painted === null && region === 7 && wx > -2720 && wx < -1960 && wy > -920 && wy < -200) continue;

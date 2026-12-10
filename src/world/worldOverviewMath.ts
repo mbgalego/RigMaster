@@ -53,6 +53,8 @@ export const REGION_OVERVIEW_RGB: ReadonlyArray<readonly [number, number, number
   [58, 122, 56], // 16 desert oasis
   [52, 68, 33], // 17 mato scrubland
   [134, 125, 110], // 18 open-pit limestone quarry
+  [182, 144, 68], // 19 golden savanna plains
+  [124, 108, 56], // 20 savanna kopje & acacia scrub
 ];
 
 export function getOverviewDimensions(): {
@@ -178,7 +180,7 @@ export function renderTerrainOverviewRgbaInto(
         r = rgb[0];
         g = rgb[1];
         b = rgb[2];
-        if ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18) {
+        if ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18 || region === 19 || region === 20) {
           shadeMask[pixIdx] = 1;
         }
       }
@@ -288,7 +290,15 @@ export function renderMinimapBaseAndMaskRgba(biomeSystem: WorldBiomeSystem): {
       } else {
         const alt = biomeSystem.elevationAt(wx, wy, m);
         const region = biomeSystem.regionAt(wx, wy, m, alt);
-        if (region === 18) {
+        if (region === 20) {
+          r = 124;
+          g = 108;
+          b = 56; // #7c6c38 savanna scrub & kopje
+        } else if (region === 19) {
+          r = 182;
+          g = 144;
+          b = 68; // #b69044 golden savanna plains
+        } else if (region === 18) {
           r = 140;
           g = 130;
           b = 114; // #8c8272
@@ -455,11 +465,19 @@ export function renderOverviewAndMinimapRgba(biomeSystem: WorldBiomeSystem): {
         ovR = rgb[0];
         ovG = rgb[1];
         ovB = rgb[2];
-        if ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18) {
+        if ((region >= 7 && region !== 12 && region !== 16) || region === 17 || region === 18 || region === 19 || region === 20) {
           shadeMask[pixIdx] = 1;
         }
 
-        if (region === 18) {
+        if (region === 20) {
+          mmR = 124;
+          mmG = 108;
+          mmB = 56;
+        } else if (region === 19) {
+          mmR = 182;
+          mmG = 144;
+          mmB = 68;
+        } else if (region === 18) {
           mmR = 140;
           mmG = 130;
           mmB = 114;
