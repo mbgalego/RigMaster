@@ -16,6 +16,7 @@ export type TrafficVehicleKind =
   | 'car_sedan'
   | 'van_delivery'
   | 'truck_rigid'
+  | 'tractor_semi'
   | 'police'
   | 'ambulance'
   | 'fire_truck';
@@ -92,6 +93,20 @@ export const TRAFFIC_VEHICLE_SPECS: Record<TrafficVehicleKind, TrafficVehicleSpe
     heavy: true,
     emergencyCapable: false,
   },
+  tractor_semi: {
+    kind: 'tractor_semi',
+    spriteKey: 'traffic_tractor_cabover',
+    width: 36,
+    length: 80,
+    cruiseSpeed: 98,
+    emergencySpeed: 98,
+    accel: 46,
+    emergencyAccel: 46,
+    decel: 138,
+    hornKind: 'truck',
+    heavy: true,
+    emergencyCapable: false,
+  },
   police: {
     kind: 'police',
     spriteKey: 'traffic_car_sedan',
@@ -136,6 +151,189 @@ export const TRAFFIC_VEHICLE_SPECS: Record<TrafficVehicleKind, TrafficVehicleSpe
   },
 };
 
+export type AiSemiTractorVariant = 'cabover' | 'highway' | 'heavy';
+
+export type AiSemiTrailerVariant =
+  | 'standard'
+  | 'reefer'
+  | 'container'
+  | 'tanker_milk'
+  | 'tanker_fuel'
+  | 'tanker_hazmat'
+  | 'timber'
+  | 'flatbed_heavy'
+  | 'fragile_glass'
+  | 'long_cargo';
+
+export interface AiSemiTractorSpec {
+  variant: AiSemiTractorVariant;
+  spriteKey: string;
+  width: number;
+  length: number;
+  /** Distance aft of tractor center where the fifth-wheel kingpin sits. */
+  hitchOffsetY: number;
+  cruiseSpeed: number;
+  accel: number;
+  decel: number;
+}
+
+export interface AiSemiTrailerSpec {
+  variant: AiSemiTrailerVariant;
+  spriteKey: string;
+  width: number;
+  length: number;
+  /** Distance forward of trailer center where the kingpin engages the tractor fifth wheel. */
+  kingpinDist: number;
+  /** Distance aft of trailer center where the rear axle tandem pivots. */
+  rearAxleY: number;
+  /** True for compact/standard semi-trailers allowed on urban & narrow regional streets. */
+  allowsNarrowUrban: boolean;
+}
+
+export const AI_SEMI_TRACTOR_SPECS: Record<AiSemiTractorVariant, AiSemiTractorSpec> = {
+  cabover: {
+    variant: 'cabover',
+    spriteKey: 'traffic_tractor_cabover',
+    width: 36,
+    length: 72,
+    hitchOffsetY: 20,
+    cruiseSpeed: 98,
+    accel: 48,
+    decel: 142,
+  },
+  highway: {
+    variant: 'highway',
+    spriteKey: 'traffic_tractor_highway',
+    width: 36,
+    length: 84,
+    hitchOffsetY: 23,
+    cruiseSpeed: 104,
+    accel: 46,
+    decel: 138,
+  },
+  heavy: {
+    variant: 'heavy',
+    spriteKey: 'traffic_tractor_heavy',
+    width: 38,
+    length: 88,
+    hitchOffsetY: 25,
+    cruiseSpeed: 94,
+    accel: 42,
+    decel: 132,
+  },
+};
+
+export const AI_SEMI_TRAILER_SPECS: Record<AiSemiTrailerVariant, AiSemiTrailerSpec> = {
+  standard: {
+    variant: 'standard',
+    spriteKey: 'trailer_standard',
+    width: 40,
+    length: 185,
+    kingpinDist: 78.5,
+    rearAxleY: 51.8,
+    allowsNarrowUrban: true,
+  },
+  reefer: {
+    variant: 'reefer',
+    spriteKey: 'trailer_reefer',
+    width: 40,
+    length: 185,
+    kingpinDist: 78.5,
+    rearAxleY: 51.8,
+    allowsNarrowUrban: true,
+  },
+  container: {
+    variant: 'container',
+    spriteKey: 'trailer_container',
+    width: 40,
+    length: 185,
+    kingpinDist: 78.5,
+    rearAxleY: 51.8,
+    allowsNarrowUrban: true,
+  },
+  tanker_milk: {
+    variant: 'tanker_milk',
+    spriteKey: 'trailer_tanker_milk',
+    width: 40,
+    length: 185,
+    kingpinDist: 78.5,
+    rearAxleY: 51.8,
+    allowsNarrowUrban: true,
+  },
+  tanker_fuel: {
+    variant: 'tanker_fuel',
+    spriteKey: 'trailer_tanker_fuel',
+    width: 40,
+    length: 196,
+    kingpinDist: 84,
+    rearAxleY: 54.9,
+    allowsNarrowUrban: true,
+  },
+  tanker_hazmat: {
+    variant: 'tanker_hazmat',
+    spriteKey: 'trailer_tanker_hazmat',
+    width: 40,
+    length: 188,
+    kingpinDist: 80,
+    rearAxleY: 52.6,
+    allowsNarrowUrban: true,
+  },
+  timber: {
+    variant: 'timber',
+    spriteKey: 'trailer_timber',
+    width: 40,
+    length: 198,
+    kingpinDist: 85,
+    rearAxleY: 55.4,
+    allowsNarrowUrban: true,
+  },
+  fragile_glass: {
+    variant: 'fragile_glass',
+    spriteKey: 'trailer_fragile_glass',
+    width: 40,
+    length: 185,
+    kingpinDist: 78.5,
+    rearAxleY: 51.8,
+    allowsNarrowUrban: true,
+  },
+  flatbed_heavy: {
+    variant: 'flatbed_heavy',
+    spriteKey: 'trailer_flatbed_heavy',
+    width: 42,
+    length: 205,
+    kingpinDist: 88,
+    rearAxleY: 57.4,
+    allowsNarrowUrban: false,
+  },
+  long_cargo: {
+    variant: 'long_cargo',
+    spriteKey: 'trailer_long_cargo',
+    width: 40,
+    length: 215,
+    kingpinDist: 91,
+    rearAxleY: 60.2,
+    allowsNarrowUrban: false,
+  },
+};
+
+export const AI_TRACTOR_TINTS: readonly number[] = [
+  0xf8fafc, // fleet pearl white
+  0xcbd5e1, // silver metallic
+  0x334155, // charcoal slate
+  0x1d4ed8, // cobalt fleet blue
+  0x1e3a8a, // deep navy
+  0x991b1b, // burgundy red
+  0x166534, // forest logistics green
+  0xb45309, // ochre bronze
+];
+
+export const AI_TRAILER_TINTS: readonly number[] = [
+  0xffffff, // preserve native trailer artwork colors
+  0xffffff,
+  0xf8fafc,
+  0xe2e8f0,
+];
+
 export const CIVILIAN_CAR_TINTS: readonly number[] = [
   0xe2e8f0, // pearl silver
   0x94a3b8, // slate grey
@@ -168,6 +366,75 @@ export const RIGID_TRUCK_TINTS: readonly number[] = [
   0xfde68a, // amber logistics
   0xd1fae5, // fresh produce green
 ];
+
+export interface FifthWheelStepInput {
+  tractorX: number;
+  tractorY: number;
+  tractorAngle: number;
+  hitchOffsetY: number;
+  prevTrailerX: number;
+  prevTrailerY: number;
+  prevTrailerAngle: number;
+  kingpinDist: number;
+  rearAxleY: number;
+  maxArticulationRad?: number;
+}
+
+export interface FifthWheelStepResult {
+  x: number;
+  y: number;
+  angle: number;
+  hitchX: number;
+  hitchY: number;
+  articulationRad: number;
+}
+
+/**
+ * Exact non-holonomic fifth-wheel tractrix kinematics:
+ * resolves the trailer heading along the line from its previous rear-axle tandem
+ * to the tractor's updated hitch point, clamps articulation against jackknifing,
+ * and seats the trailer kingpin cleanly onto the tractor fifth-wheel plate.
+ */
+export function stepFifthWheelTrailer(input: FifthWheelStepInput): FifthWheelStepResult {
+  const {
+    tractorX,
+    tractorY,
+    tractorAngle,
+    hitchOffsetY,
+    prevTrailerX,
+    prevTrailerY,
+    prevTrailerAngle,
+    kingpinDist,
+    rearAxleY,
+  } = input;
+  const maxArtRad = input.maxArticulationRad ?? 1.22; // ~70 deg limit
+
+  const hitchX = tractorX - Math.sin(tractorAngle) * hitchOffsetY;
+  const hitchY = tractorY + Math.cos(tractorAngle) * hitchOffsetY;
+
+  const axleX = prevTrailerX - Math.sin(prevTrailerAngle) * rearAxleY;
+  const axleY = prevTrailerY + Math.cos(prevTrailerAngle) * rearAxleY;
+
+  const dx = hitchX - axleX;
+  const dy = hitchY - axleY;
+  const rawAngle =
+    dx * dx + dy * dy > 1e-4 ? tangentToVehicleAngle(dx, dy) : normalizeAngle(prevTrailerAngle);
+
+  const clampedArt = clamp(angleDiff(rawAngle, tractorAngle), -maxArtRad, maxArtRad);
+  const angle = normalizeAngle(tractorAngle + clampedArt);
+
+  const x = hitchX - Math.sin(angle) * kingpinDist;
+  const y = hitchY + Math.cos(angle) * kingpinDist;
+
+  return {
+    x,
+    y,
+    angle,
+    hitchX,
+    hitchY,
+    articulationRad: clampedArt,
+  };
+}
 
 export interface TrafficWorldObjectLike {
   id: string;
@@ -298,6 +565,7 @@ export interface TrafficLane {
   dir: 1 | -1;
   layer: 0 | 1;
   oneWay: boolean;
+  lanesPerDir?: number;
   surface: RoadSurface;
   speedLimitPxS: number;
   points: LanePoint[];
@@ -441,6 +709,8 @@ export interface WideTurnYieldDecision {
   shoulderOffsetPx: number;
   /** 0..1 urgency for braking response. */
   urgency: number;
+  /** True when the player rig is trailing behind this AI vehicle in the same direction (never brake). */
+  playerFollowingBehind?: boolean;
 }
 
 // ----------------------------------------------------------------------------
@@ -986,6 +1256,7 @@ export function buildTrafficLaneGraph(
           dir,
           layer,
           oneWay: !!road.oneWay,
+          lanesPerDir,
           surface: road.surface,
           speedLimitPxS: laneSpeed,
           points: lanePts,
@@ -2927,6 +3198,265 @@ export function buildPlayerWideTurnEnvelope(
   };
 }
 
+export interface AiArticulatedEnvelopeInput {
+  x: number;
+  y: number;
+  angle: number;
+  vx: number;
+  vy: number;
+  speed: number;
+  width: number;
+  length: number;
+  layer: 0 | 1;
+  isTurningArc: boolean;
+  turnDirection: TurnDirection;
+  trailer: {
+    x: number;
+    y: number;
+    angle: number;
+    width: number;
+    length: number;
+  };
+}
+
+/**
+ * Builds a swept-path wide-turn envelope for an AI articulated semi-truck when swinging
+ * wide on a turn or articulating on a narrow corner, so nearby AI cars yield and edge right.
+ */
+export function buildAiArticulatedWideTurnEnvelope(
+  rig: AiArticulatedEnvelopeInput,
+): WideTurnEnvelope {
+  const artRad = Math.abs(angleDiff(rig.angle, rig.trailer.angle));
+  const isWideTurning =
+    rig.speed > 5 &&
+    ((rig.isTurningArc && rig.turnDirection !== 'straight') || artRad > 0.16);
+
+  if (!isWideTurning) {
+    return {
+      active: false,
+      isWideTurning: false,
+      layer: rig.layer,
+      tractorX: rig.x,
+      tractorY: rig.y,
+      tractorAngle: rig.angle,
+      discs: [],
+      minX: rig.x,
+      minY: rig.y,
+      maxX: rig.x,
+      maxY: rig.y,
+    };
+  }
+
+  const discs: SweptDisc[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const pushDisc = (x: number, y: number, radius: number, swingWeight: number) => {
+    discs.push({ x, y, radius, swingWeight });
+    if (x - radius < minX) minX = x - radius;
+    if (y - radius < minY) minY = y - radius;
+    if (x + radius > maxX) maxX = x + radius;
+    if (y + radius > maxY) maxY = y + radius;
+  };
+
+  const swingWeight = clamp(artRad / 0.55 + (rig.isTurningArc ? 0.42 : 0), 0.3, 1);
+  const addSeg = (sx: number, sy: number, sAng: number, sw: number, sl: number, pad: number) => {
+    const fwd = vehicleForward(sAng);
+    const halfL = sl * 0.5;
+    const r = sw * 0.56 + pad;
+    const steps = sl > 95 ? 3 : 2;
+    for (let i = 0; i < steps; i++) {
+      const frac = -0.68 + (1.36 * i) / (steps - 1);
+      pushDisc(sx + fwd.x * halfL * frac, sy + fwd.y * halfL * frac, r, swingWeight);
+    }
+  };
+
+  addSeg(rig.x, rig.y, rig.angle, rig.width, rig.length, 10);
+  addSeg(rig.trailer.x, rig.trailer.y, rig.trailer.angle, rig.trailer.width, rig.trailer.length, 12);
+
+  // Project tractor nose forward along its active turn heading
+  const fwd = vehicleForward(rig.angle);
+  const right = vehicleRight(rig.angle);
+  const turnSign = rig.turnDirection === 'right' ? 1 : rig.turnDirection === 'left' ? -1 : 0;
+  const projDist = clamp(rig.speed * 1.15, 45, 115);
+  for (let i = 1; i <= 3; i++) {
+    const frac = i / 3;
+    const latSwing = turnSign * 14 * frac;
+    pushDisc(
+      rig.x + fwd.x * projDist * frac + right.x * latSwing,
+      rig.y + fwd.y * projDist * frac + right.y * latSwing,
+      rig.width * 0.65 + 14 * frac,
+      clamp(swingWeight * (0.7 + 0.3 * frac), 0.3, 1),
+    );
+  }
+
+  return {
+    active: true,
+    isWideTurning: true,
+    layer: rig.layer,
+    tractorX: rig.x,
+    tractorY: rig.y,
+    tractorAngle: rig.angle,
+    discs,
+    minX,
+    minY,
+    maxX,
+    maxY,
+  };
+}
+
+export interface ArticulatedTurnClearanceObstacle {
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  length: number;
+  speed: number;
+}
+
+export interface ArticulatedTurnClearanceInput {
+  tractorX: number;
+  tractorY: number;
+  approachAngle: number;
+  conn: LaneConnection;
+  fromLane: TrafficLane;
+  toLane: TrafficLane;
+  waitTimerSec: number;
+  obstacles: ReadonlyArray<ArticulatedTurnClearanceObstacle>;
+}
+
+export interface ArticulatedTurnClearanceDecision {
+  shouldWait: boolean;
+  needsWideSwing: boolean;
+}
+
+/**
+ * Evaluates whether an articulated AI semi-truck can safely swing wide into a narrow
+ * intersection corner without colliding with opposing traffic already occupying the swing lane.
+ */
+export function evaluateArticulatedTurnClearance(
+  input: ArticulatedTurnClearanceInput,
+): ArticulatedTurnClearanceDecision {
+  const { tractorX, tractorY, approachAngle, conn, fromLane, toLane, waitTimerSec, obstacles } = input;
+  if (conn.turn === 'straight' || fromLane.roundabout || toLane.roundabout) {
+    return { shouldWait: false, needsWideSwing: false };
+  }
+
+  const fromPose = sampleLaneAtS(fromLane, conn.fromS);
+  const toPose = sampleLaneAtS(toLane, conn.toS);
+  const minW = Math.min(fromPose.w, toPose.w);
+  const needsWideSwing = minW < 146;
+
+  if (!needsWideSwing || waitTimerSec > 5.5) {
+    return { shouldWait: false, needsWideSwing };
+  }
+
+  const fwd = vehicleForward(approachAngle);
+  const right = vehicleRight(approachAngle);
+
+  for (const obs of obstacles) {
+    const rx = obs.x - tractorX;
+    const ry = obs.y - tractorY;
+    const along = rx * fwd.x + ry * fwd.y;
+    const lat = rx * right.x + ry * right.y;
+    if (along < -25 || along > 220) continue;
+
+    const obsFwd = vehicleForward(obs.angle);
+    const headingDot = fwd.x * obsFwd.x + fwd.y * obsFwd.y;
+
+    // Oncoming vehicle in the opposing lane or corner pocket we need to borrow
+    if (headingDot < -0.4 && Math.abs(lat) < Math.max(82, minW * 0.65)) {
+      return { shouldWait: true, needsWideSwing: true };
+    }
+    // Cross-traffic vehicle stopped right inside the target destination throat on a narrow street
+    const destDx = obs.x - toPose.x;
+    const destDy = obs.y - toPose.y;
+    if (destDx * destDx + destDy * destDy < 72 * 72 && obs.speed < 20) {
+      return { shouldWait: true, needsWideSwing: true };
+    }
+  }
+
+  return { shouldWait: false, needsWideSwing };
+}
+
+/**
+ * Generates an expanded Bezier cornering arc for articulated AI semi-trucks on narrow corners:
+ * - Right turns swing wider outward (borrowing opposing margin when clear) so the trailer
+ *   rear axles clear the inside curb cleanly without clipping corners/poles.
+ * - Left turns push deeper into the intersection before rotating so the trailer doesn't cut inside.
+ */
+export function buildArticulatedWideTurnConnection(
+  conn: LaneConnection,
+  fromLane: TrafficLane,
+  toLane: TrafficLane,
+  trailerLength: number,
+): LaneConnection {
+  if (conn.turn === 'straight' || fromLane.roundabout || toLane.roundabout) {
+    return conn;
+  }
+
+  const pFromBase = sampleLaneAtS(fromLane, conn.fromS);
+  const pToBase = sampleLaneAtS(toLane, conn.toS);
+  const minW = Math.min(pFromBase.w, pToBase.w);
+  const headingDot = pFromBase.tx * pToBase.tx + pFromBase.ty * pToBase.ty;
+
+  if (minW >= 152 && headingDot > 0.45) {
+    return conn;
+  }
+
+  const lenFactor = clamp(trailerLength / 185, 0.9, 1.2);
+  const widthDeficit = clamp((152 - minW) / 52, 0.15, 1.0);
+  const fromRightX = -pFromBase.ty;
+  const fromRightY = pFromBase.tx;
+
+  // Enter destination slightly deeper so the 185px trailer straightens behind the tractor cleanly
+  const extraToS = clamp(18 * widthDeficit * lenFactor, 8, 28);
+  const adjustedToS = Math.min(toLane.totalLength - 14, conn.toS + extraToS);
+  const pTo = sampleLaneAtS(toLane, adjustedToS);
+
+  const midBase = conn.arc[Math.floor(conn.arc.length * 0.5)] ?? {
+    x: (pFromBase.x + pTo.x) * 0.5,
+    y: (pFromBase.y + pTo.y) * 0.5,
+  };
+
+  // Recover the original quadratic Bezier control point from B(0.5) = 0.25*P0 + 0.5*C + 0.25*P2
+  let pivotX = 2 * midBase.x - 0.5 * (pFromBase.x + pToBase.x);
+  let pivotY = 2 * midBase.y - 0.5 * (pFromBase.y + pToBase.y);
+
+  if (conn.turn === 'right') {
+    // Swing slightly left/forward at the corner apex to pull trailer axles around the tight right curb
+    const swingLeft = clamp(24 * widthDeficit * lenFactor, 8, 28);
+    const swingFwd = clamp(16 * widthDeficit * lenFactor, 6, 20);
+    pivotX += pFromBase.tx * swingFwd - fromRightX * swingLeft;
+    pivotY += pFromBase.ty * swingFwd - fromRightY * swingLeft;
+  } else {
+    // Left turn: square the corner by carrying forward deeper before turning left
+    const squareFwd = clamp(26 * widthDeficit * lenFactor, 10, 30);
+    const swingRight = clamp(12 * widthDeficit * lenFactor, 4, 15);
+    pivotX += pFromBase.tx * squareFwd + fromRightX * swingRight;
+    pivotY += pFromBase.ty * squareFwd + fromRightY * swingRight;
+  }
+
+  const { arc, length } = buildQuadraticArc(
+    pFromBase.x,
+    pFromBase.y,
+    pivotX,
+    pivotY,
+    pTo.x,
+    pTo.y,
+    12,
+  );
+
+  return {
+    ...conn,
+    toS: adjustedToS,
+    arc,
+    arcLength: length,
+  };
+}
+
 /**
  * Evaluates whether an AI vehicle should yield early and edge toward the right
  * shoulder to accommodate the player truck's wide-turn swept path.
@@ -2940,7 +3470,32 @@ export function evaluateWideTurnYield(
   aiLayer: 0 | 1,
   envelope: WideTurnEnvelope,
 ): WideTurnYieldDecision {
-  if (!envelope.active || !envelope.isWideTurning || aiLayer !== envelope.layer) {
+  if (!envelope.active || aiLayer !== envelope.layer) {
+    return { shouldYield: false, stopDistancePx: Infinity, shoulderOffsetPx: 0, urgency: 0 };
+  }
+
+  const fwd = vehicleForward(aiAngle);
+  const right = vehicleRight(aiAngle);
+  const playerFwd = vehicleForward(envelope.tractorAngle);
+  const headingDot = fwd.x * playerFwd.x + fwd.y * playerFwd.y;
+  const pDx = envelope.tractorX - aiX;
+  const pDy = envelope.tractorY - aiY;
+  const playerAlong = pDx * fwd.x + pDy * fwd.y;
+  const playerLat = Math.abs(pDx * right.x + pDy * right.y);
+
+  // When the player truck is driving behind this AI vehicle in roughly the same direction,
+  // the AI car ahead must NEVER brake/stop for wide-turn prediction!
+  if (headingDot > 0.45 && playerAlong < -aiHalfLen * 0.2) {
+    return {
+      shouldYield: false,
+      stopDistancePx: Infinity,
+      shoulderOffsetPx: 0,
+      urgency: 0,
+      playerFollowingBehind: playerAlong > -260 && playerLat < 56,
+    };
+  }
+
+  if (!envelope.isWideTurning) {
     return { shouldYield: false, stopDistancePx: Infinity, shoulderOffsetPx: 0, urgency: 0 };
   }
 
@@ -2955,8 +3510,6 @@ export function evaluateWideTurnYield(
     return { shouldYield: false, stopDistancePx: Infinity, shoulderOffsetPx: 0, urgency: 0 };
   }
 
-  const fwd = vehicleForward(aiAngle);
-  const right = vehicleRight(aiAngle);
   let minStopDist = Infinity;
   let maxSwing = 0;
 
@@ -2992,6 +3545,77 @@ export function evaluateWideTurnYield(
     stopDistancePx: minStopDist,
     shoulderOffsetPx,
     urgency,
+  };
+}
+
+export interface FollowingTruckCourtesyInput {
+  aiX: number;
+  aiY: number;
+  aiAngle: number;
+  aiHalfLen: number;
+  aiLayer: 0 | 1;
+  playerRig: PlayerRigTelemetry;
+  laneWidth: number;
+  /** Per-vehicle/encounter randomized decision: whether this driver chooses to pull slightly right. */
+  willingToPullRight: boolean;
+  /** Optional 0..1 variation for how far right to edge. */
+  offsetBias?: number;
+}
+
+export interface FollowingTruckCourtesyDecision {
+  isPlayerBehind: boolean;
+  /** Rightward shoulder offset (+px) when willingToPullRight is true; 0 otherwise. Never brakes. */
+  shoulderOffsetPx: number;
+}
+
+/**
+ * Checks if the player truck is following closely behind an AI vehicle in the same lane direction.
+ * The AI vehicle NEVER brakes for a truck behind it, and only shifts slightly right probabilistically
+ * while rolling forward.
+ */
+export function evaluateFollowingTruckCourtesy(
+  input: FollowingTruckCourtesyInput,
+): FollowingTruckCourtesyDecision {
+  const { aiX, aiY, aiAngle, aiHalfLen, aiLayer, playerRig, laneWidth, willingToPullRight } = input;
+  if (aiLayer !== playerRig.layer) {
+    return { isPlayerBehind: false, shoulderOffsetPx: 0 };
+  }
+
+  const pSpeed = Math.hypot(playerRig.vx, playerRig.vy);
+  if (pSpeed < 8) {
+    return { isPlayerBehind: false, shoulderOffsetPx: 0 };
+  }
+
+  const fwd = vehicleForward(aiAngle);
+  const right = vehicleRight(aiAngle);
+  const pFwd = vehicleForward(playerRig.angle);
+  const headingDot = fwd.x * pFwd.x + fwd.y * pFwd.y;
+  if (headingDot < 0.55) {
+    return { isPlayerBehind: false, shoulderOffsetPx: 0 };
+  }
+
+  const pDx = playerRig.x - aiX;
+  const pDy = playerRig.y - aiY;
+  const along = pDx * fwd.x + pDy * fwd.y;
+  const maxFollowRange = aiHalfLen + playerRig.length * 0.5 + 220;
+  if (along >= -aiHalfLen * 0.25 || along < -maxFollowRange) {
+    return { isPlayerBehind: false, shoulderOffsetPx: 0 };
+  }
+
+  const lat = Math.abs(pDx * right.x + pDy * right.y);
+  if (lat > Math.max(44, laneWidth * 0.45)) {
+    return { isPlayerBehind: false, shoulderOffsetPx: 0 };
+  }
+
+  if (!willingToPullRight) {
+    return { isPlayerBehind: true, shoulderOffsetPx: 0 };
+  }
+
+  const maxEdge = clamp(laneWidth * 0.16, 7, 14);
+  const bias = clamp(input.offsetBias ?? 0.5, 0, 1);
+  return {
+    isPlayerBehind: true,
+    shoulderOffsetPx: clamp(7 + (maxEdge - 7) * bias, 6, maxEdge),
   };
 }
 
@@ -3418,6 +4042,241 @@ export function evaluateEmergencyOvertake(
     oncomingBlocked,
     passSpeedCap,
     turnSignal,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// General AI Traffic Gridlock Recovery (>10s Blocked -> Legal Overtake)
+// ----------------------------------------------------------------------------
+
+export interface TrafficOvertakeInput {
+  x: number;
+  y: number;
+  lane: TrafficLane;
+  currentS: number;
+  egoWidth: number;
+  egoLength: number;
+  egoCruiseSpeed: number;
+  currentLateralOffset: number;
+  blockedSec: number;
+  alreadyOvertaking: boolean;
+  plannedConn: LaneConnection | null;
+  isHeavy: boolean;
+  clearedStopId: string | null;
+  obstacles: ReadonlyArray<EmergencyOvertakeObstacle>;
+  getLightState: (group: 0 | 1) => 'green' | 'yellow' | 'red';
+}
+
+export interface TrafficOvertakeDecision {
+  active: boolean;
+  targetLateralOffset: number;
+  oncomingBlocked: boolean;
+  passSpeedCap: number | null;
+  turnSignal: 'none' | 'left' | 'right';
+  reason:
+    | 'not_blocked_long_enough'
+    | 'roundabout_forbidden'
+    | 'control_or_junction_forbidden'
+    | 'no_road_room'
+    | 'oncoming_blocked'
+    | 'passing_clear'
+    | 'merging_back';
+}
+
+/**
+ * Evaluates whether a regular AI vehicle stuck in traffic for > 10 seconds can legally
+ * overtake a stopped/slow blocker ahead while strictly respecting red lights, STOP/YIELD
+ * signs, crosswalks, forbidden signs, intersections, pavement bounds, and oncoming traffic.
+ */
+export function evaluateTrafficOvertake(input: TrafficOvertakeInput): TrafficOvertakeDecision {
+  const {
+    x,
+    y,
+    lane,
+    currentS,
+    egoWidth,
+    egoLength,
+    egoCruiseSpeed,
+    currentLateralOffset,
+    blockedSec,
+    alreadyOvertaking,
+    plannedConn,
+    isHeavy,
+    clearedStopId,
+    obstacles,
+    getLightState,
+  } = input;
+
+  const mergeReturn = (reason: TrafficOvertakeDecision['reason']): TrafficOvertakeDecision => ({
+    active: false,
+    targetLateralOffset: 0,
+    oncomingBlocked: false,
+    passSpeedCap: null,
+    turnSignal: currentLateralOffset < -6 ? 'right' : 'none',
+    reason,
+  });
+
+  if (!alreadyOvertaking && blockedSec < 10.0) {
+    return mergeReturn('not_blocked_long_enough');
+  }
+
+  if (lane.roundabout) {
+    return mergeReturn('roundabout_forbidden');
+  }
+
+  // Never overtake into an upcoming turn or right at the end of a lane
+  if (
+    lane.totalLength - currentS < 105 ||
+    (plannedConn && plannedConn.turn !== 'straight' && plannedConn.fromS - currentS < 175)
+  ) {
+    return mergeReturn('control_or_junction_forbidden');
+  }
+
+  // Respect traffic lights, STOP/YIELD signs, crosswalks, and prohibitive signs ahead
+  for (const ctrl of lane.controls) {
+    const ahead = ctrl.s - currentS;
+    if (ahead < -20) continue;
+
+    if (ctrl.kind === 'traffic_light' && ahead <= 290) {
+      const phase = getLightState(ctrl.group ?? 0);
+      if (phase !== 'green') {
+        return mergeReturn('control_or_junction_forbidden');
+      }
+    }
+    if ((ctrl.kind === 'stop' && clearedStopId !== ctrl.id && ahead <= 220) || (ctrl.kind === 'yield' && ahead <= 190)) {
+      return mergeReturn('control_or_junction_forbidden');
+    }
+    if (
+      (ctrl.kind === 'crosswalk' || ctrl.kind === 'pedestrian') &&
+      currentS <= ctrl.s + ctrl.zoneLength + 12 &&
+      ahead <= 195
+    ) {
+      return mergeReturn('control_or_junction_forbidden');
+    }
+    if (isControlBlockingVehicle(ctrl.kind, isHeavy) && ahead <= 250) {
+      return mergeReturn('control_or_junction_forbidden');
+    }
+  }
+
+  // Do not start or sustain an overtake through an upcoming junction box
+  for (const j of lane.junctions) {
+    const d = j.entryS - currentS;
+    if (d >= -20 && d <= 135) {
+      return mergeReturn('control_or_junction_forbidden');
+    }
+  }
+
+  const pose = sampleLaneAtS(lane, currentS);
+  const fwd = vehicleForward(pose.angle);
+  const right = vehicleRight(pose.angle);
+  const egoHalfW = egoWidth * 0.5;
+  const egoHalfL = egoLength * 0.5;
+
+  const laneOriginX = x - right.x * currentLateralOffset;
+  const laneOriginY = y - right.y * currentLateralOffset;
+
+  let hasBlockerAhead = false;
+  let leftmostBlockerEdge = Infinity;
+  let minBlockerAlong = Infinity;
+  const oncomingHits: Array<{ along: number; leftEdge: number; rightEdge: number }> = [];
+
+  for (const obs of obstacles) {
+    const rx = obs.x - laneOriginX;
+    const ry = obs.y - laneOriginY;
+    const along = rx * fwd.x + ry * fwd.y;
+    const obsLaneLat = rx * right.x + ry * right.y;
+    const obsHalfW = obs.width * 0.5;
+    const obsHalfL = obs.length * 0.5;
+
+    const obsFwd = vehicleForward(obs.angle);
+    const headingDot = fwd.x * obsFwd.x + fwd.y * obsFwd.y;
+
+    if (headingDot > 0.35) {
+      const minAlong = alreadyOvertaking ? -(egoHalfL + obsHalfL + 20) : 0;
+      const maxAlong = egoHalfL + obsHalfL + (alreadyOvertaking ? 210 : 165);
+      if (along < minAlong || along > maxAlong) continue;
+
+      const isBlockedSlow =
+        obs.speed < Math.max(20, egoCruiseSpeed * 0.45) ||
+        (alreadyOvertaking && along < egoHalfL + obsHalfL + 36);
+      if (!isBlockedSlow) continue;
+
+      const leftEdge = obsLaneLat - obsHalfW;
+      const rightEdge = obsLaneLat + obsHalfW;
+      if (leftEdge < egoHalfW + 8 && rightEdge > -egoHalfW - 6) {
+        hasBlockerAhead = true;
+        if (leftEdge < leftmostBlockerEdge) leftmostBlockerEdge = leftEdge;
+        if (along < minBlockerAlong) minBlockerAlong = along;
+      }
+    } else if (headingDot < -0.35) {
+      if (along < -(egoHalfL + obsHalfL + 22) || along > egoHalfL + obsHalfL + 360) continue;
+      oncomingHits.push({
+        along,
+        leftEdge: obsLaneLat - obsHalfW,
+        rightEdge: obsLaneLat + obsHalfW,
+      });
+    }
+  }
+
+  if (!hasBlockerAhead) {
+    return mergeReturn('merging_back');
+  }
+
+  // Keep vehicle strictly within paved road width when swinging left
+  const laneOffFromCenter = lane.oneWay ? 0 : clamp(pose.w * 0.25, 16, 44);
+  const leftPavementLimit = laneOffFromCenter + pose.w * 0.5 - egoHalfW - 7;
+  if (leftPavementLimit < 22) {
+    return mergeReturn('no_road_room');
+  }
+
+  const rawDesired = leftmostBlockerEdge - egoHalfW - 10;
+  if (rawDesired < -leftPavementLimit) {
+    return mergeReturn('no_road_room');
+  }
+  const desiredLat = clamp(rawDesired, -leftPavementLimit, -16);
+
+  // Verify oncoming corridor clearance (longer safety margin than emergency vehicles)
+  let rightmostOncomingEdge = -Infinity;
+  for (const inc of oncomingHits) {
+    const overlaps =
+      desiredLat - egoHalfW - 5 < inc.rightEdge && desiredLat + egoHalfW + 5 > inc.leftEdge;
+    if (overlaps && inc.rightEdge > rightmostOncomingEdge) {
+      rightmostOncomingEdge = inc.rightEdge;
+    }
+  }
+
+  if (rightmostOncomingEdge > -Infinity) {
+    // If already mid-pass beside the blocker and there's a wide center gap, finish clearing cleanly
+    const centerGap = leftmostBlockerEdge - rightmostOncomingEdge;
+    if (alreadyOvertaking && currentLateralOffset <= -10 && minBlockerAlong < egoHalfL + 30 && centerGap >= egoWidth + 6) {
+      const centerLat = clamp((leftmostBlockerEdge + rightmostOncomingEdge) * 0.5, -leftPavementLimit, -12);
+      return {
+        active: true,
+        targetLateralOffset: centerLat,
+        oncomingBlocked: false,
+        passSpeedCap: Math.min(Math.max(egoCruiseSpeed * 1.1, 78), 115),
+        turnSignal: 'none',
+        reason: 'passing_clear',
+      };
+    }
+
+    return {
+      active: false,
+      targetLateralOffset: 0,
+      oncomingBlocked: true,
+      passSpeedCap: null,
+      turnSignal: currentLateralOffset < -6 ? 'right' : 'none',
+      reason: 'oncoming_blocked',
+    };
+  }
+
+  return {
+    active: true,
+    targetLateralOffset: desiredLat,
+    oncomingBlocked: false,
+    passSpeedCap: Math.min(Math.max(egoCruiseSpeed * 1.12, 85), 125),
+    turnSignal: currentLateralOffset > desiredLat + 5 ? 'left' : 'none',
+    reason: 'passing_clear',
   };
 }
 
@@ -4277,5 +5136,195 @@ export function evaluateTrafficDensityForContext(
     commercialWeight,
     buildingCount: safeCount,
     buildingDensityFactor: bf,
+  };
+}
+
+// ============================================================================
+// 12. Articulated Semi-Truck AI Distribution & Combo Selection (6–8% Fleet)
+// ============================================================================
+
+const PORT_INDUSTRIAL_VARIANTS = new Set<string>([
+  'warehouse_docks',
+  'warehouse_big',
+  'port_office',
+  'hub_hq_harbor',
+  'hub_hq_shipyard',
+  'hub_hq_industrial',
+  'hub_hq_quarry',
+  'warehouse',
+  'silo',
+]);
+
+export function isPortOrIndustrialBuilding(variant: string): boolean {
+  return PORT_INDUSTRIAL_VARIANTS.has(variant);
+}
+
+export function countPortOrIndustrialBuildingsNear(
+  x: number,
+  y: number,
+  buildings: ReadonlyArray<TrafficBuildingPoint>,
+  radiusPx: number = 1400,
+): number {
+  const r2 = radiusPx * radiusPx;
+  let count = 0;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    if (!isPortOrIndustrialBuilding(b.variant)) continue;
+    const dx = b.x - x;
+    const dy = b.y - y;
+    if (dx * dx + dy * dy <= r2) count++;
+  }
+  return count;
+}
+
+export interface AiSemiSpawnContextInput {
+  lane: TrafficLane;
+  laneWidth: number;
+  nearPortOrIndustrial: boolean;
+  isSparseBiome: boolean;
+  currentSemiCount: number;
+  currentTotalCount: number;
+  hasBlockingSignAhead: boolean;
+}
+
+export interface AiSemiSpawnContextResult {
+  allowed: boolean;
+  /** Probability [0..0.25] of spawning an articulated tractor+trailer for this road candidate. */
+  probability: number;
+  isHighway: boolean;
+  isNarrowRoad: boolean;
+}
+
+/**
+ * Evaluates whether a candidate lane can spawn an AI articulated semi-truck and with
+ * what contextual probability: rare overall (~6-8% of fleet), significantly higher on
+ * highways/expressways and near ports/industrial hubs, very rare on urban/narrow streets.
+ */
+export function evaluateAiSemiSpawnContext(
+  input: AiSemiSpawnContextInput,
+): AiSemiSpawnContextResult {
+  const {
+    lane,
+    laneWidth,
+    nearPortOrIndustrial,
+    isSparseBiome,
+    currentSemiCount,
+    currentTotalCount,
+    hasBlockingSignAhead,
+  } = input;
+
+  const isHighway =
+    (lane.lanesPerDir ?? 1) >= 2 || lane.speedLimitPxS >= 145 || laneWidth >= 172;
+  const isNarrowRoad = laneWidth < 118;
+
+  if (
+    lane.roundabout ||
+    lane.totalLength < 240 ||
+    laneWidth < 84 ||
+    hasBlockingSignAhead ||
+    lane.surface === 'ice'
+  ) {
+    return { allowed: false, probability: 0, isHighway, isNarrowRoad };
+  }
+
+  // Enforce global fleet ceiling (~8.5% soft cap; allow at most 1 semi while pool is small)
+  const hardShareCap = isHighway || nearPortOrIndustrial ? 0.115 : 0.085;
+  if (
+    currentSemiCount >= 1 &&
+    (currentSemiCount + 1) / Math.max(1, currentTotalCount + 1) > hardShareCap
+  ) {
+    return { allowed: false, probability: 0, isHighway, isNarrowRoad };
+  }
+
+  // Contextual weights balanced so global fleet averages ~6-8% articulated semis
+  let probability = 0.042;
+  if (isHighway && nearPortOrIndustrial) {
+    probability = 0.17;
+  } else if (isHighway) {
+    probability = 0.13;
+  } else if (nearPortOrIndustrial) {
+    probability = 0.125;
+  } else if (isNarrowRoad || isSparseBiome) {
+    probability = 0.016;
+  }
+
+  return { allowed: true, probability, isHighway, isNarrowRoad };
+}
+
+export interface AiSemiComboChoice {
+  tractorVariant: AiSemiTractorVariant;
+  trailerVariant: AiSemiTrailerVariant;
+}
+
+/**
+ * Selects a visually varied AI-exclusive tractor + existing semi-trailer pairing tailored
+ * to the surrounding road tier (port logistics, long-haul highway, or regional urban).
+ */
+export function chooseAiSemiCombo(
+  context: {
+    isHighway: boolean;
+    nearPortOrIndustrial: boolean;
+    isNarrowRoad: boolean;
+  },
+  rng: () => number = Math.random,
+): AiSemiComboChoice {
+  const { isHighway, nearPortOrIndustrial, isNarrowRoad } = context;
+
+  const rTractor = clamp(rng(), 0, 0.999999);
+  let tractorVariant: AiSemiTractorVariant;
+  if (nearPortOrIndustrial) {
+    tractorVariant = rTractor < 0.45 ? 'cabover' : rTractor < 0.8 ? 'heavy' : 'highway';
+  } else if (isHighway) {
+    tractorVariant = rTractor < 0.52 ? 'highway' : rTractor < 0.84 ? 'cabover' : 'heavy';
+  } else {
+    tractorVariant = rTractor < 0.65 ? 'cabover' : rTractor < 0.9 ? 'highway' : 'heavy';
+  }
+
+  let pool: AiSemiTrailerVariant[];
+  if (nearPortOrIndustrial && !isNarrowRoad) {
+    pool = [
+      'container',
+      'container',
+      'container',
+      'flatbed_heavy',
+      'tanker_fuel',
+      'standard',
+      'long_cargo',
+      'tanker_hazmat',
+      'reefer',
+    ];
+  } else if (isHighway && !isNarrowRoad) {
+    pool = [
+      'standard',
+      'standard',
+      'reefer',
+      'reefer',
+      'container',
+      'tanker_milk',
+      'tanker_fuel',
+      'timber',
+      'flatbed_heavy',
+      'long_cargo',
+      'fragile_glass',
+    ];
+  } else {
+    // Urban / narrow roads: avoid extreme-length specialty trailers
+    pool = [
+      'standard',
+      'standard',
+      'reefer',
+      'reefer',
+      'container',
+      'tanker_milk',
+      'fragile_glass',
+      'tanker_fuel',
+      'timber',
+    ];
+  }
+
+  const idx = Math.min(pool.length - 1, Math.floor(clamp(rng(), 0, 0.999999) * pool.length));
+  return {
+    tractorVariant,
+    trailerVariant: pool[idx],
   };
 }

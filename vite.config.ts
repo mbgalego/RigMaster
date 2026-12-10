@@ -33,21 +33,43 @@ const IMAGE_MIME: Record<string, string> = {
  *    always load fresh module graphs.
  */
 function rigmasterDevStabilityPlugin(): Plugin {
+  type DepMetaEntry = {
+    file?: string;
+    browserHash?: string;
+    processing?: Promise<void>;
+  };
+  type DepsOptimizerLike = {
+    metadata?: {
+      browserHash?: string;
+      depInfoList?: DepMetaEntry[];
+    };
+  };
+
   const gzCache = new Map<string, {mtimeMs: number; gz: Buffer; raw: Buffer}>();
+  const normalizePathSlashes = (p: string) => p.replace(/\\/g, '/');
 
   const sendCachedFile = (
     fullPath: string,
     cacheControl: string,
     acceptsGzip: boolean,
     res: import('http').ServerResponse,
+    cacheVariant = 'raw',
+    transformRaw?: (buf: Buffer) => Buffer,
   ) => {
     const stat = fs.statSync(fullPath);
-    let entry = gzCache.get(fullPath);
+    const cacheKey = `${fullPath}::${cacheVariant}`;
+    let entry = gzCache.get(cacheKey);
     if (!entry || entry.mtimeMs !== stat.mtimeMs) {
-      const raw = fs.readFileSync(fullPath);
+      for (const k of gzCache.keys()) {
+        if (k.startsWith(`${fullPath}::`) && k !== cacheKey) {
+          gzCache.delete(k);
+        }
+      }
+      const diskRaw = fs.readFileSync(fullPath);
+      const raw = transformRaw ? transformRaw(diskRaw) : diskRaw;
       const gz = zlib.gzipSync(raw, {level: 6});
       entry = {mtimeMs: stat.mtimeMs, gz, raw};
-      gzCache.set(fullPath, entry);
+      gzCache.set(cacheKey, entry);
     }
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
@@ -60,6 +82,33 @@ function rigmasterDevStabilityPlugin(): Plugin {
     } else {
       res.setHeader('Content-Length', entry.raw.length);
       res.end(entry.raw);
+    }
+  };
+
+  const rewriteDepRelativeImports = (
+    rawBuf: Buffer,
+    resolveChunkVersion: (chunkFile: string) => string | undefined,
+  ): Buffer => {
+    const src = rawBuf.toString('utf8');
+    const rewritten = src.replace(
+      /\b(from\s*|import\s*\(\s*|import\s*)(["'])\.\/([A-Za-z0-9._-]+\.js)\2/g,
+      (full, prefix: string, quote: string, chunkFile: string) => {
+        const ver = resolveChunkVersion(chunkFile);
+        return ver ? `${prefix}${quote}./${chunkFile}?v=${ver}${quote}` : full;
+      },
+    );
+    return rewritten === src ? rawBuf : Buffer.from(rewritten, 'utf8');
+  };
+
+  const readDiskBrowserHash = (): string | undefined => {
+    const metaPath = path.join(viteDepsDir, '_metadata.json');
+    if (!fs.existsSync(metaPath)) return undefined;
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {browserHash?: string};
+      return meta.browserHash || undefined;
+    } catch {
+      // Ignore partial _metadata.json writes during re-optimization
+      return undefined;
     }
   };
 
@@ -78,30 +127,57 @@ function rigmasterDevStabilityPlugin(): Plugin {
           return;
         }
 
-        // 2. Serve pre-bundled Vite deps directly from disk with gzip (no 504 on stale ?v=)
-        if (pathname.startsWith('/node_modules/.vite/deps/') && pathname.endsWith('.js')) {
-          const relFile = path.basename(pathname);
-          const fullPath = path.join(viteDepsDir, relFile);
-          if (fullPath.startsWith(viteDepsDir + path.sep) && fs.existsSync(fullPath)) {
-            const qIdx = rawUrl.indexOf('?');
-            const reqVer = qIdx >= 0 ? new URLSearchParams(rawUrl.slice(qIdx + 1)).get('v') : null;
-            const metaPath = path.join(viteDepsDir, '_metadata.json');
-            if (reqVer && fs.existsSync(metaPath)) {
-              try {
-                const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {browserHash?: string};
-                if (meta.browserHash && meta.browserHash !== reqVer) {
-                  res.statusCode = 302;
-                  res.setHeader('Location', `${pathname}?v=${meta.browserHash}`);
-                  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-                  res.end();
-                  return;
-                }
-              } catch {
-                // Ignore partial _metadata.json writes during re-optimization
-              }
+        // 2. Keep /node_modules/.vite/deps/* strictly no-store (never let Vite emit immutable cache
+        //    headers that can pin a stale pre-bundle across reloads) and align relative chunk ?v= hashes.
+        if (pathname.startsWith('/node_modules/.vite/deps/')) {
+          const origSetHeader = res.setHeader.bind(res);
+          res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+            if (name.toLowerCase() === 'cache-control') {
+              return origSetHeader(name, 'no-store, no-cache, must-revalidate');
             }
-            sendCachedFile(fullPath, 'no-store, no-cache, must-revalidate', acceptsGzip, res);
-            return;
+            return origSetHeader(name, value);
+          }) as typeof res.setHeader;
+
+          if (pathname.endsWith('.js')) {
+            const relFile = path.basename(pathname);
+            const fullPath = path.join(viteDepsDir, relFile);
+            const depsOptimizer = (
+              server as unknown as {
+                environments?: {client?: {depsOptimizer?: DepsOptimizerLike}};
+              }
+            ).environments?.client?.depsOptimizer;
+            const depInfoList = depsOptimizer?.metadata?.depInfoList ?? [];
+            const isOptimizing = depInfoList.some((entry) => Boolean(entry.processing));
+
+            if (!isOptimizing && fullPath.startsWith(viteDepsDir + path.sep) && fs.existsSync(fullPath)) {
+              const activeBrowserHash = depsOptimizer?.metadata?.browserHash || readDiskBrowserHash();
+              const qIdx = rawUrl.indexOf('?');
+              const reqVer = qIdx >= 0 ? new URLSearchParams(rawUrl.slice(qIdx + 1)).get('v') : null;
+              if (reqVer && activeBrowserHash && activeBrowserHash !== reqVer) {
+                res.statusCode = 302;
+                res.setHeader('Location', `${pathname}?v=${activeBrowserHash}`);
+                res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+                res.end();
+                return;
+              }
+              const resolveChunkVersion = (chunkFile: string): string | undefined => {
+                const targetSuffix = `/${chunkFile}`;
+                const matched = depInfoList.find(
+                  (entry) => entry.file && normalizePathSlashes(entry.file).endsWith(targetSuffix),
+                );
+                return matched?.browserHash || activeBrowserHash;
+              };
+              const versionKey = activeBrowserHash || 'raw';
+              sendCachedFile(
+                fullPath,
+                'no-store, no-cache, must-revalidate',
+                acceptsGzip,
+                res,
+                versionKey,
+                activeBrowserHash ? (buf) => rewriteDepRelativeImports(buf, resolveChunkVersion) : undefined,
+              );
+              return;
+            }
           }
         }
 
@@ -198,6 +274,7 @@ export default defineConfig(() => {
     },
     optimizeDeps: {
       holdUntilCrawlEnd: true,
+      ignoreOutdatedRequests: true,
       exclude: ['phaser'],
       include: [
         'react',

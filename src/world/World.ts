@@ -5,6 +5,7 @@ import { RoadNetwork, RoadData } from '../systems/RoadNetwork';
 import { GarageSystem } from '../systems/GarageSystem';
 import { MissionSystem } from '../systems/MissionSystem';
 import { BaseSystem } from '../systems/BaseSystem';
+import { ReputationSystem } from '../systems/ReputationSystem';
 import {
   DEFAULT_BASE_GATE_ANCHOR,
   PLAYER_BASE_OBJECT_ID,
@@ -542,6 +543,7 @@ export class World {
       ? extractGateAnchorFromBaseObject(existing)
       : { ...DEFAULT_BASE_GATE_ANCHOR };
     baseSys.setGateAnchor(anchor);
+    ReputationSystem.getInstance().syncSandboxFleetAnchor(anchor);
 
     const baseState = baseSys.getBaseState();
     const company = baseSys.getCompanyProfile();

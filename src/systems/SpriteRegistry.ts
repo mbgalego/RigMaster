@@ -412,7 +412,10 @@ export type TrafficAssetKey =
   | 'traffic_car_sedan'
   | 'traffic_van_delivery'
   | 'traffic_truck_rigid'
-  | 'traffic_fire_truck';
+  | 'traffic_fire_truck'
+  | 'traffic_tractor_cabover'
+  | 'traffic_tractor_highway'
+  | 'traffic_tractor_heavy';
 
 export const TRAFFIC_ASSET_KEYS: readonly TrafficAssetKey[] = [
   'traffic_car_compact',
@@ -420,6 +423,9 @@ export const TRAFFIC_ASSET_KEYS: readonly TrafficAssetKey[] = [
   'traffic_van_delivery',
   'traffic_truck_rigid',
   'traffic_fire_truck',
+  'traffic_tractor_cabover',
+  'traffic_tractor_highway',
+  'traffic_tractor_heavy',
 ] as const;
 
 export type StaticTruckAssetKey =
@@ -681,12 +687,15 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_traffic_light', url: '/assets/sprites/props/traffic_light.webp', category: 'prop' },
   { key: 'prop_hub_sign_pedestal', url: '/assets/sprites/props/hub_sign_pedestal.webp', category: 'prop' },
 
-  // Phase D4 — AI Traffic Vehicles (4/4 — 100% complete! Neutral RGBA WebPs facing UP / North for GPU tinting)
+  // Phase D4 — AI Traffic Vehicles (Neutral RGBA WebPs facing UP / North for GPU tinting)
   { key: 'traffic_car_compact', url: '/assets/sprites/vehicles/traffic/car_compact.webp', category: 'traffic', critical: true },
   { key: 'traffic_car_sedan', url: '/assets/sprites/vehicles/traffic/car_sedan.webp', category: 'traffic', critical: true },
   { key: 'traffic_van_delivery', url: '/assets/sprites/vehicles/traffic/van_delivery.webp', category: 'traffic', critical: true },
   { key: 'traffic_truck_rigid', url: '/assets/sprites/vehicles/traffic/truck_rigid.webp', category: 'traffic', critical: true },
   { key: 'traffic_fire_truck', url: '/assets/sprites/vehicles/traffic/fire_truck.webp', category: 'traffic' },
+  { key: 'traffic_tractor_cabover', url: '/assets/sprites/vehicles/traffic/tractor_cabover.webp', category: 'traffic' },
+  { key: 'traffic_tractor_highway', url: '/assets/sprites/vehicles/traffic/tractor_highway.webp', category: 'traffic' },
+  { key: 'traffic_tractor_heavy', url: '/assets/sprites/vehicles/traffic/tractor_heavy.webp', category: 'traffic' },
 
   // Driving School Specialized Trucks (RGBA WebP, facing UP / North — ready for future driving)
   { key: 'static_truck_school_rigid_4x2', url: '/assets/sprites/vehicles/trucks/school_rigid_4x2.webp', category: 'truck' },

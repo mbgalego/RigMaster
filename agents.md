@@ -61,7 +61,10 @@ Simulador de condução pesada em **2D Top-Down** (Phaser 4 + Matter.js + React 
 11. **Oclusão de Luz com Ray2D / Sombras** *(Implementada em v2.32.0)*: raycasting 2D híbrido (`MULTIPLY` para faróis em tempo real + atlas estático para candeeiros/coberturas) contra edifícios, muros, contentores, silos, árvores, veículos e atrelados.
 12. **Menus Gráficos & Áudio Híbrido (Fase D5 + Áudio)** *(Implementada)*: galerias completas em WebP nos modais (`23/23` *sideviews* de camiões, `14/14` *sideviews* de atrelados, peças de oficina/reparação, banners de hubs e emblemas de cartas/certificados) + motor de áudio híbrido (`AudioCatalog.ts` / `AudioEngine.ts`) com **12 MP3s** integrados em 31 slots e fallback Web Audio.
 
-> **Nota futura — Acesso ao Modo Sandbox:** a partir de uma versão futura, o modo Sandbox só estará acessível após o jogador atingir uma série de metas de progressão (ex.: dominar X hubs, completar Y missões, desbloquear Z cartas, atingir reputação W). Estas metas ainda não estão definidas e serão especuladas na **Fase E**. Até lá, o Sandbox permanece livre para desenvolvimento e testes.
+> **Fase E — Acesso ao Modo Sandbox *(Planeada)*:** a partir de uma versão futura, o modo Sandbox só estará acessível após o jogador atingir uma série de metas de progressão na Carreira (ex.: dominar X hubs, completar Y missões, desbloquear Z cartas, atingir reputação W). Estas metas ainda não estão definidas e serão especificadas na **Fase E**. Até lá, o Sandbox permanece livre para desenvolvimento e testes.
+
+#### Fase F — Apresentação Final (Load Screen Animado & Música Tema) *(Planeada — fase tardia)*
+13. **Ecrã de Carregamento Animado (`LoadingOverlay` / arranque) & Música Original do RigMaster**: substituir/evoluir o ecrã de carregamento inicial para um **load screen animado** dedicado ao RigMaster, acompanhado por uma **música tema original** criada especificamente para o jogo (com controlo de volume/mute respeitando as preferências de áudio e transição suave para o início da condução).
 
 ### 1.4 Regras de Manutenção
 - Manter sempre o **`agents.md`** e o **`package.json`** atualizados a cada versão ou fase concluída (arquitetura, testes e changelog sempre sincronizados com o código real).

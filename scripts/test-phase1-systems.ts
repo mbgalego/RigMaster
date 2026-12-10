@@ -1408,11 +1408,26 @@ check(
   baseIso.updateCompanyProfile({ name: 'Lusitânia Cargo', tag: 'lcg', accentColor: '#f59e0b' });
 
   // Sandbox unlocks L4 + 24 slots + all 3 facilities at 0 € without touching Career persistence
+  // AND parks all 23 Sandbox fleet trucks inside their assigned Base parking slots
   repIso.setGameMode('sandbox');
   const sbLv = baseIso.getYardLevel();
   const sbCap = baseIso.getSlotCapacity();
   const sbHasAll = baseIso.canStartMissionsFromBase() && baseIso.hasWorkshopGarage() && baseIso.hasFuelPumps();
   const sbBlockedUpgrade = baseIso.purchaseBaseOrExpandYard();
+  const sbFleetAll = repIso.getFleet();
+  const sbAllInBaseSlots =
+    sbFleetAll.length === 23 &&
+    sbFleetAll.every((t) => {
+      const slotIdx = baseIso.getAssignedSlotIndex(t.id);
+      const pose = slotIdx !== null ? baseIso.getSlotWorldPose(slotIdx) : null;
+      return (
+        pose !== null &&
+        t.x === pose.x &&
+        t.y === pose.y &&
+        t.layer === 0 &&
+        baseIso.isPointInBaseArea(t.x, t.y)
+      );
+    });
   repIso.setGameMode('career');
   const careerLvAfterSb = baseIso.getYardLevel();
   const careerProfile = baseIso.getCompanyProfile();
@@ -1434,10 +1449,11 @@ check(
   const afterResetRaw = store.get(SAVE_KEYS.companyBase);
 
   check(
-    'Base & Empresa: Sandbox Nível 4 isolado, branding sanitizado, SaveManager export/import e reset limpo',
+    'Base & Empresa: Sandbox Nível 4 isolado (23 camiões nas vagas da Base), branding sanitizado, SaveManager export/import e reset limpo',
     sbLv === 4 &&
       sbCap === 24 &&
       sbHasAll &&
+      sbAllInBaseSlots &&
       !sbBlockedUpgrade.ok &&
       careerLvAfterSb === 1 &&
       careerProfile.name === 'Lusitânia Cargo' &&
@@ -1448,7 +1464,7 @@ check(
       restoredCompany.tag === 'LCG' &&
       afterResetYardLv === 0 &&
       afterResetRaw === undefined,
-    `sb=${sbLv}/${sbCap}, careerAfter=${careerLvAfterSb}, restoredLv=${restoredYardLv}, restoredTag=${restoredCompany.tag}, import=${importRes.restoredKeys}`,
+    `sb=${sbLv}/${sbCap}, sbInBase=${sbAllInBaseSlots}, careerAfter=${careerLvAfterSb}, restoredLv=${restoredYardLv}, restoredTag=${restoredCompany.tag}, import=${importRes.restoredKeys}`,
   );
 }
 

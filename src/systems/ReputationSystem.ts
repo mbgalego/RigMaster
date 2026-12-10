@@ -23,6 +23,8 @@ import {
 } from './EconomyMath';
 import { SAVE_KEYS } from './SaveManager';
 import { BaseSystem } from './BaseSystem';
+import { DEFAULT_COMPANY_PROFILE, createSandboxBaseState } from './BaseCatalog';
+import { DEFAULT_BASE_GATE_ANCHOR, resolvePlayerBaseWorldGeometry } from '../world/BaseLayout';
 import {
   CLEAN_KM_FOR_POINT_RECOVERY,
   MAX_DRIVER_POINTS,
@@ -403,6 +405,24 @@ function createInitialFleet(unlockAll: boolean = false): FleetTruckState[] {
   });
 }
 
+function createSandboxFleet(
+  gateAnchor: { x: number; y: number; angle: number } = DEFAULT_BASE_GATE_ANCHOR,
+): FleetTruckState[] {
+  const fleet = createInitialFleet(true);
+  const baseState = createSandboxBaseState(fleet);
+  const geom = resolvePlayerBaseWorldGeometry(baseState, DEFAULT_COMPANY_PROFILE, gateAnchor);
+  for (let i = 0; i < fleet.length; i++) {
+    const slot = geom.parkingSlots[i];
+    if (!slot) continue;
+    fleet[i].x = slot.x;
+    fleet[i].y = slot.y;
+    fleet[i].angle = slot.angle;
+    fleet[i].layer = 0;
+    fleet[i].locationHub = 'harbor';
+  }
+  return fleet;
+}
+
 function safeGetStorage(key: string): string | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
@@ -460,7 +480,8 @@ export class ReputationSystem {
     arctic: 10000,
     desert: 10000,
   };
-  private sandboxFleet: FleetTruckState[] = createInitialFleet(true);
+  private sandboxBaseAnchor: { x: number; y: number; angle: number } = { ...DEFAULT_BASE_GATE_ANCHOR };
+  private sandboxFleet: FleetTruckState[] = createSandboxFleet(DEFAULT_BASE_GATE_ANCHOR);
   private sandboxActiveTruckId: string = 'truck_iveco_daily_4x2';
 
   private listeners: Array<() => void> = [];
@@ -1522,9 +1543,53 @@ export class ReputationSystem {
   // ---- Sandbox Convenience ----
 
   public resetSandboxFleet(): void {
-    this.sandboxFleet = createInitialFleet(true);
+    this.sandboxFleet = createSandboxFleet(this.sandboxBaseAnchor);
     this.sandboxActiveTruckId = 'truck_iveco_daily_4x2';
     this.notify();
+  }
+
+  /** Repositions untouched Sandbox fleet trucks if the Base gate anchor moves in a custom/edited world. */
+  public syncSandboxFleetAnchor(gateAnchor: { x: number; y: number; angle: number }): void {
+    const nextAnchor = {
+      x: Math.round(gateAnchor.x),
+      y: Math.round(gateAnchor.y),
+      angle: gateAnchor.angle,
+    };
+    if (
+      Math.abs(nextAnchor.x - this.sandboxBaseAnchor.x) < 1 &&
+      Math.abs(nextAnchor.y - this.sandboxBaseAnchor.y) < 1 &&
+      Math.abs(nextAnchor.angle - this.sandboxBaseAnchor.angle) < 0.001
+    ) {
+      return;
+    }
+    const baseState = createSandboxBaseState(this.sandboxFleet);
+    const prevGeom = resolvePlayerBaseWorldGeometry(
+      baseState,
+      DEFAULT_COMPANY_PROFILE,
+      this.sandboxBaseAnchor,
+    );
+    const nextGeom = resolvePlayerBaseWorldGeometry(
+      baseState,
+      DEFAULT_COMPANY_PROFILE,
+      nextAnchor,
+    );
+    let moved = false;
+    for (let i = 0; i < this.sandboxFleet.length; i++) {
+      const truck = this.sandboxFleet[i];
+      const oldSlot = prevGeom.parkingSlots[i];
+      const newSlot = nextGeom.parkingSlots[i];
+      if (!oldSlot || !newSlot) continue;
+      if (truck.layer === 0 && Math.hypot(truck.x - oldSlot.x, truck.y - oldSlot.y) <= 20) {
+        truck.x = newSlot.x;
+        truck.y = newSlot.y;
+        truck.angle = newSlot.angle;
+        moved = true;
+      }
+    }
+    this.sandboxBaseAnchor = nextAnchor;
+    if (moved && this.gameMode === 'sandbox') {
+      this.notify();
+    }
   }
 
   // ---- Career Reset & Subscriptions ----

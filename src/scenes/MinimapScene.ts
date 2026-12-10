@@ -760,6 +760,9 @@ export class MinimapScene extends Phaser.Scene {
       } else if (tv.kind === 'ambulance') {
         g.fillStyle(0xf87171, 0.9);
         g.fillCircle(tx, ty, 1.9);
+      } else if (tv.kind === 'tractor_semi') {
+        g.fillStyle(0xf59e0b, 0.92);
+        g.fillRect(tx - 2.1, ty - 2.1, 4.2, 4.2);
       } else if (tv.kind === 'truck_rigid') {
         g.fillStyle(0xfde68a, 0.85);
         g.fillRect(tx - 1.6, ty - 1.6, 3.2, 3.2);

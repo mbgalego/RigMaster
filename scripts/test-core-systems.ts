@@ -115,20 +115,29 @@ import {
   type ExamWorldObjectLike,
 } from '../src/systems/ExamDockPlacement';
 import {
+  AI_SEMI_TRACTOR_SPECS,
+  AI_SEMI_TRAILER_SPECS,
   EMERGENCY_PATROL_RADIUS_PX,
   EMERGENCY_STATION_ARRIVAL_RADIUS_PX,
   TRAFFIC_VEHICLE_SPECS,
+  buildAiArticulatedWideTurnEnvelope,
+  buildArticulatedWideTurnConnection,
   buildPlayerWideTurnEnvelope,
   buildTrafficLaneGraph,
+  chooseAiSemiCombo,
   chooseEmergencyRoutingConnection,
   chooseJunctionManeuver,
   countBuildingsNear,
+  evaluateAiSemiSpawnContext,
+  evaluateArticulatedTurnClearance,
   evaluateEmergencyOvertake,
+  evaluateFollowingTruckCourtesy,
   evaluateIntersectionRightOfWay,
   evaluateTrafficControls,
   evaluateTrafficDensityForBiome,
   evaluateTrafficDensityForContext,
   evaluateTrafficDensityForHour,
+  evaluateTrafficOvertake,
   evaluateWideTurnYield,
   getNearestEmergencyStation,
   hasBlockingSignAheadOnLane,
@@ -136,7 +145,9 @@ import {
   isSparseTrafficSurface,
   isWithinEmergencyPatrolZone,
   projectPointOntoLane,
+  stepFifthWheelTrailer,
   type JunctionGroup,
+  type TrafficLane,
   type TrafficWorldObjectLike,
 } from '../src/systems/TrafficMath';
 import {
@@ -1140,6 +1151,248 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       mergeBackRight.targetLateralOffset === 0 &&
       mergeBackRight.turnSignal === 'right',
     `clear=${clearPass.targetLateralOffset.toFixed(1)}(sig=${clearPass.turnSignal}), thread=${centerThreadPass.targetLateralOffset.toFixed(1)}(cap=${centerThreadPass.passSpeedCap}), blocked=${oncomingBlockedPass.oncomingBlocked}, merge=${mergeBackRight.turnSignal}`,
+  );
+
+  // Player driving behind AI car: AI car ahead MUST NOT brake for wide-turn prediction, and only
+  // pulls slightly right probabilistically when willingToPullRight is true.
+  const leadCarWideBehind = evaluateWideTurnYield(1000, 880, 0, 27, 13, 0, wideEnv);
+  const behindRig = {
+    x: 1000,
+    y: 1000,
+    angle: 0,
+    vx: 0,
+    vy: -60,
+    vLong: 60,
+    currentSteerAngle: 0,
+    wheelbase: 56,
+    width: 40,
+    length: 90,
+    layer: 0 as const,
+    trailer: null,
+    pupTrailer: null,
+  };
+  const courtesyPull = evaluateFollowingTruckCourtesy({
+    aiX: 1000,
+    aiY: 880,
+    aiAngle: 0,
+    aiHalfLen: 27,
+    aiLayer: 0,
+    playerRig: behindRig,
+    laneWidth: 110,
+    willingToPullRight: true,
+    offsetBias: 0.7,
+  });
+  const courtesyStay = evaluateFollowingTruckCourtesy({
+    aiX: 1000,
+    aiY: 880,
+    aiAngle: 0,
+    aiHalfLen: 27,
+    aiLayer: 0,
+    playerRig: behindRig,
+    laneWidth: 110,
+    willingToPullRight: false,
+  });
+  const courtesyOncoming = evaluateFollowingTruckCourtesy({
+    aiX: 1000,
+    aiY: 880,
+    aiAngle: Math.PI,
+    aiHalfLen: 27,
+    aiLayer: 0,
+    playerRig: behindRig,
+    laneWidth: 110,
+    willingToPullRight: true,
+  });
+
+  check(
+    'TrafficMath: AI car in front of player truck never brakes for wide-turn and only pulls right probabilistically',
+    !leadCarWideBehind.shouldYield &&
+      leadCarWideBehind.playerFollowingBehind === true &&
+      courtesyPull.isPlayerBehind &&
+      courtesyPull.shoulderOffsetPx >= 7 &&
+      courtesyStay.isPlayerBehind &&
+      courtesyStay.shoulderOffsetPx === 0 &&
+      !courtesyOncoming.isPlayerBehind,
+    `wideBehind=${leadCarWideBehind.shouldYield}, pull=+${courtesyPull.shoulderOffsetPx.toFixed(1)}, stay=${courtesyStay.shoulderOffsetPx}`,
+  );
+
+  // >10s blocked traffic recovery: legal overtaking respects red lights, STOP signs, crosswalks & oncoming traffic
+  const makeStraightOvertakeLane = (controls: TrafficLane['controls'] = []): TrafficLane => ({
+    id: 'test:overtake:fwd',
+    roadId: 'test_overtake',
+    dir: 1,
+    layer: 0,
+    oneWay: false,
+    surface: 'asphalt',
+    speedLimitPxS: 105,
+    points: [
+      { x: 1030, y: 1500, s: 0, angle: 0, tx: 0, ty: -1, w: 120 },
+      { x: 1030, y: 900, s: 600, angle: 0, tx: 0, ty: -1, w: 120 },
+      { x: 1030, y: 300, s: 1200, angle: 0, tx: 0, ty: -1, w: 120 },
+    ],
+    totalLength: 1200,
+    controls,
+    connections: [],
+    junctions: [],
+    minX: 960,
+    minY: 300,
+    maxX: 1100,
+    maxY: 1500,
+  });
+
+  const openLane = makeStraightOvertakeLane();
+  const blockerObstacle = [{ x: 1030, y: 900, angle: 0, width: 26, length: 54, speed: 0 }];
+
+  const underTenSec = evaluateTrafficOvertake({
+    x: 1030,
+    y: 970,
+    lane: openLane,
+    currentS: 530,
+    egoWidth: 26,
+    egoLength: 54,
+    egoCruiseSpeed: 105,
+    currentLateralOffset: 0,
+    blockedSec: 8.5,
+    alreadyOvertaking: false,
+    plannedConn: null,
+    isHeavy: false,
+    clearedStopId: null,
+    obstacles: blockerObstacle,
+    getLightState: () => 'green',
+  });
+
+  const overTenSecClear = evaluateTrafficOvertake({
+    x: 1030,
+    y: 970,
+    lane: openLane,
+    currentS: 530,
+    egoWidth: 26,
+    egoLength: 54,
+    egoCruiseSpeed: 105,
+    currentLateralOffset: 0,
+    blockedSec: 10.4,
+    alreadyOvertaking: false,
+    plannedConn: null,
+    isHeavy: false,
+    clearedStopId: null,
+    obstacles: blockerObstacle,
+    getLightState: () => 'green',
+  });
+
+  const overTenSecOncoming = evaluateTrafficOvertake({
+    x: 1030,
+    y: 970,
+    lane: openLane,
+    currentS: 530,
+    egoWidth: 26,
+    egoLength: 54,
+    egoCruiseSpeed: 105,
+    currentLateralOffset: 0,
+    blockedSec: 11.2,
+    alreadyOvertaking: false,
+    plannedConn: null,
+    isHeavy: false,
+    clearedStopId: null,
+    obstacles: [
+      ...blockerObstacle,
+      { x: 982, y: 740, angle: Math.PI, width: 26, length: 54, speed: 95 },
+    ],
+    getLightState: () => 'green',
+  });
+
+  const redLightLane = makeStraightOvertakeLane([
+    {
+      id: 'tl1',
+      kind: 'traffic_light',
+      s: 690,
+      zoneLength: 0,
+      x: 1030,
+      y: 810,
+      group: 0,
+    },
+  ]);
+  const overTenSecRedLight = evaluateTrafficOvertake({
+    x: 1030,
+    y: 970,
+    lane: redLightLane,
+    currentS: 530,
+    egoWidth: 26,
+    egoLength: 54,
+    egoCruiseSpeed: 105,
+    currentLateralOffset: 0,
+    blockedSec: 12.0,
+    alreadyOvertaking: false,
+    plannedConn: null,
+    isHeavy: false,
+    clearedStopId: null,
+    obstacles: blockerObstacle,
+    getLightState: () => 'red',
+  });
+
+  const crosswalkLane = makeStraightOvertakeLane([
+    {
+      id: 'cw1',
+      kind: 'crosswalk',
+      s: 640,
+      zoneLength: 40,
+      x: 1030,
+      y: 860,
+    },
+  ]);
+  const overTenSecCrosswalk = evaluateTrafficOvertake({
+    x: 1030,
+    y: 970,
+    lane: crosswalkLane,
+    currentS: 530,
+    egoWidth: 26,
+    egoLength: 54,
+    egoCruiseSpeed: 105,
+    currentLateralOffset: 0,
+    blockedSec: 12.0,
+    alreadyOvertaking: false,
+    plannedConn: null,
+    isHeavy: false,
+    clearedStopId: null,
+    obstacles: blockerObstacle,
+    getLightState: () => 'green',
+  });
+
+  const mergeAfterTrafficPass = evaluateTrafficOvertake({
+    x: 992,
+    y: 790,
+    lane: openLane,
+    currentS: 710,
+    egoWidth: 26,
+    egoLength: 54,
+    egoCruiseSpeed: 105,
+    currentLateralOffset: -38,
+    blockedSec: 11.5,
+    alreadyOvertaking: true,
+    plannedConn: null,
+    isHeavy: false,
+    clearedStopId: null,
+    obstacles: blockerObstacle,
+    getLightState: () => 'green',
+  });
+
+  check(
+    'TrafficMath: >10s blocked traffic overtakes legally when clear & refuses red lights, crosswalks and oncoming traffic',
+    !underTenSec.active &&
+      underTenSec.reason === 'not_blocked_long_enough' &&
+      overTenSecClear.active &&
+      overTenSecClear.reason === 'passing_clear' &&
+      overTenSecClear.targetLateralOffset <= -16 &&
+      overTenSecClear.turnSignal === 'left' &&
+      !overTenSecOncoming.active &&
+      overTenSecOncoming.reason === 'oncoming_blocked' &&
+      !overTenSecRedLight.active &&
+      overTenSecRedLight.reason === 'control_or_junction_forbidden' &&
+      !overTenSecCrosswalk.active &&
+      overTenSecCrosswalk.reason === 'control_or_junction_forbidden' &&
+      !mergeAfterTrafficPass.active &&
+      mergeAfterTrafficPass.reason === 'merging_back' &&
+      mergeAfterTrafficPass.targetLateralOffset === 0 &&
+      mergeAfterTrafficPass.turnSignal === 'right',
+    `under10=${underTenSec.reason}, clear=${overTenSecClear.reason}(${overTenSecClear.targetLateralOffset.toFixed(1)}), oncoming=${overTenSecOncoming.reason}, red=${overTenSecRedLight.reason}, cw=${overTenSecCrosswalk.reason}, merge=${mergeAfterTrafficPass.reason}`,
   );
 
   // Per-intersection decision groups & balanced straight / left / right turn selection
@@ -5885,6 +6138,243 @@ async function runAsyncRegressionTests(): Promise<void> {
       shallowWaterFx.maxFwdMult <= 0.3 &&
       recoveredSink === 0,
     `hwySink=${highwaySink.toFixed(2)}(bog=${highwayFx.isBoggedInSand}), atSink=${allTerrainSink.toFixed(2)}, mudSink=${mudSink.toFixed(2)}, waterCap=${shallowWaterFx.maxFwdMult}, cleared=${recoveredSink}`,
+  );
+}
+
+// ============================================================================
+// 38. AI Articulated Semi-Trucks (Fifth-Wheel Kinematics, Narrow Wide Turns & 6-8% Distribution)
+// ============================================================================
+{
+  const trSpec = AI_SEMI_TRACTOR_SPECS.cabover;
+  const trailerSpec = AI_SEMI_TRAILER_SPECS.standard;
+
+  // 38a. Fifth-wheel tractrix convergence & exact kingpin seating (straight + 90 deg turn + anti-jackknife)
+  let tX = 0;
+  let tY = 0;
+  let tAngle = 0; // North (0, -1)
+  let trX = 0;
+  let trY = trSpec.hitchOffsetY + trailerSpec.kingpinDist;
+  let trAngle = 0;
+
+  for (let i = 0; i < 10; i++) {
+    tY -= 10;
+    const step = stepFifthWheelTrailer({
+      tractorX: tX,
+      tractorY: tY,
+      tractorAngle: tAngle,
+      hitchOffsetY: trSpec.hitchOffsetY,
+      prevTrailerX: trX,
+      prevTrailerY: trY,
+      prevTrailerAngle: trAngle,
+      kingpinDist: trailerSpec.kingpinDist,
+      rearAxleY: trailerSpec.rearAxleY,
+    });
+    trX = step.x;
+    trY = step.y;
+    trAngle = step.angle;
+  }
+  const straightAligned = Math.abs(trAngle) < 1e-4 && Math.abs(trX) < 1e-4;
+
+  // Now turn tractor smoothly 90 degrees right (East) over 30 small steps
+  let maxArticObserved = 0;
+  for (let i = 0; i < 30; i++) {
+    tAngle += (Math.PI * 0.5) / 30;
+    tX += Math.sin(tAngle) * 6;
+    tY -= Math.cos(tAngle) * 6;
+    const step = stepFifthWheelTrailer({
+      tractorX: tX,
+      tractorY: tY,
+      tractorAngle: tAngle,
+      hitchOffsetY: trSpec.hitchOffsetY,
+      prevTrailerX: trX,
+      prevTrailerY: trY,
+      prevTrailerAngle: trAngle,
+      kingpinDist: trailerSpec.kingpinDist,
+      rearAxleY: trailerSpec.rearAxleY,
+    });
+    trX = step.x;
+    trY = step.y;
+    trAngle = step.angle;
+    maxArticObserved = Math.max(maxArticObserved, Math.abs(step.articulationRad));
+  }
+  const kingpinErr = Math.hypot(
+    trX + Math.sin(trAngle) * trailerSpec.kingpinDist - (tX - Math.sin(tAngle) * trSpec.hitchOffsetY),
+    trY - Math.cos(trAngle) * trailerSpec.kingpinDist - (tY + Math.cos(tAngle) * trSpec.hitchOffsetY),
+  );
+
+  // Instant 180 deg twist must clamp articulation to <= 1.22 rad (never jackknife 180 deg)
+  const jackknifeCheck = stepFifthWheelTrailer({
+    tractorX: tX,
+    tractorY: tY,
+    tractorAngle: tAngle + Math.PI,
+    hitchOffsetY: trSpec.hitchOffsetY,
+    prevTrailerX: trX,
+    prevTrailerY: trY,
+    prevTrailerAngle: trAngle,
+    kingpinDist: trailerSpec.kingpinDist,
+    rearAxleY: trailerSpec.rearAxleY,
+  });
+
+  check(
+    'AiSemiKinematics: fifth-wheel stays aligned straight, off-tracks naturally in turns, preserves kingpin distance, and resists jackknifing',
+    straightAligned &&
+      trAngle > 0.35 &&
+      kingpinErr < 1e-4 &&
+      maxArticObserved > 0.12 &&
+      Math.abs(jackknifeCheck.articulationRad) <= 1.2201,
+    `straight=${straightAligned}, trAng=${trAngle.toFixed(2)}, kpErr=${kingpinErr.toExponential(1)}, maxArt=${maxArticObserved.toFixed(2)}, clamp=${Math.abs(jackknifeCheck.articulationRad).toFixed(2)}`,
+  );
+
+  // 38b. Narrow-road wide-turn compensation, opposing clearance wait, & mutual AI yielding
+  const narrowGraph = buildTrafficLaneGraph(
+    [
+      {
+        id: 'nr_main',
+        surface: 'asphalt',
+        closed: false,
+        points: [
+          { x: 0, y: 400, w: 108 },
+          { x: 0, y: 0, w: 108 },
+        ],
+      },
+      {
+        id: 'nr_side',
+        surface: 'asphalt',
+        closed: false,
+        points: [
+          { x: 0, y: 0, w: 108 },
+          { x: 400, y: 0, w: 108 },
+        ],
+      },
+    ],
+    [],
+  );
+  const fromLane = narrowGraph.laneById.get('nr_main:fwd')!;
+  const rightConn = fromLane.connections.find((c) => c.turn === 'right' && !c.isUTurn)!;
+  const toLane = narrowGraph.laneById.get(rightConn.toLaneId)!;
+  const wideConn = buildArticulatedWideTurnConnection(rightConn, fromLane, toLane, 185);
+  const origMid = rightConn.arc[Math.floor(rightConn.arc.length * 0.5)];
+  const wideMid = wideConn.arc[Math.floor(wideConn.arc.length * 0.5)];
+
+  // Opposing car occupying narrow intersection swing pocket forces AI semi to wait; empty road clears it
+  const blockedClear = evaluateArticulatedTurnClearance({
+    tractorX: 27,
+    tractorY: 95,
+    approachAngle: 0,
+    conn: rightConn,
+    fromLane,
+    toLane,
+    waitTimerSec: 0,
+    obstacles: [{ x: -27, y: 15, angle: Math.PI, width: 26, length: 54, speed: 60 }],
+  });
+  const openClear = evaluateArticulatedTurnClearance({
+    tractorX: 27,
+    tractorY: 95,
+    approachAngle: 0,
+    conn: rightConn,
+    fromLane,
+    toLane,
+    waitTimerSec: 0,
+    obstacles: [],
+  });
+
+  // Mutual yield: oncoming car slows & pulls right when AI semi swings wide through corner
+  const aiEnv = buildAiArticulatedWideTurnEnvelope({
+    x: 22,
+    y: 12,
+    angle: 0.65,
+    vx: 30,
+    vy: -35,
+    speed: 46,
+    width: 36,
+    length: 72,
+    layer: 0,
+    isTurningArc: true,
+    turnDirection: 'right',
+    trailer: { x: 24, y: 112, angle: 0.08, width: 40, length: 185 },
+  });
+  const oncomingCarYield = evaluateWideTurnYield(18, -85, Math.PI, 27, 13, 0, aiEnv);
+
+  check(
+    'AiSemiNarrowRoads: expands wide-turn Bezier arc on narrow corners, waits for opposing cars, and triggers mutual yielding on oncoming cars',
+    wideConn.arcLength > rightConn.arcLength &&
+      wideMid.x <= origMid.x &&
+      blockedClear.shouldWait &&
+      !openClear.shouldWait &&
+      aiEnv.active &&
+      oncomingCarYield.shouldYield &&
+      oncomingCarYield.shoulderOffsetPx >= 6,
+    `arcLen=${rightConn.arcLength.toFixed(1)}->${wideConn.arcLength.toFixed(1)}, waitBlk=${blockedClear.shouldWait}, waitClr=${openClear.shouldWait}, yield=${oncomingCarYield.shouldYield}(off=${oncomingCarYield.shoulderOffsetPx.toFixed(1)})`,
+  );
+
+  // 38c. Contextual 6–8% fleet rarity & road-context weights (highway/port boosted, urban/narrow sparse, long trailers avoided on narrow)
+  const hwyLane: TrafficLane = {
+    id: 'hwy_1:fwd',
+    roadId: 'hwy_1',
+    dir: 1,
+    layer: 0,
+    oneWay: false,
+    lanesPerDir: 2,
+    surface: 'asphalt',
+    speedLimitPxS: 145,
+    points: [],
+    totalLength: 900,
+    controls: [],
+    connections: [],
+    junctions: [],
+    minX: 0,
+    minY: 0,
+    maxX: 900,
+    maxY: 200,
+  };
+  const hwyPortCtx = evaluateAiSemiSpawnContext({
+    lane: hwyLane,
+    laneWidth: 240,
+    nearPortOrIndustrial: true,
+    isSparseBiome: false,
+    currentSemiCount: 0,
+    currentTotalCount: 15,
+    hasBlockingSignAhead: false,
+  });
+  const narrowUrbanCtx = evaluateAiSemiSpawnContext({
+    lane: fromLane,
+    laneWidth: 104,
+    nearPortOrIndustrial: false,
+    isSparseBiome: false,
+    currentSemiCount: 0,
+    currentTotalCount: 15,
+    hasBlockingSignAhead: false,
+  });
+  const cappedUrbanCtx = evaluateAiSemiSpawnContext({
+    lane: fromLane,
+    laneWidth: 132,
+    nearPortOrIndustrial: false,
+    isSparseBiome: false,
+    currentSemiCount: 2,
+    currentTotalCount: 22,
+    hasBlockingSignAhead: false,
+  });
+
+  let sawUltraLongOnNarrow = false;
+  for (let i = 0; i < 40; i++) {
+    const combo = chooseAiSemiCombo(
+      { isHighway: false, nearPortOrIndustrial: false, isNarrowRoad: true },
+      () => (i + 0.5) / 40,
+    );
+    if (!AI_SEMI_TRAILER_SPECS[combo.trailerVariant].allowsNarrowUrban) {
+      sawUltraLongOnNarrow = true;
+    }
+  }
+
+  check(
+    'AiSemiDistribution: boosts spawn odds on highways/ports over narrow urban roads, enforces ~6-8% global fleet cap, and restricts oversized trailers on narrow streets',
+    hwyPortCtx.allowed &&
+      narrowUrbanCtx.allowed &&
+      hwyPortCtx.probability > narrowUrbanCtx.probability * 4 &&
+      !cappedUrbanCtx.allowed &&
+      !sawUltraLongOnNarrow &&
+      TRAFFIC_VEHICLE_SPECS.tractor_semi.heavy === true,
+    `hwyPort=${hwyPortCtx.probability}, narrow=${narrowUrbanCtx.probability}, capAllowed=${cappedUrbanCtx.allowed}, ultraLongOnNarrow=${sawUltraLongOnNarrow}`,
   );
 }
 
