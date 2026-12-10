@@ -19,6 +19,14 @@ import {
   getWorldMapBackdropIfReady,
 } from '../world/WorldMapBackdropCache';
 import { RoadNetwork } from '../systems/RoadNetwork';
+import {
+  clampWorldMapCamera as clampCamera,
+  computeLocateTruckCamera,
+  DEFAULT_WORLD_MAP_CAMERA as DEFAULT_CAMERA,
+  WORLD_MAP_MAX_ZOOM as MAX_ZOOM,
+  WORLD_MAP_MIN_ZOOM as MIN_ZOOM,
+  type WorldMapCamera as MapCamera,
+} from '../world/WorldMapCameraMath';
 import type { MainScene } from '../scenes/MainScene';
 
 interface WorldMapModalProps {
@@ -56,35 +64,6 @@ const WORLD_MIN_X = World.WORLD_MIN_X;
 const WORLD_MIN_Y = World.WORLD_MIN_Y;
 const WORLD_SPAN_W = World.WORLD_SPAN_W;
 const WORLD_SPAN_H = World.WORLD_SPAN_H;
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 48;
-
-interface MapCamera {
-  zoom: number;
-  centerX: number;
-  centerY: number;
-}
-
-const DEFAULT_CAMERA: MapCamera = {
-  zoom: 1,
-  centerX: WORLD_MIN_X + WORLD_SPAN_W / 2,
-  centerY: WORLD_MIN_Y + WORLD_SPAN_H / 2,
-};
-
-function clampCamera(zoom: number, centerX: number, centerY: number): MapCamera {
-  const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
-  const halfW = WORLD_SPAN_W / (2 * z);
-  const halfH = WORLD_SPAN_H / (2 * z);
-  const minCx = WORLD_MIN_X + halfW;
-  const maxCx = WORLD_MIN_X + WORLD_SPAN_W - halfW;
-  const minCy = WORLD_MIN_Y + halfH;
-  const maxCy = WORLD_MIN_Y + WORLD_SPAN_H - halfH;
-  return {
-    zoom: z,
-    centerX: minCx <= maxCx ? Math.max(minCx, Math.min(maxCx, centerX)) : DEFAULT_CAMERA.centerX,
-    centerY: minCy <= maxCy ? Math.max(minCy, Math.min(maxCy, centerY)) : DEFAULT_CAMERA.centerY,
-  };
-}
 
 export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   open,
@@ -453,7 +432,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const handleCenterOnTruck = useCallback(() => {
     setCamera((prev) =>
-      clampCamera(Math.max(prev.zoom, 2.2), activeTruckPos.x, activeTruckPos.y),
+      computeLocateTruckCamera(prev.zoom, activeTruckPos.x, activeTruckPos.y),
     );
   }, [activeTruckPos.x, activeTruckPos.y]);
 
@@ -655,8 +634,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 type="button"
                 data-testid="btn-world-map-center-truck"
                 onClick={handleCenterOnTruck}
-                title="Centrar no Camião Ativo"
-                aria-label="Centrar no Camião Ativo"
+                title="Localizar e Fazer Zoom no Camião Atual"
+                aria-label="Localizar e Fazer Zoom no Camião Atual"
                 className="p-1.5 rounded text-cyan-300 hover:text-white hover:bg-slate-800 transition-colors"
               >
                 <Crosshair className="w-3.5 h-3.5" />

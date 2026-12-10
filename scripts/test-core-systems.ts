@@ -111,6 +111,13 @@ import {
   type PersistedModeSession,
 } from '../src/systems/SessionPersistence';
 import { GpsSystem, collectWorldPois, resolveCrossWaterFerryStep } from '../src/systems/GpsSystem';
+import {
+  DEFAULT_WORLD_MAP_BOUNDS,
+  WORLD_MAP_MAX_ZOOM,
+  clampWorldMapCamera,
+  computeLocateTruckCamera,
+  getTruckLocateZoom,
+} from '../src/world/WorldMapCameraMath';
 import { SCHOOL_TRUCK_LIST } from '../src/systems/SchoolTruckCatalog';
 import {
   TRUCK_CATALOG,
@@ -6998,6 +7005,38 @@ async function runAsyncRegressionTests(): Promise<void> {
         sandboxAfterReset?.sandboxTruck?.type === 'tatra_phoenix_8x8' &&
         loadModeSession('sandbox') === null,
       `tod=${todExp.dayProgress.toFixed(3)}, gpsInit=${afterInitialSync.dest?.label}, leg2Auto=${afterLeg2.isAuto}, careerCleared=${careerAfterReset === null}`,
+    );
+  }
+
+  // Strategic World Map locate-truck zoom & clamping
+  {
+    const targetZoom = getTruckLocateZoom(DEFAULT_WORLD_MAP_BOUNDS);
+    const fromOverview = computeLocateTruckCamera(1, 5760, 4700, DEFAULT_WORLD_MAP_BOUNDS);
+    const fromDeepZoom = computeLocateTruckCamera(32, 92000, -18000, DEFAULT_WORLD_MAP_BOUNDS);
+    const nearEdge = computeLocateTruckCamera(
+      1,
+      DEFAULT_WORLD_MAP_BOUNDS.worldMinX + 50,
+      DEFAULT_WORLD_MAP_BOUNDS.worldMinY + 50,
+      DEFAULT_WORLD_MAP_BOUNDS,
+    );
+    const clampedZoom = clampWorldMapCamera(999, 5760, 4700, DEFAULT_WORLD_MAP_BOUNDS);
+    const worldMapSrc = fs.readFileSync('src/components/WorldMapModal.tsx', 'utf8');
+
+    check(
+      'WorldMapCameraMath: locate-truck zooms closely to active truck, preserves deeper zoom & clamps edges',
+      targetZoom >= 12 &&
+        fromOverview.zoom === targetZoom &&
+        fromOverview.centerX === 5760 &&
+        fromOverview.centerY === 4700 &&
+        fromDeepZoom.zoom === 32 &&
+        fromDeepZoom.centerX === 92000 &&
+        fromDeepZoom.centerY === -18000 &&
+        nearEdge.zoom === targetZoom &&
+        nearEdge.centerX >= DEFAULT_WORLD_MAP_BOUNDS.worldMinX + DEFAULT_WORLD_MAP_BOUNDS.worldSpanW / (2 * targetZoom) - 1e-6 &&
+        nearEdge.centerY >= DEFAULT_WORLD_MAP_BOUNDS.worldMinY + DEFAULT_WORLD_MAP_BOUNDS.worldSpanH / (2 * targetZoom) - 1e-6 &&
+        clampedZoom.zoom === WORLD_MAP_MAX_ZOOM &&
+        worldMapSrc.includes('computeLocateTruckCamera(prev.zoom, activeTruckPos.x, activeTruckPos.y)'),
+      `targetZoom=${targetZoom}, overviewZoom=${fromOverview.zoom}, deepZoom=${fromDeepZoom.zoom}`,
     );
   }
 }
