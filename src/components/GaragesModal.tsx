@@ -40,7 +40,7 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Hubs e Garagens"
+      aria-label="HUBs"
       className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[60] flex items-center justify-center p-2 sm:p-4"
       onClick={onClose}
     >
@@ -54,8 +54,8 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
               <MapPin className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-xl font-black text-white leading-snug">HUBS &amp; GARAGENS</h2>
-              <p className="text-[11px] sm:text-xs text-slate-400">
+              <h2 className="text-[18px] sm:text-[22px] font-black text-white leading-snug">HUBs</h2>
+              <p className="text-[12px] sm:text-[13px] text-slate-400">
                 Completa missões reais em cada região para dominar o HUB e desbloquear vantagens operacionais.
               </p>
             </div>
@@ -63,7 +63,7 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
           <button
             onClick={onClose}
             aria-label="Fechar"
-            className="text-slate-400 hover:text-white text-sm px-2 py-1 bg-slate-900 rounded shrink-0"
+            className="text-slate-400 hover:text-white text-[15px] px-2 py-1 bg-slate-900 rounded shrink-0"
           >
             ✕
           </button>
@@ -104,32 +104,32 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
                       <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-slate-950/15" />
                       <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2">
                         <span
-                          className="px-2 py-0.5 rounded font-black text-[11px] font-mono bg-slate-950/92"
+                          className="px-2 py-0.5 rounded font-black text-[12px] font-mono bg-slate-950/92"
                           style={{ color: hub.color, border: `1px solid ${hub.color}88` }}
                         >
                           {hub.badge} • HUB REGIONAL
                         </span>
                         {dominated ? (
-                          <span className="px-2 py-0.5 rounded bg-slate-950/85 text-amber-400 text-[11px] font-black flex items-center gap-1 animate-pulse">
+                          <span className="px-2 py-0.5 rounded bg-slate-950/85 text-amber-400 text-[12px] font-black flex items-center gap-1 animate-pulse">
                             <Sparkles className="w-3 h-3" /> NÉON 100%
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded bg-slate-950/80 text-slate-200 text-[11px] font-mono">
+                          <span className="px-2 py-0.5 rounded bg-slate-950/80 text-slate-200 text-[12px] font-mono">
                             {progressPct}% DOMINADO
                           </span>
                         )}
                       </div>
                       <div className="absolute bottom-2 left-3 right-3">
-                        <h3 className="font-bold text-base text-white drop-shadow leading-tight">{hub.name}</h3>
+                        <h3 className="font-bold text-[18px] text-white drop-shadow leading-tight">{hub.name}</h3>
                       </div>
                     </div>
 
                     <div className="p-4 pt-3 space-y-3">
-                      <p className="text-xs text-slate-400">{hub.description}</p>
+                      <p className="text-[13px] text-slate-400">{hub.description}</p>
 
                       {/* Progress Bar + Real Reputation Telemetry */}
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                        <div className="flex items-center justify-between text-[12px] font-mono tabular-nums">
                           <span className="text-slate-300">
                             {isSandbox
                               ? 'Modo Sandbox'
@@ -152,13 +152,13 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
 
                       {/* Real HUB Dominance Perks */}
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-mono text-slate-300 font-semibold flex items-center justify-between">
+                        <div className="text-[12px] font-mono text-slate-300 font-semibold flex items-center justify-between">
                           <span>Benefícios de Domínio:</span>
                           <span className={dominated ? 'text-emerald-400' : 'text-slate-500'}>
                             {dominated ? 'Ativos' : 'Bloqueados (100%)'}
                           </span>
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                        <div className="grid grid-cols-2 gap-1.5 text-[12px]">
                           <div
                             className={`px-2 py-1.5 rounded border flex items-center gap-1.5 ${
                               dominated
@@ -204,7 +204,7 @@ export const GaragesModal: React.FC<GaragesModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="px-4 py-2.5 border-t border-slate-800 text-[11px] flex items-center justify-between gap-2">
+                  <div className="px-4 py-2.5 border-t border-slate-800 text-[12px] flex items-center justify-between gap-2">
                     <button
                       type="button"
                       data-testid={`btn-hub-gps-${hub.id}`}

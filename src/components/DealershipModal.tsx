@@ -126,10 +126,10 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                   <Store className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug truncate">
+                  <h2 className="text-[18px] sm:text-[20px] font-bold text-white tracking-tight leading-snug truncate">
                     {stand.name}
                   </h2>
-                  <div className="text-[11px] font-medium flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <div className="text-[12px] font-medium flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span style={{ color: stand.accentColor }}>{stand.subtitle}</span>
                     <span className="text-slate-600" aria-hidden="true">·</span>
                     <span className="text-slate-300 font-mono tabular-nums">
@@ -148,7 +148,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                   </div>
                 </div>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-400 mt-1.5 leading-relaxed">
+              <p className="text-[12px] sm:text-[13px] text-slate-400 mt-1.5 leading-relaxed">
                 {stand.description}
               </p>
             </div>
@@ -161,14 +161,14 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onOpenWorldMapStands();
               }}
-              className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
+              className="px-3 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
             >
               <Compass className="w-3.5 h-3.5 text-cyan-400" />
               Outros Stands
@@ -179,7 +179,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                 onClose();
                 onOpenFleet();
               }}
-              className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
+              className="px-3 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
             >
               <Truck className="w-3.5 h-3.5" />
               Minha Frota
@@ -200,7 +200,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
           {!isSandbox && (
             <div
               data-testid="dealership-base-banner"
-              className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+              className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[13px] ${
                 careerBaseGate.ok
                   ? 'border-cyan-500/35 bg-cyan-950/20 text-slate-200'
                   : 'border-amber-500/40 bg-amber-950/30 text-amber-100'
@@ -224,7 +224,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                     onClose();
                     onOpenBase();
                   }}
-                  className="min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap shrink-0"
                 >
                   Abrir Empresa &amp; Base
                 </button>
@@ -280,11 +280,11 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                                 backgroundColor: `#${spec.cabColor.toString(16).padStart(6, '0')}`,
                               }}
                             />
-                            <h3 className="text-sm font-bold text-white truncate tracking-tight">
+                            <h3 className="text-[15px] font-bold text-white truncate tracking-tight">
                               {spec.name}
                             </h3>
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                          <div className="text-[12px] text-slate-400 mt-0.5 tabular-nums">
                             {spec.axleConfig}
                             {spec.isRigid ? ' · Rígido' : ' · Trator'} · Carta {spec.requiredLicense}
                           </div>
@@ -292,19 +292,19 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
 
                         <div className="text-right shrink-0">
                           {isActive ? (
-                            <span className="text-xs font-semibold text-cyan-300 flex items-center gap-1 whitespace-nowrap">
+                            <span className="text-[13px] font-semibold text-cyan-300 flex items-center gap-1 whitespace-nowrap">
                               <Truck className="w-3.5 h-3.5" />
                               Em Condução
                             </span>
                           ) : isOwned ? (
-                            <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1 whitespace-nowrap">
+                            <span className="text-[13px] font-semibold text-emerald-400 flex items-center gap-1 whitespace-nowrap">
                               <CheckCircle className="w-3.5 h-3.5" />
                               Na Tua Frota
                             </span>
                           ) : (
                             <div className="font-mono tabular-nums">
                               <div
-                                className={`text-sm font-bold ${
+                                className={`text-[15px] font-bold ${
                                   isSandbox
                                     ? 'text-amber-300'
                                     : canAfford
@@ -314,7 +314,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                               >
                                 {isSandbox ? '0 € (Sandbox)' : formatEur(spec.priceEur)}
                               </div>
-                              <div className="text-[10px] font-sans text-slate-400 flex items-center justify-end gap-1">
+                              <div className="text-[11px] font-sans text-slate-400 flex items-center justify-end gap-1">
                                 {canAcquire ? (
                                   <span style={{ color: stand.accentColor }} className="flex items-center gap-0.5 font-semibold">
                                     <ShieldCheck className="w-3 h-3" /> Disponível
@@ -330,19 +330,19 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                         </div>
                       </div>
 
-                      <p className="text-xs text-slate-400 leading-relaxed">{spec.description}</p>
+                      <p className="text-[13px] text-slate-400 leading-relaxed">{spec.description}</p>
 
                       {/* Technical specs strip */}
-                      <div className="grid grid-cols-3 gap-2 border-t border-slate-800/80 pt-2.5 text-[11px] font-mono tabular-nums">
+                      <div className="grid grid-cols-3 gap-2 border-t border-slate-800/80 pt-2.5 text-[12px] font-mono tabular-nums">
                         <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1">
                             <Gauge className="w-3 h-3 text-cyan-400" />
                             Vel. Máx
                           </div>
                           <div className="text-slate-100 font-bold mt-0.5">{topSpeedKmh} km/h</div>
                         </div>
                         <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1">
                             <Fuel className="w-3 h-3 text-amber-400" />
                             Consumo
                           </div>
@@ -351,7 +351,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                           </div>
                         </div>
                         <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-500">Depósito</div>
+                          <div className="text-[11px] text-slate-500">Depósito</div>
                           <div className="text-slate-100 font-bold mt-0.5">
                             {spec.fuelCapacityL} {unitLabel}
                           </div>
@@ -360,7 +360,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
 
                       {/* Purchase requirements checklist when not yet eligible */}
                       {!isSandbox && !isOwned && (!hasLicense || !canAfford) && (
-                        <div className="border-t border-slate-800/80 pt-2.5 space-y-1 text-[11px]">
+                        <div className="border-t border-slate-800/80 pt-2.5 space-y-1 text-[12px]">
                           <div className={hasLicense ? 'text-emerald-400' : 'text-amber-300'}>
                             {hasLicense ? '✓ ' : '• '}
                             Carta de Condução Classe {spec.requiredLicense}
@@ -384,7 +384,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                           onClose();
                           onOpenFleet();
                         }}
-                        className="w-full py-2 px-4 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 transition-colors whitespace-nowrap"
+                        className="w-full py-2 px-4 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 transition-colors whitespace-nowrap"
                       >
                         Em Condução · Ver na Frota
                       </button>
@@ -396,7 +396,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                             onClose();
                             onOpenFleet();
                           }}
-                          className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
+                          className="px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
                         >
                           Ver na Frota
                         </button>
@@ -407,7 +407,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                             onSwapTruck(state.id, isSandbox && !(withinSwapRange && isStopped));
                             onClose();
                           }}
-                          className={`flex-1 py-2 px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`flex-1 py-2 px-3.5 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                             canSwapOwned
                               ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                               : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -433,7 +433,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                             onClick={() => {
                               onAcquireTruck(dealershipId, spec.id, false);
                             }}
-                            className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
+                            className="px-3 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
                           >
                             Comprar p/ Frota
                           </button>
@@ -444,7 +444,7 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                               onAcquireTruck(dealershipId, spec.id, true);
                               onClose();
                             }}
-                            className="flex-1 py-2 px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap text-slate-950 hover:opacity-90"
+                            className="flex-1 py-2 px-3.5 rounded-lg text-[13px] font-bold transition-colors whitespace-nowrap text-slate-950 hover:opacity-90"
                             style={{ backgroundColor: stand.accentColor }}
                           >
                             Adquirir e Conduzir
@@ -457,14 +457,14 @@ export const DealershipModal: React.FC<DealershipModalProps> = ({
                           onClick={() => {
                             onAcquireTruck(dealershipId, spec.id, false);
                           }}
-                          className="w-full min-h-[40px] py-2 px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap text-slate-950 hover:opacity-90 font-mono tabular-nums"
+                          className="w-full min-h-[40px] py-2 px-3.5 rounded-lg text-[13px] font-bold transition-colors whitespace-nowrap text-slate-950 hover:opacity-90 font-mono tabular-nums"
                           style={{ backgroundColor: stand.accentColor }}
                         >
                           Comprar · Entregar na Base · {formatEur(spec.priceEur)}
                         </button>
                       )
                     ) : (
-                      <div className="w-full py-2 px-3 rounded-lg text-xs font-medium text-center bg-slate-900/70 text-slate-400 border border-slate-800">
+                      <div className="w-full py-2 px-3 rounded-lg text-[13px] font-medium text-center bg-slate-900/70 text-slate-400 border border-slate-800">
                         {!hasLicense
                           ? `Requer Carta ${spec.requiredLicense} na Escola de Camionagem`
                           : !canAfford

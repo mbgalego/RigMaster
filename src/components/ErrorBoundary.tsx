@@ -18,11 +18,11 @@ export class AppErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorB
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('[RigMaster] Uncaught UI error:', error, info);
     const msg = error?.message || '';
-    const isStaleReactPrebundle =
-      /Invalid hook call|reading '(useRef|useState|useEffect|useContext|useMemo|useCallback|useReducer)'/i.test(
+    const isStaleBundleOrModule =
+      /Invalid hook call|reading '(useRef|useState|useEffect|useContext|useMemo|useCallback|useReducer)'|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
         msg,
       );
-    if (isStaleReactPrebundle) {
+    if (isStaleBundleOrModule) {
       try {
         const now = Date.now();
         const prev = Number(sessionStorage.getItem('rigmaster_hook_reload') || 0);

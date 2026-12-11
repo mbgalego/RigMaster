@@ -56,7 +56,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
     <>
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-6 py-3.5 sm:py-4">
         {damagedParts.length === 0 && (
-          <div className="mb-3 px-3.5 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center justify-between gap-2">
+          <div className="mb-3 px-3.5 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[13px] text-emerald-300 flex items-center justify-between gap-2">
             <span>Todos os sistemas do veículo estão a 100% — sem reparações pendentes.</span>
             <span className="font-mono tabular-nums font-semibold">0 €</span>
           </div>
@@ -129,8 +129,8 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
 
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                      <div className="text-sm font-semibold text-white">{part.label}</div>
-                      <div className="flex items-center gap-2 font-mono tabular-nums text-xs">
+                      <div className="text-[15px] font-semibold text-white">{part.label}</div>
+                      <div className="flex items-center gap-2 font-mono tabular-nums text-[13px]">
                         <span className={`font-semibold ${meta.textClass}`}>
                           {Math.round(part.healthPct)}% · {meta.label}
                         </span>
@@ -144,14 +144,14 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
                       />
                     </div>
 
-                    <p className="text-[11px] text-slate-400 leading-snug">{part.description}</p>
+                    <p className="text-[12px] text-slate-400 leading-snug">{part.description}</p>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-7 sm:pl-0">
                   <div className="text-right font-mono tabular-nums min-w-[78px]">
                     <div
-                      className={`text-sm font-bold ${
+                      className={`text-[15px] font-bold ${
                         !part.needsRepair
                           ? 'text-slate-500'
                           : canAffordSingle
@@ -162,7 +162,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
                       {part.needsRepair ? formatEur(displayCost) : '0 €'}
                     </div>
                     {part.needsRepair && (
-                      <div className="text-[10px] text-slate-500">
+                      <div className="text-[11px] text-slate-500">
                         −{Math.round(part.damagePct)}% dano
                       </div>
                     )}
@@ -176,7 +176,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
                       e.stopPropagation();
                       onRepairParts([part.id]);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1.5 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       !part.needsRepair
                         ? 'bg-slate-900 text-slate-600 border border-slate-800 cursor-default'
                         : canRepairSingle
@@ -200,7 +200,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
       {/* Sticky Repair Order Summary Footer */}
       <div className="px-3.5 sm:px-6 py-3 border-t border-slate-800 bg-slate-900/75 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
         <div className="space-y-0.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
             <span className="text-slate-300 font-medium">
               Selecionadas:{' '}
               <strong className="font-mono tabular-nums text-white">
@@ -235,7 +235,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
             )}
           </div>
           {damagedParts.length > 0 && (
-            <div className="flex items-center gap-3 text-[11px]">
+            <div className="flex items-center gap-3 text-[12px]">
               <button
                 type="button"
                 onClick={onSelectAllDamaged}
@@ -260,7 +260,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
             data-testid="btn-repair-selected"
             disabled={!canModify || selectedDamagedParts.length === 0 || !canAffordSelected}
             onClick={() => onRepairParts(selectedDamagedParts.map((p) => p.id))}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-[13px] font-bold transition-colors whitespace-nowrap ${
               canModify && selectedDamagedParts.length > 0 && canAffordSelected
                 ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                 : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -279,7 +279,7 @@ export const WorkshopRepairsTab: React.FC<WorkshopRepairsTabProps> = ({
               data-testid="btn-repair-all"
               disabled={!canModify || !canAffordAll}
               onClick={() => onRepairParts(damagedParts.map((p) => p.id))}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                 canModify && canAffordAll
                   ? 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-600'
                   : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'

@@ -67,13 +67,13 @@ export const FerryModal: React.FC<FerryModalProps> = ({
               <Ship className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
                 Transporte Marítimo Ro-Ro
               </div>
-              <h2 className="text-base sm:text-lg font-bold text-white leading-snug truncate">
+              <h2 className="text-[18px] sm:text-[20px] font-bold text-white leading-snug truncate">
                 {info.terminalName}
               </h2>
-              <p className="text-xs text-slate-400 leading-snug mt-0.5">{info.subtitle}</p>
+              <p className="text-[13px] text-slate-400 leading-snug mt-0.5">{info.subtitle}</p>
             </div>
           </div>
           <button
@@ -87,7 +87,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
         </div>
 
         {/* Status Bar */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-slate-800/80 bg-slate-900/50 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="px-4 sm:px-6 py-2.5 border-b border-slate-800/80 bg-slate-900/50 flex flex-wrap items-center justify-between gap-2 text-[13px] shrink-0">
           <div className="flex items-center gap-2 text-slate-300">
             <Anchor className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>{rigLabel}</span>
@@ -102,7 +102,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
         </div>
 
         {!info.readyToBoard && (
-          <div className="mx-4 sm:mx-6 mt-3 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-950/35 text-xs text-amber-200 flex items-center gap-2 shrink-0">
+          <div className="mx-4 sm:mx-6 mt-3 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-950/35 text-[13px] text-amber-200 flex items-center gap-2 shrink-0">
             <Compass className="w-4 h-4 text-amber-400 shrink-0" />
             <span>{info.hint}</span>
           </div>
@@ -111,7 +111,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
         {/* Available Sea Routes */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3">
           {info.routes.length === 0 ? (
-            <div className="text-center py-8 text-sm text-slate-400">
+            <div className="text-center py-8 text-[15px] text-slate-400">
               Sem ligações marítimas ativas a partir deste cais.
             </div>
           ) : (
@@ -129,21 +129,21 @@ export const FerryModal: React.FC<FerryModalProps> = ({
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: opt.destination.color }}
                       />
-                      <span className="text-sm font-bold text-white">
+                      <span className="text-[15px] font-bold text-white">
                         {opt.destination.shortName}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-cyan-300">
+                      <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] font-mono text-cyan-300">
                         {opt.destination.biomeLabel}
                       </span>
                       {opt.destination.isOffshoreIsland && (
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-mono text-emerald-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[11px] font-mono text-emerald-300 font-semibold">
                           Ilha Exclusiva Ferry
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-slate-300 font-medium">{opt.route.name}</div>
-                    <p className="text-[11px] text-slate-400 leading-snug">{opt.route.scenicNote}</p>
-                    <div className="flex items-center gap-3 pt-0.5 text-[11px] font-mono text-slate-400">
+                    <div className="text-[13px] text-slate-300 font-medium">{opt.route.name}</div>
+                    <p className="text-[12px] text-slate-400 leading-snug">{opt.route.scenicNote}</p>
+                    <div className="flex items-center gap-3 pt-0.5 text-[12px] font-mono text-slate-400">
                       <span className="inline-flex items-center gap-1">
                         <Waves className="w-3.5 h-3.5 text-cyan-400" />
                         {opt.route.distanceNm} NM
@@ -158,7 +158,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
                   <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800/80">
                     <div className="text-right">
                       <div
-                        className={`text-sm sm:text-base font-mono font-extrabold ${
+                        className={`text-[15px] sm:text-[18px] font-mono font-extrabold ${
                           opt.isSandbox
                             ? 'text-emerald-300'
                             : opt.canAfford
@@ -169,7 +169,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
                         {opt.isSandbox ? 'Grátis' : formatEur(opt.fareEur)}
                       </div>
                       {!opt.isSandbox && !opt.canAfford && (
-                        <div className="text-[10px] text-red-400 font-semibold">Saldo insuficiente</div>
+                        <div className="text-[11px] text-red-400 font-semibold">Saldo insuficiente</div>
                       )}
                     </div>
 
@@ -178,7 +178,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
                       data-testid={`btn-board-ferry-${opt.route.id}`}
                       disabled={disabled}
                       onClick={() => onBoardRoute(opt.route.id)}
-                      className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 whitespace-nowrap ${
+                      className={`px-3.5 py-2 rounded-lg text-[13px] font-extrabold transition flex items-center gap-1.5 whitespace-nowrap ${
                         disabled
                           ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                           : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 shadow-md shadow-cyan-500/20 active:scale-95'
@@ -195,7 +195,7 @@ export const FerryModal: React.FC<FerryModalProps> = ({
         </div>
 
         {/* Footer tip */}
-        <div className="px-4 sm:px-6 py-2.5 border-t border-slate-800 bg-slate-950 text-[11px] text-slate-400 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-6 py-2.5 border-t border-slate-800 bg-slate-950 text-[12px] text-slate-400 flex items-center justify-between gap-2 shrink-0">
           <span className="inline-flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             Na chegada o conjunto já fica voltado para a rampa — basta acelerar em frente.
@@ -244,15 +244,15 @@ export const FerryCrossingOverlay: React.FC<FerryCrossingOverlayProps> = ({ cros
               <Ship className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
                 Travessia Marítima em Curso
               </div>
-              <div className="text-sm sm:text-base font-bold text-white leading-tight">
+              <div className="text-[15px] sm:text-[18px] font-bold text-white leading-tight">
                 {crossing.fromName} → {crossing.toName}
               </div>
             </div>
           </div>
-          <span className="text-xs font-mono font-bold text-cyan-300 tabular-nums">{pct}%</span>
+          <span className="text-[13px] font-mono font-bold text-cyan-300 tabular-nums">{pct}%</span>
         </div>
 
         {/* Animated Maritime Route Track */}
@@ -271,7 +271,7 @@ export const FerryCrossingOverlay: React.FC<FerryCrossingOverlayProps> = ({ cros
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+        <div className="flex items-center justify-between text-[12px] font-mono text-slate-400">
           <span>{crossing.distanceNm} NM · {formatCrossingDuration(crossing.crossingMinutes)}</span>
           <span className="text-sky-300">{crossing.toBiomeLabel}</span>
         </div>

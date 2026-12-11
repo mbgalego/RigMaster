@@ -187,7 +187,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
               <div
-                className="w-11 h-11 rounded-lg border flex flex-col items-center justify-center shrink-0 font-mono font-black tracking-wider text-xs"
+                className="w-11 h-11 rounded-lg border flex flex-col items-center justify-center shrink-0 font-mono font-black tracking-wider text-[13px]"
                 style={{
                   backgroundColor: `${company.accentColor}20`,
                   borderColor: `${company.accentColor}70`,
@@ -197,10 +197,10 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                 {company.tag}
               </div>
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug truncate">
+                <h2 className="text-[18px] sm:text-[20px] font-bold text-white tracking-tight leading-snug truncate">
                   {company.name}
                 </h2>
-                <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <div className="text-[13px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="text-slate-200 font-medium">{currentTier.label}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums text-slate-300">
@@ -237,7 +237,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                 onSetGpsToBase();
                 onClose();
               }}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             >
               <Compass className="w-3.5 h-3.5" />
               <span>{isAtBase ? 'Na Base' : `GPS · ${distToBaseKm} km`}</span>
@@ -248,7 +248,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                 onClose();
                 onOpenDealershipsMap();
               }}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             >
               <Store className="w-3.5 h-3.5 text-amber-400" />
               <span>Stands</span>
@@ -267,7 +267,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6">
           {hasActiveExam && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
+            <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-[13px] text-amber-200">
               Exame prático em curso — investimentos, recolha de frota e trocas permanecem bloqueados até concluíres ou cancelares o exame.
             </div>
           )}
@@ -281,40 +281,40 @@ export const BaseModal: React.FC<BaseModalProps> = ({
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <h3 className="text-[15px] font-semibold text-white flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-cyan-400 shrink-0" />
                     Identidade da Empresa
                   </h3>
-                  <span className="text-xs text-slate-400 font-mono">0 € custo</span>
+                  <span className="text-[13px] text-slate-400 font-mono">0 € custo</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <label className="sm:col-span-2 flex flex-col gap-1">
-                    <span className="text-xs text-slate-400">Nome da transportadora</span>
+                    <span className="text-[13px] text-slate-400">Nome da transportadora</span>
                     <input
                       type="text"
                       data-testid="input-company-name"
                       value={draftName}
                       maxLength={32}
                       onChange={(e) => setDraftName(e.target.value)}
-                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-medium text-white focus:outline-none focus:border-cyan-400"
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[13px] font-medium text-white focus:outline-none focus:border-cyan-400"
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-xs text-slate-400">Sigla (2–4)</span>
+                    <span className="text-[13px] text-slate-400">Sigla (2–4)</span>
                     <input
                       type="text"
                       data-testid="input-company-tag"
                       value={draftTag}
                       maxLength={4}
                       onChange={(e) => setDraftTag(e.target.value.toUpperCase())}
-                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono font-bold uppercase text-white focus:outline-none focus:border-cyan-400"
+                      className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[13px] font-mono font-bold uppercase text-white focus:outline-none focus:border-cyan-400"
                     />
                   </label>
                 </div>
 
                 <div className="space-y-1.5">
-                  <span className="text-xs text-slate-400 block">Cor corporativa (Sede, Placas &amp; Mapa)</span>
+                  <span className="text-[13px] text-slate-400 block">Cor corporativa (Sede, Placas &amp; Mapa)</span>
                   <div className="flex flex-wrap items-center gap-2">
                     {BASE_ACCENT_COLORS.map((c) => {
                       const active = draftColor.toLowerCase() === c.hex.toLowerCase();
@@ -341,14 +341,14 @@ export const BaseModal: React.FC<BaseModalProps> = ({
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-800/80">
-                <span className="text-xs text-emerald-400 font-medium">
+                <span className="text-[13px] text-emerald-400 font-medium">
                   {savedNotice ? 'Identidade atualizada no mapa.' : ''}
                 </span>
                 <button
                   type="submit"
                   data-testid="btn-save-company-profile"
                   disabled={!profileDirty}
-                  className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] px-4 py-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     profileDirty
                       ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
                       : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -364,14 +364,14 @@ export const BaseModal: React.FC<BaseModalProps> = ({
               <div className="space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-white">
+                    <h3 className="text-[15px] font-semibold text-white">
                       Pátio Operacional e Vagas de Estacionamento
                     </h3>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-[13px] text-slate-400 mt-0.5">
                       {currentTier.description}
                     </p>
                   </div>
-                  <div className="text-right font-mono tabular-nums text-xs shrink-0">
+                  <div className="text-right font-mono tabular-nums text-[13px] shrink-0">
                     <div className="text-white font-bold">
                       {currentTier.footprintLabel}
                     </div>
@@ -396,9 +396,9 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                               : 'bg-slate-950/60 border-slate-800 text-slate-400'
                         }`}
                       >
-                        <div className="text-xs font-bold">Nível {lv}</div>
-                        <div className="text-xs text-slate-300 mt-0.5">{tier.slots} vagas</div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
+                        <div className="text-[13px] font-bold">Nível {lv}</div>
+                        <div className="text-[13px] text-slate-300 mt-0.5">{tier.slots} vagas</div>
+                        <div className="text-[12px] text-slate-400 mt-0.5">
                           {unlocked ? 'Ativo' : formatEur(tier.upgradeCostEur)}
                         </div>
                       </div>
@@ -408,7 +408,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
 
                 {/* Slot Usage Bar */}
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                  <div className="flex items-center justify-between text-[13px] font-mono tabular-nums">
                     <span className="text-slate-300">Ocupação do Pátio</span>
                     <span className="text-white font-bold">
                       {usedSlots} / {slotCapacity} vagas ocupadas
@@ -429,12 +429,12 @@ export const BaseModal: React.FC<BaseModalProps> = ({
               {/* Yard Action Footer */}
               <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
                 {isSandbox ? (
-                  <div className="text-xs text-amber-300">
+                  <div className="text-[13px] text-amber-300">
                     Modo Sandbox: complexo logístico Nível 4 (24 vagas) e todas as instalações ativos sem custo.
                   </div>
                 ) : nextTier ? (
                   <>
-                    <div className="text-xs text-slate-300 min-w-0">
+                    <div className="text-[13px] text-slate-300 min-w-0">
                       <span className="font-semibold text-white">
                         {yardLevel === 0 ? 'Fundar Sede:' : 'Próxima Expansão:'} {nextTier.label}
                       </span>
@@ -453,7 +453,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                       data-testid="btn-base-yard-upgrade"
                       disabled={!canAffordNextYard || hasActiveExam}
                       onClick={onPurchaseOrExpandYard}
-                      className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 font-mono tabular-nums ${
+                      className={`min-h-[42px] px-4 py-2 rounded-lg text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 font-mono tabular-nums ${
                         canAffordNextYard && !hasActiveExam
                           ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                           : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -465,7 +465,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                     </button>
                   </>
                 ) : (
-                  <div className="text-xs font-semibold text-emerald-400">
+                  <div className="text-[13px] font-semibold text-emerald-400">
                     Capacidade máxima atingida — Mega Parque Nível 4 com 24 vagas operacionais.
                   </div>
                 )}
@@ -476,10 +476,10 @@ export const BaseModal: React.FC<BaseModalProps> = ({
           {/* Facilities Section */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-white">
+              <h3 className="text-[15px] font-semibold text-white">
                 Instalações da Sede
               </h3>
-              <span className="text-xs text-slate-400">
+              <span className="text-[13px] text-slate-400">
                 Ordem livre após compra do Pátio Base (Nível 1) · Investimento único
               </span>
             </div>
@@ -515,14 +515,14 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                             <Icon className="w-4 h-4" />
                           </span>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-white truncate">
+                            <div className="text-[15px] font-semibold text-white truncate">
                               {spec.name}
                             </div>
-                            <div className="text-xs text-slate-400">{spec.perkLabel}</div>
+                            <div className="text-[13px] text-slate-400">{spec.perkLabel}</div>
                           </div>
                         </div>
                         <span
-                          className={`text-xs font-mono tabular-nums font-bold shrink-0 ${
+                          className={`text-[13px] font-mono tabular-nums font-bold shrink-0 ${
                             built ? 'text-emerald-400' : 'text-amber-300'
                           }`}
                         >
@@ -530,7 +530,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                         </span>
                       </div>
 
-                      <p className="text-xs text-slate-400 leading-relaxed">{spec.summary}</p>
+                      <p className="text-[13px] text-slate-400 leading-relaxed">{spec.summary}</p>
                     </div>
 
                     <div className="pt-2 border-t border-slate-800/80">
@@ -543,12 +543,12 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                               onClose();
                               onOpenBaseDispatch();
                             }}
-                            className="w-full min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors whitespace-nowrap"
+                            className="w-full min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors whitespace-nowrap"
                           >
                             Abrir Despacho de Missões
                           </button>
                         ) : (
-                          <div className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-medium text-emerald-300 bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-center">
+                          <div className="min-h-[40px] px-3 py-2 rounded-lg text-[13px] font-medium text-emerald-300 bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-center">
                             Operacional na Base
                           </div>
                         )
@@ -558,7 +558,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                           data-testid={`btn-buy-facility-${fid}`}
                           disabled={!canBuild}
                           onClick={() => onPurchaseFacility(fid)}
-                          className={`w-full min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap font-mono tabular-nums ${
+                          className={`w-full min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap font-mono tabular-nums ${
                             canBuild
                               ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
                               : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -581,17 +581,17 @@ export const BaseModal: React.FC<BaseModalProps> = ({
           {/* Parking Slots & Fleet Recovery */}
           <section className="space-y-3 border-t border-slate-800 pt-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <h3 className="text-[15px] font-semibold text-white flex items-center gap-2">
                 <Truck className="w-4 h-4 text-cyan-400 shrink-0" />
                 Vagas do Pátio &amp; Frota Estacionada
               </h3>
-              <span className="text-xs text-slate-400">
+              <span className="text-[13px] text-slate-400">
                 Em Carreira, novas compras são entregues aqui e trocas de camião decorrem dentro da Base
               </span>
             </div>
 
             {slotCapacity === 0 ? (
-              <div className="rounded-xl border border-slate-800 bg-slate-900/35 px-4 py-5 text-xs text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/35 px-4 py-5 text-[13px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   Ainda não tens terreno próprio. Começas com 1 camião ativo; ao adquirir o Pátio Inicial (Nível 1 · 3 vagas) desbloqueias vagas para expandir a frota nos Stands.
                 </div>
@@ -600,7 +600,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                     type="button"
                     disabled={!canAffordNextYard || hasActiveExam}
                     onClick={onPurchaseOrExpandYard}
-                    className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 font-mono tabular-nums ${
+                    className={`min-h-[40px] px-4 py-2 rounded-lg text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 font-mono tabular-nums ${
                       canAffordNextYard && !hasActiveExam
                         ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                         : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -618,13 +618,13 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                       <div
                         key={`slot-empty-${slotIndex}`}
                         data-testid={`base-slot-${slotIndex}`}
-                        className="px-4 py-3 flex items-center justify-between gap-3 text-xs text-slate-500"
+                        className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px] text-slate-500"
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono tabular-nums font-semibold text-slate-400 w-16">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-mono tabular-nums font-semibold text-slate-400 shrink-0">
                             Vaga #{slotIndex + 1}
                           </span>
-                          <span>Lugar livre — pronto para receber novo camião de um Stand</span>
+                          <span className="min-w-0">Lugar livre — pronto para receber novo camião de um Stand</span>
                         </div>
                         <button
                           type="button"
@@ -632,7 +632,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                             onClose();
                             onOpenDealershipsMap();
                           }}
-                          className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition-colors whitespace-nowrap shrink-0"
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg text-[13px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition-colors whitespace-nowrap shrink-0"
                         >
                           Ver Stands
                         </button>
@@ -681,7 +681,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="font-mono tabular-nums text-xs font-bold text-slate-400">
+                          <span className="font-mono tabular-nums text-[13px] font-bold text-slate-400">
                             Vaga #{slotIndex + 1}
                           </span>
                           <span
@@ -690,12 +690,12 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                               backgroundColor: `#${spec.cabColor.toString(16).padStart(6, '0')}`,
                             }}
                           />
-                          <span className="text-sm font-semibold text-white truncate">
+                          <span className="text-[15px] font-semibold text-white truncate">
                             {spec.name}
                           </span>
                           <span aria-hidden="true" className="text-slate-600">·</span>
                           <span
-                            className={`text-xs font-medium ${
+                            className={`text-[13px] font-medium ${
                               isActive
                                 ? 'text-cyan-300'
                                 : inBaseArea
@@ -712,7 +712,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                                 : `Fora da Base (${distFromBaseKm} km)`}
                           </span>
                         </div>
-                        <div className="text-xs text-slate-400 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <div className="text-[13px] text-slate-400 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span>{spec.axleConfig}</span>
                           <span aria-hidden="true">·</span>
                           <span>Combustível {fuelPct}%</span>
@@ -728,7 +728,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                             onClose();
                             onOpenWorldMap(truck.id);
                           }}
-                          className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
+                          className="min-h-[40px] px-3 py-2 rounded-lg text-[13px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
                         >
                           <MapPin className="w-3.5 h-3.5 text-slate-400" />
                           Mapa
@@ -748,7 +748,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                               onSwapTruck(truck.id, isSandbox);
                               onClose();
                             }}
-                            className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                            className={`min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                               !hasActiveExam && !activeSwapBlockedByRoad
                                 ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                                 : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -776,7 +776,7 @@ export const BaseModal: React.FC<BaseModalProps> = ({
                                 : undefined
                           }
                           onClick={() => onRecoverTruckToBase(truck.id)}
-                          className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 font-mono tabular-nums ${
+                          className={`min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 font-mono tabular-nums ${
                             canRecover
                               ? 'bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40'
                               : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'

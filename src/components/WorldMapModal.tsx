@@ -576,10 +576,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         {/* Header */}
         <div className="px-3.5 sm:px-6 py-2.5 sm:py-3.5 border-b border-slate-800 flex items-start sm:items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
+            <h2 className="text-[18px] sm:text-[20px] font-bold text-white tracking-tight leading-snug">
               Mapa Estratégico &amp; GPS — RigWorld
             </h2>
-            <p className="text-[11px] sm:text-xs text-slate-400">
+            <p className="text-[12px] sm:text-[13px] text-slate-400">
               Clique em qualquer ponto para definir destino GPS · Arrasta para navegar · Roda/pinça para zoom.
             </p>
           </div>
@@ -614,7 +614,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
               <span
                 data-testid="world-map-zoom-level"
-                className="px-1.5 text-[11px] font-mono tabular-nums text-cyan-300 font-semibold min-w-[42px] text-center select-none"
+                className="px-1.5 text-[12px] font-mono tabular-nums text-cyan-300 font-semibold min-w-[42px] text-center select-none"
               >
                 {Math.round(camera.zoom * 100)}%
               </span>
@@ -683,7 +683,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
 
             {/* Live Weather Radar Status Badge (bottom-left of Strategic Map) */}
-            <div className="absolute bottom-3.5 left-3.5 sm:bottom-5 sm:left-5 z-10 flex items-center gap-2 bg-slate-950/90 border border-slate-700/80 rounded-lg px-2.5 py-1.5 shadow-lg backdrop-blur-sm text-[10px] sm:text-[11px] font-mono text-slate-300">
+            <div className="absolute bottom-3.5 left-3.5 sm:bottom-5 sm:left-5 z-10 flex flex-wrap items-center gap-x-2 gap-y-1 max-w-[calc(100%-1.75rem)] bg-slate-950/90 border border-slate-700/80 rounded-lg px-2.5 py-1.5 shadow-lg backdrop-blur-sm text-[11px] sm:text-[12px] font-mono text-slate-300">
               {activeForcedWeather === 'storm' || activeForcedWeather === 'rain' || activeForcedWeather === 'fog' ? (
                 <span className={activeForcedWeather === 'storm' ? 'text-indigo-300 font-bold' : 'text-sky-300 font-bold'}>
                   Clima Fixo: {activeForcedWeather === 'storm' ? 'Trovoada' : activeForcedWeather === 'rain' ? 'Chuva' : 'Nevoeiro'}
@@ -1741,7 +1741,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   type="button"
                   data-testid="tab-worldmap-destinations"
                   onClick={() => setSidebarTab('destinations')}
-                  className={`py-1.5 px-2 rounded text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`py-1.5 px-2 rounded text-[13px] font-semibold transition-colors whitespace-nowrap ${
                     sidebarTab === 'destinations'
                       ? 'bg-cyan-500 text-slate-950'
                       : 'text-slate-300 hover:text-white'
@@ -1753,7 +1753,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   type="button"
                   data-testid="tab-worldmap-legend"
                   onClick={() => setSidebarTab('legend')}
-                  className={`py-1.5 px-2 rounded text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`py-1.5 px-2 rounded text-[13px] font-semibold transition-colors whitespace-nowrap ${
                     sidebarTab === 'legend'
                       ? 'bg-cyan-500 text-slate-950'
                       : 'text-slate-300 hover:text-white'
@@ -1771,13 +1771,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-400">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-cyan-400">
                           {gpsSnapshot.isAutoMission ? 'GPS Automático' : 'Destino GPS Ativo'}
                         </div>
-                        <div className="text-xs font-bold text-white truncate">
+                        <div className="text-[13px] font-bold text-white truncate">
                           {gpsSnapshot.destination.label}
                         </div>
-                        <div className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
+                        <div className="text-[12px] text-slate-400 font-mono tabular-nums truncate">
                           {formatGpsDistance(gpsSnapshot.remainingDistPx)}
                           {gpsSnapshot.destination.subtitle ? ` · ${gpsSnapshot.destination.subtitle}` : ''}
                         </div>
@@ -1789,7 +1789,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           onCancelGps();
                           setGpsTick((t) => t + 1);
                         }}
-                        className="shrink-0 px-2 py-1 rounded text-[11px] font-semibold bg-slate-900 hover:bg-red-950 text-red-300 border border-slate-700 hover:border-red-800 transition-colors whitespace-nowrap"
+                        className="shrink-0 px-2 py-1 rounded text-[12px] font-semibold bg-slate-900 hover:bg-red-950 text-red-300 border border-slate-700 hover:border-red-800 transition-colors whitespace-nowrap"
                       >
                         Cancelar GPS
                       </button>
@@ -1801,7 +1801,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           onResumeAutoGps();
                           setGpsTick((t) => t + 1);
                         }}
-                        className="w-full py-1 px-2 rounded text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 transition-colors"
+                        className="w-full py-1 px-2 rounded text-[12px] font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 transition-colors"
                       >
                         Voltar à rota da missão/exame
                       </button>
@@ -1814,7 +1814,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       onResumeAutoGps();
                       setGpsTick((t) => t + 1);
                     }}
-                    className="w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition-colors"
+                    className="w-full py-1.5 px-2.5 rounded-lg text-[13px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition-colors"
                   >
                     Retomar GPS da Missão / Exame
                   </button>
@@ -1846,7 +1846,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           aria-selected={poiFilter === cat.id}
                           data-testid={`btn-poi-filter-${cat.id}`}
                           onClick={() => setPoiFilter(cat.id)}
-                          className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          className={`px-2 py-1 rounded text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                             poiFilter === cat.id
                               ? 'bg-slate-200 text-slate-950'
                               : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
@@ -1860,7 +1860,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <div className="absolute right-0 top-0 bottom-0 w-10 pointer-events-none bg-gradient-to-l from-slate-950 to-transparent" aria-hidden="true" />
                   </div>
                   {!gpsSnapshot?.active && (
-                    <p className="text-[11px] text-slate-400 leading-snug">
+                    <p className="text-[12px] text-slate-400 leading-snug">
                       Selecione um local abaixo ou clique em qualquer ponto no mapa.
                     </p>
                   )}
@@ -1908,17 +1908,17 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-semibold truncate">{poi.name}</span>
+                              <span className="text-[13px] font-semibold truncate">{poi.name}</span>
                               {poi.category === 'ferry' && (
-                                <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[9px] font-mono font-bold text-cyan-300 shrink-0">
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-mono font-bold text-cyan-300 shrink-0">
                                   FERRY
                                 </span>
                               )}
                             </div>
-                            <div className="text-[10px] text-slate-400 truncate">{poi.subtitle}</div>
+                            <div className="text-[11px] text-slate-400 truncate">{poi.subtitle}</div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0 text-[11px] font-mono tabular-nums text-slate-300">
+                        <div className="flex items-center gap-1 shrink-0 text-[12px] font-mono tabular-nums text-slate-300">
                           <span>{formatGpsDistance(poi.distPx)}</span>
                           <MapPin
                             className={`w-3.5 h-3.5 ${
@@ -1932,8 +1932,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 text-[11px] sm:text-xs text-slate-400">
-                <h3 className="text-xs font-semibold text-slate-200">Legenda do Mapa</h3>
+              <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 text-[12px] sm:text-[13px] text-slate-400">
+                <h3 className="text-[13px] font-semibold text-slate-200">Legenda do Mapa</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
                   <div>Seta ciano — Camião ativo</div>
                   <div>Linha ciano / âmbar / verde — Rota GPS</div>
@@ -1956,12 +1956,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               const enav = examNavTarget ?? scene?.getActiveExamNavTarget() ?? null;
               if (!enav) return null;
               return (
-                <div className="border-t border-slate-800 px-3 py-2.5 text-xs space-y-0.5 shrink-0 bg-slate-950">
+                <div className="border-t border-slate-800 px-3 py-2.5 text-[13px] space-y-0.5 shrink-0 bg-slate-950">
                   <div className={`font-semibold ${enav.phase === 'dock' ? 'text-emerald-300' : 'text-amber-300'}`}>
                     Exame Ativo · Classe {enav.licenseId}
                   </div>
                   <div className="text-slate-200 truncate">{enav.examTitle}</div>
-                  <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                  <div className="text-[12px] text-slate-400 font-mono tabular-nums">
                     {enav.targetHubName} · {formatGpsDistance(enav.distPx)}
                   </div>
                 </div>
@@ -1971,7 +1971,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             {!activeExam?.active && activeMission && (() => {
               const nav = missionNavTarget ?? scene?.getActiveMissionNavTarget() ?? null;
               return (
-                <div className="border-t border-slate-800 px-3 py-2.5 text-xs space-y-0.5 shrink-0 bg-slate-950">
+                <div className="border-t border-slate-800 px-3 py-2.5 text-[13px] space-y-0.5 shrink-0 bg-slate-950">
                   <div className={`font-semibold ${activeMission.phase === 'pickup' ? 'text-amber-300' : 'text-emerald-300'}`}>
                     {activeMission.phase === 'pickup'
                       ? activeMission.isRigidMission
@@ -1982,7 +1982,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         : 'Missão Ativa · 2/2 Entrega'}
                   </div>
                   <div className="text-slate-200 truncate">{activeMission.mission.title}</div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-[12px] text-slate-400 truncate">
                     {activeMission.phase === 'pickup' && nav
                       ? `${nav.trailerLabel} · ${nav.pickupHubName}`
                       : `${activeMission.mission.targetHubName} (${activeMission.mission.targetDock.label})`}

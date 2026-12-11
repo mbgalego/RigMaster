@@ -100,7 +100,7 @@ export const TruckPreviewStage: React.FC<TruckPreviewStageProps> = ({
                   : 'group-hover:scale-[1.04]'
               }`}
             />
-            <span className="pointer-events-none absolute right-3 bottom-1.5 text-[10px] font-medium tracking-wide text-slate-500">
+            <span className="pointer-events-none absolute right-3 bottom-1.5 text-[11px] font-medium tracking-wide text-slate-500">
               Vista superior
             </span>
           </div>
@@ -108,7 +108,7 @@ export const TruckPreviewStage: React.FC<TruckPreviewStageProps> = ({
       ) : (
         <div className="relative z-10 flex flex-col items-center justify-center gap-1.5 mb-5 text-slate-400">
           <TruckIcon className="w-8 h-8" style={{ color: cabHex }} />
-          <span className="text-[11px] font-medium text-slate-400">{spec.name}</span>
+          <span className="text-[12px] font-medium text-slate-400">{spec.name}</span>
         </div>
       )}
     </div>

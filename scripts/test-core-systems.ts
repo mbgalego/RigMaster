@@ -3910,11 +3910,18 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
     const uiWired =
       profileSrc.includes('player-profile-modal') &&
+      profileSrc.includes('profile-licenses-section') &&
+      profileSrc.includes('profile-certificates-section') &&
+      profileSrc.includes('CERTIFICATE_CATALOG') &&
+      profileSrc.includes('SpriteRegistry.getLicenseBadgeSprite') &&
+      profileSrc.includes('SpriteRegistry.getCertificateBadgeSprite') &&
+      profileSrc.includes('unlockedPerks') &&
       profileSrc.includes('Exportar Backup') &&
       profileSrc.includes('Importar Backup') &&
       missionsSrc.includes('+15% HUB Dominado') &&
       hudSrc.includes('mission-newly-dominated-hubs') &&
       hudSrc.includes('Bónus HUB Dominado (+15%)') &&
+      appSrc.includes('lazyWithRetry') &&
       appSrc.includes('btn-open-profile') &&
       appSrc.includes('relocateToHub') &&
       appSrc.includes('repairDiscountRate={telemetry.repairDiscountRate}');

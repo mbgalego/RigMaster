@@ -110,7 +110,7 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
     const sign = diff > 0 ? '+' : '';
     const formatted = Math.abs(diff) >= 10 ? Math.round(diff) : Number(diff.toFixed(2));
     return (
-      <span className={`ml-1.5 font-mono tabular-nums text-[11px] font-semibold ${good ? 'text-emerald-400' : 'text-amber-300'}`}>
+      <span className={`ml-1.5 font-mono tabular-nums text-[12px] font-semibold ${good ? 'text-emerald-400' : 'text-amber-300'}`}>
         ({sign}{formatted}{unit})
       </span>
     );
@@ -129,7 +129,7 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
                 setActiveSlot(tab.id);
                 setPreviewValue(null);
               }}
-              className={`px-1.5 sm:px-2.5 py-1.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 ${
+              className={`px-1.5 sm:px-2.5 py-1.5 rounded-md text-[12px] sm:text-[13px] font-semibold transition-colors whitespace-nowrap flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 ${
                 activeSlot === tab.id
                   ? 'bg-cyan-500 text-slate-950'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
@@ -158,13 +158,13 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
             />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-semibold">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 font-semibold">
               Subsistemas · {activeSlotTab.label}
             </div>
-            <div className="text-sm font-bold text-white truncate mt-0.5">
+            <div className="text-[15px] font-bold text-white truncate mt-0.5">
               Atual: {installedOpt?.name ?? installedForSlot}
             </div>
-            <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+            <div className="text-[12px] text-slate-400 font-mono tabular-nums mt-0.5">
               Condição mecânica:{' '}
               <span className={slotWearPct < 70 ? 'text-amber-300 font-semibold' : 'text-emerald-400 font-semibold'}>
                 {slotWearPct}%
@@ -201,14 +201,14 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
               >
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-white">{opt.name}</span>
+                    <span className="text-[15px] font-semibold text-white">{opt.name}</span>
                     {isInstalled ? (
-                      <span className="text-[11px] font-semibold text-cyan-300 flex items-center gap-0.5">
+                      <span className="text-[12px] font-semibold text-cyan-300 flex items-center gap-0.5">
                         <Check className="w-3.5 h-3.5" /> Instalado
                       </span>
                     ) : (
                       <span
-                        className={`text-[11px] font-mono tabular-nums font-semibold ${
+                        className={`text-[12px] font-mono tabular-nums font-semibold ${
                           isOwned
                             ? 'text-emerald-400'
                             : canAfford
@@ -226,8 +226,8 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-emerald-300/90">+ {opt.pros}</div>
-                  <div className="text-xs text-amber-300/85">− {opt.cons}</div>
+                  <div className="text-[13px] text-emerald-300/90">+ {opt.pros}</div>
+                  <div className="text-[13px] text-amber-300/85">− {opt.cons}</div>
                 </div>
 
                 <button
@@ -237,7 +237,7 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
                     e.stopPropagation();
                     onInstallUpgrade(activeSlot, opt.id);
                   }}
-                  className={`w-full sm:w-auto px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`w-full sm:w-auto px-3.5 py-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     isInstalled
                       ? 'bg-slate-800 text-slate-400 cursor-default'
                       : canAction
@@ -277,13 +277,13 @@ export const WorkshopUpgradesTab: React.FC<WorkshopUpgradesTabProps> = ({
         <TruckPreviewStage spec={spec} active compact />
         <div className="p-4 space-y-3">
           <div>
-            <h3 className="text-sm font-semibold text-white">Comparador Físico Efetivo</h3>
-            <p className="text-[11px] text-slate-400 mt-0.5">
+            <h3 className="text-[15px] font-semibold text-white">Comparador Físico Efetivo</h3>
+            <p className="text-[12px] text-slate-400 mt-0.5">
               Toque ou passe o rato numa opção à esquerda para pré-visualizar o impacto real na física.
             </p>
           </div>
 
-          <div className="divide-y divide-slate-800/80 text-xs">
+          <div className="divide-y divide-slate-800/80 text-[13px]">
             <div className="py-2 flex items-center justify-between">
               <span className="text-slate-400">Binário / Aceleração</span>
               <span className="font-mono tabular-nums text-slate-100">

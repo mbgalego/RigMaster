@@ -53,19 +53,39 @@ import {
   hasCustomSpriteStyle,
 } from './systems/SpriteStylePresets';
 
-const BaseModal = lazy(() => import('./components/BaseModal').then((m) => ({ default: m.BaseModal })));
-const MissionsModal = lazy(() => import('./components/MissionsModal').then((m) => ({ default: m.MissionsModal })));
-const FleetGarageModal = lazy(() => import('./components/FleetGarageModal').then((m) => ({ default: m.FleetGarageModal })));
-const DealershipModal = lazy(() => import('./components/DealershipModal').then((m) => ({ default: m.DealershipModal })));
-const FerryModal = lazy(() => import('./components/FerryModal').then((m) => ({ default: m.FerryModal })));
-const WorkshopUpgradesModal = lazy(() => import('./components/WorkshopUpgradesModal').then((m) => ({ default: m.WorkshopUpgradesModal })));
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const delays = [250, 600];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await importer();
+      } catch (err) {
+        lastError = err;
+        if (attempt < delays.length) {
+          await new Promise((resolve) => window.setTimeout(resolve, delays[attempt]));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
+const BaseModal = lazyWithRetry(() => import('./components/BaseModal').then((m) => ({ default: m.BaseModal })));
+const MissionsModal = lazyWithRetry(() => import('./components/MissionsModal').then((m) => ({ default: m.MissionsModal })));
+const FleetGarageModal = lazyWithRetry(() => import('./components/FleetGarageModal').then((m) => ({ default: m.FleetGarageModal })));
+const DealershipModal = lazyWithRetry(() => import('./components/DealershipModal').then((m) => ({ default: m.DealershipModal })));
+const FerryModal = lazyWithRetry(() => import('./components/FerryModal').then((m) => ({ default: m.FerryModal })));
+const WorkshopUpgradesModal = lazyWithRetry(() => import('./components/WorkshopUpgradesModal').then((m) => ({ default: m.WorkshopUpgradesModal })));
 import type { FerryTerminalId } from './systems/FerrySystem';
-const WorldMapModal = lazy(() => import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })));
-const MissionEditorModal = lazy(() => import('./components/MissionEditorModal').then((m) => ({ default: m.MissionEditorModal })));
-const LicensesModal = lazy(() => import('./components/LicensesModal').then((m) => ({ default: m.LicensesModal })));
-const GaragesModal = lazy(() => import('./components/GaragesModal').then((m) => ({ default: m.GaragesModal })));
-const PlayerProfileModal = lazy(() => import('./components/PlayerProfileModal').then((m) => ({ default: m.PlayerProfileModal })));
-const JsonMapModal = lazy(() => import('./components/JsonMapModal').then((m) => ({ default: m.JsonMapModal })));
+const WorldMapModal = lazyWithRetry(() => import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })));
+const MissionEditorModal = lazyWithRetry(() => import('./components/MissionEditorModal').then((m) => ({ default: m.MissionEditorModal })));
+const LicensesModal = lazyWithRetry(() => import('./components/LicensesModal').then((m) => ({ default: m.LicensesModal })));
+const GaragesModal = lazyWithRetry(() => import('./components/GaragesModal').then((m) => ({ default: m.GaragesModal })));
+const PlayerProfileModal = lazyWithRetry(() => import('./components/PlayerProfileModal').then((m) => ({ default: m.PlayerProfileModal })));
+const JsonMapModal = lazyWithRetry(() => import('./components/JsonMapModal').then((m) => ({ default: m.JsonMapModal })));
 import {
   createInitialTelemetry,
   hasExamChanged,
@@ -157,7 +177,7 @@ const CollapsibleMenuSection: React.FC<CollapsibleMenuSectionProps> = ({
       className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-slate-200 hover:bg-slate-900 transition-colors"
     >
       {icon}
-      <span className="text-[10px] font-mono uppercase tracking-wider font-bold flex-1 text-left">{title}</span>
+      <span className="text-[11px] font-mono uppercase tracking-wider font-bold flex-1 text-left">{title}</span>
       <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
     </button>
     {expanded && <div className="mt-1 pl-1 flex flex-col gap-0.5">{children}</div>}
@@ -177,6 +197,9 @@ export default function App() {
   const [menuSections, setMenuSections] = useState<Record<string, boolean>>({ settings: false, time: false });
   const toggleMenuSection = useCallback((id: string) => {
     setMenuSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+  const foldSettings = useCallback(() => {
+    setMenuSections((prev) => (prev.settings ? { ...prev, settings: false } : prev));
   }, []);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [cameraZoom, setCameraZoom] = useState<number>(1.0);
@@ -1268,7 +1291,7 @@ export default function App() {
           <div className="relative">
             <button
               onClick={() => setIsMenuOpen(!isMenuOpen)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-black font-black text-[11px] transition shadow-md shadow-cyan-500/20"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-black font-black text-[12px] transition shadow-md shadow-cyan-500/20"
             >
               <Menu className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Menu</span>
@@ -1279,11 +1302,11 @@ export default function App() {
             {isMenuOpen && (
               <div
                 data-testid="hud-menu-dropdown"
-                className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain touch-pan-y bg-slate-950 border border-cyan-500/50 rounded-xl shadow-2xl p-2.5 z-50 text-xs flex flex-col gap-2.5 backdrop-blur-xl"
+                className="absolute right-0 top-full mt-2 w-[19.5rem] max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-4.25rem)] overflow-y-auto overscroll-contain touch-pan-y bg-slate-950 border border-cyan-500/50 rounded-xl shadow-2xl p-2.5 z-50 text-[13px] flex flex-col gap-2.5 backdrop-blur-xl"
               >
                 {/* 1. Mode Selector (Career vs Sandbox) */}
                 <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
                     Modo de Jogo
                   </div>
                   <div className="grid grid-cols-2 gap-1 p-1 mt-1 bg-slate-900 rounded-lg border border-slate-800">
@@ -1291,7 +1314,7 @@ export default function App() {
                       type="button"
                       data-testid="btn-mode-career"
                       onClick={() => handleSetGameMode('career')}
-                      className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      className={`py-1.5 px-2 rounded text-[12px] font-semibold transition-colors whitespace-nowrap ${
                         telemetry.gameMode === 'career'
                           ? 'bg-cyan-500 text-slate-950'
                           : 'text-slate-300 hover:text-white'
@@ -1303,7 +1326,7 @@ export default function App() {
                       type="button"
                       data-testid="btn-mode-sandbox"
                       onClick={() => handleSetGameMode('sandbox')}
-                      className={`py-1.5 px-2 rounded text-[11px] font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
+                      className={`py-1.5 px-2 rounded text-[12px] font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
                         telemetry.gameMode === 'sandbox'
                           ? 'bg-amber-400 text-slate-950'
                           : 'text-slate-300 hover:text-white'
@@ -1324,7 +1347,7 @@ export default function App() {
                     setIsMenuOpen(false);
                   }}
                   title="Alternar entre Condução e Editor de Mapa (Tab)"
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[12px] font-bold transition-colors ${
                     isEditorMode
                       ? 'bg-amber-500/20 text-amber-200 border-amber-500/60 hover:bg-amber-500/30'
                       : 'bg-slate-900 text-slate-200 border-slate-800 hover:bg-slate-800 hover:text-white'
@@ -1339,7 +1362,7 @@ export default function App() {
                     <span>{isEditorMode ? 'Voltar à Condução (Tab)' : 'Editor de Mapa (Tab)'}</span>
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
                       isEditorMode ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
                     }`}
                   >
@@ -1352,7 +1375,7 @@ export default function App() {
                   <>
                     <div className="h-px bg-slate-800" />
                     <div>
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold">
+                      <div className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 px-2 py-0.5 font-bold">
                         Tipologia de Veículo & Carga
                       </div>
                       <div className="flex flex-col gap-0.5 mt-1">
@@ -1436,7 +1459,7 @@ export default function App() {
                             <span className="flex items-center gap-1 ml-1 shrink-0">
                               {(!unlocked || lockedByExam || lockedByRigid) && (
                                 <span
-                                  className="text-[9px]"
+                                  className="text-[10px]"
                                   title={
                                     lockedByRigid
                                       ? 'Incompatível com camião rígido'
@@ -1448,7 +1471,7 @@ export default function App() {
                                   🔒
                                 </span>
                               )}
-                              <span className="text-[9px] font-mono px-1 rounded bg-black/40 text-white">{v.badge}</span>
+                              <span className="text-[10px] font-mono px-1 rounded bg-black/40 text-white">{v.badge}</span>
                             </span>
                           </button>
                         );
@@ -1461,7 +1484,7 @@ export default function App() {
                 <div className="h-px bg-slate-800" />
 
                 <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-amber-400 px-2 py-0.5 font-bold">
                     Progressão, Frota & Oficina
                   </div>
                   <div className="flex flex-col gap-0.5 mt-1">
@@ -1493,7 +1516,7 @@ export default function App() {
                         />
                         <span className="truncate">Empresa &amp; Base ({telemetry.companyTag})</span>
                       </span>
-                      <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
                         {telemetry.baseOwned ? `Nv.${telemetry.baseYardLevel}` : 'À venda'}
                       </span>
                     </button>
@@ -1576,7 +1599,7 @@ export default function App() {
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
                     >
                       <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span>Garagens & Hubs Regionais</span>
+                      <span>HUBs</span>
                     </button>
                   </div>
                 </div>
@@ -1595,13 +1618,13 @@ export default function App() {
                       onToggle={toggleMenuSection}
                     >
                       <div className="flex items-center justify-end px-2 py-0.5">
-                        <span className="font-mono text-[10px] text-slate-300 flex items-center gap-1" data-testid="time-clock">
+                        <span className="font-mono text-[11px] text-slate-300 flex items-center gap-1" data-testid="time-clock">
                           <Clock className="w-3 h-3 text-amber-300" />
                           {telemetry.timeClock}
                         </span>
                       </div>
                       {!isSandbox && (
-                        <div className="px-2 pb-1 text-[10px] text-slate-500">
+                        <div className="px-2 pb-1 text-[11px] text-slate-500">
                           Modo Carreira: apenas ciclo automático e tempo real disponíveis
                         </div>
                       )}
@@ -1626,7 +1649,7 @@ export default function App() {
                                   }
                                   TimeOfDaySystem.getInstance().setPeriod(p.id);
                                 }}
-                                className={`px-2 py-1.5 rounded flex items-center gap-1.5 text-[11px] transition border ${
+                                className={`px-2 py-1.5 rounded flex items-center gap-1.5 text-[12px] transition border ${
                                   active
                                     ? 'bg-amber-400 text-black font-bold border-amber-300'
                                     : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-900'
@@ -1659,11 +1682,11 @@ export default function App() {
                             : 'bg-slate-900/50 border-slate-800/80 text-slate-300 hover:bg-slate-900'
                         }`}
                       >
-                        <span className="flex items-center gap-1.5 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-[12px]">
                           <Clock className="w-3.5 h-3.5 text-cyan-400" />
                           <span>Ciclo Automático 24h</span>
                         </span>
-                        <span className="text-[10px] font-mono">
+                        <span className="text-[11px] font-mono">
                           {telemetry.autoTimeCycle ? 'ON' : 'OFF'}
                         </span>
                       </button>
@@ -1687,11 +1710,11 @@ export default function App() {
                             : 'bg-slate-900/50 border-slate-800/80 text-slate-300 hover:bg-slate-900'
                         }`}
                       >
-                        <span className="flex items-center gap-1.5 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-[12px]">
                           <Watch className="w-3.5 h-3.5 text-emerald-400" />
                           <span>Hora Real (relógio do dispositivo)</span>
                         </span>
-                        <span className="text-[10px] font-mono">
+                        <span className="text-[11px] font-mono">
                           {telemetry.timeRealTime ? 'ON' : 'OFF'}
                         </span>
                       </button>
@@ -1710,11 +1733,11 @@ export default function App() {
                             : 'bg-slate-900/50 border-slate-800/80 text-slate-300 hover:bg-slate-900'
                         }`}
                       >
-                        <span className="flex items-center gap-1.5 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-[12px]">
                           <Cloud className="w-3.5 h-3.5 text-sky-400" />
                           <span>Meteorologia Dinâmica</span>
                         </span>
-                        <span className="text-[10px] font-mono">
+                        <span className="text-[11px] font-mono">
                           {weatherDynamic && activeWeather === 'clear' ? 'ON' : activeWeather !== 'clear' ? 'FIXO' : 'OFF'}
                         </span>
                       </button>
@@ -1736,33 +1759,38 @@ export default function App() {
                     <button
                       onClick={() => {
                         handleToggleSound();
+                        foldSettings();
                         setIsMenuOpen(false);
                       }}
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
                     >
                       {soundEnabled ? <Volume2 className="w-4 h-4 text-cyan-400" /> : <VolumeX className="w-4 h-4 text-slate-600" />}
                       <span>Som</span>
-                      <span className="ml-auto text-[10px]">{soundEnabled ? 'Ligado' : 'Mudo'}</span>
+                      <span className="ml-auto text-[11px]">{soundEnabled ? 'Ligado' : 'Mudo'}</span>
                     </button>
                     <button
                       onClick={() => {
                         setShowTouchControls(!showTouchControls);
+                        foldSettings();
                         setIsMenuOpen(false);
                       }}
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
                     >
                       <Smartphone className="w-4 h-4 text-cyan-400" />
                       <span>Comandos Touch no HUD</span>
-                      <span className="ml-auto text-[10px]">{showTouchControls ? 'Visíveis' : 'Ocultos'}</span>
+                      <span className="ml-auto text-[11px]">{showTouchControls ? 'Visíveis' : 'Ocultos'}</span>
                     </button>
                     <button
-                      onClick={handleCycleShadowMode}
+                      onClick={() => {
+                        handleCycleShadowMode();
+                        foldSettings();
+                      }}
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
                       title="Alterna oclusão de luz 2D por raycasting (Completo, Só Faróis ou Desligado)"
                     >
                       <Lamp className={`w-4 h-4 ${shadowMode === 'off' ? 'text-slate-600' : 'text-amber-400'}`} />
                       <span>Sombras 2D</span>
-                      <span className="ml-auto text-[10px]">
+                      <span className="ml-auto text-[11px]">
                         {shadowMode === 'full' ? 'Completo' : shadowMode === 'headlights' ? 'Só Faróis' : 'Desligado'}
                       </span>
                     </button>
@@ -1774,7 +1802,7 @@ export default function App() {
                           <ZoomIn className="w-3.5 h-3.5 text-cyan-400" />
                           <span>Zoom da Câmara</span>
                         </span>
-                        <span className="font-mono text-[10px] text-cyan-300 font-bold">
+                        <span className="font-mono text-[11px] text-cyan-300 font-bold">
                           {Math.round(cameraZoom * 100)}%
                         </span>
                       </div>
@@ -1796,6 +1824,7 @@ export default function App() {
                             scene.setZoom(val);
                           }
                         }}
+                        onPointerUp={foldSettings}
                         className="w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
                       />
                     </div>
@@ -1805,6 +1834,7 @@ export default function App() {
                     <button
                       onClick={() => {
                         handleOpenExport();
+                        foldSettings();
                         setIsMenuOpen(false);
                       }}
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"
@@ -1815,6 +1845,7 @@ export default function App() {
                     <button
                       onClick={() => {
                         handleReseedWorld();
+                        foldSettings();
                         setIsMenuOpen(false);
                       }}
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900"
@@ -1824,6 +1855,7 @@ export default function App() {
                     <button
                       onClick={() => {
                         handleToggleDebug();
+                        foldSettings();
                         setIsMenuOpen(false);
                       }}
                       className="text-left px-2 py-1.5 rounded text-slate-300 hover:bg-slate-900 flex items-center gap-2"

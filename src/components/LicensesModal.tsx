@@ -57,10 +57,10 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
               <Award className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-xl font-black text-white leading-snug">
+              <h2 className="text-[18px] sm:text-[22px] font-black text-white leading-snug">
                 ESCOLA DE CAMIONAGEM — LICENÇAS
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-400">
+              <p className="text-[12px] sm:text-[13px] text-slate-400">
                 Conduza até à Escola de Camionagem para realizar provas práticas e desbloquear novas categorias.
               </p>
             </div>
@@ -68,7 +68,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
           <button
             onClick={onClose}
             aria-label="Fechar"
-            className="text-slate-400 hover:text-white text-sm px-2 py-1 bg-slate-900 rounded shrink-0"
+            className="text-slate-400 hover:text-white text-[15px] px-2 py-1 bg-slate-900 rounded shrink-0"
           >
             ✕
           </button>
@@ -82,11 +82,11 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
             className="mb-3 sm:mb-4 p-2.5 sm:p-3 rounded-xl border bg-red-950/65 border-red-500/60 text-red-100 flex items-start sm:items-center gap-2.5 shrink-0"
           >
             <Wrench className="w-5 h-5 shrink-0 mt-0.5 sm:mt-0 text-red-400" />
-            <div className="min-w-0 text-xs">
+            <div className="min-w-0 text-[13px]">
               <div className="font-bold text-red-300">
                 Trator precisa de reparação antes de iniciar exame ({displayRepairPct}% / 100%)
               </div>
-              <div className="text-[11px] text-red-200/85">
+              <div className="text-[12px] text-red-200/85">
                 O trator tem de estar a 100% de integridade para realizar qualquer exame prático. Repare-o primeiro na Oficina.
               </div>
             </div>
@@ -110,7 +110,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                 atDrivingSchool ? 'text-emerald-400' : isSandbox ? 'text-cyan-400' : 'text-amber-400'
               }`}
             />
-            <div className="min-w-0 text-xs">
+            <div className="min-w-0 text-[13px]">
               {atDrivingSchool ? (
                 <>
                   <div className="font-bold text-emerald-300">
@@ -118,7 +118,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                       ? 'Na Escola de Camionagem — aguarda reparação do trator'
                       : 'Na Escola de Camionagem — pronto para exame'}
                   </div>
-                  <div className="text-[11px] text-emerald-200/80">
+                  <div className="text-[12px] text-emerald-200/80">
                     O veículo de exame será preparado na pista de partida da escola.
                   </div>
                 </>
@@ -127,7 +127,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                   <div className="font-bold text-cyan-300">
                     Modo Sandbox — acesso remoto aos exames{distText ? ` (Escola a ${distText})` : ''}
                   </div>
-                  <div className="text-[11px] text-cyan-200/80">
+                  <div className="text-[12px] text-cyan-200/80">
                     No Modo Carreira precisa de se deslocar até à Escola de Camionagem para tirar as cartas.
                   </div>
                 </>
@@ -137,7 +137,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                     Desloque-se até à Escola de Camionagem para iniciar um exame
                     {distText ? ` · ${distText}` : ''}
                   </div>
-                  <div className="text-[11px] text-amber-200/80">
+                  <div className="text-[12px] text-amber-200/80">
                     Estacione junto à receção do edifício da Escola de Camionagem (zona central norte).
                   </div>
                 </>
@@ -150,7 +150,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
               type="button"
               data-testid="btn-locate-driving-school"
               onClick={onLocateDrivingSchool}
-              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[13px] flex items-center justify-center gap-1.5 shrink-0 transition-colors"
             >
               <MapPin className="w-3.5 h-3.5" />
               Ver Escola no Mapa
@@ -189,28 +189,28 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
                         <span
-                          className="px-2 py-0.5 rounded font-black text-xs font-mono"
+                          className="px-2 py-0.5 rounded font-black text-[13px] font-mono"
                           style={{ backgroundColor: `${lic.color}22`, color: lic.color, border: `1px solid ${lic.color}66` }}
                         >
                           {lic.badge} • {lic.level}
                         </span>
                         {isPassed ? (
-                          <span className="text-emerald-400 text-xs font-bold flex items-center gap-1">
+                          <span className="text-emerald-400 text-[13px] font-bold flex items-center gap-1">
                             <CheckCircle className="w-3.5 h-3.5" /> DESBLOQUEADA
                           </span>
                         ) : (
-                          <span className="text-amber-400 text-xs font-bold flex items-center gap-1">
+                          <span className="text-amber-400 text-[13px] font-bold flex items-center gap-1">
                             <AlertTriangle className="w-3.5 h-3.5" /> EXAME PENDENTE
                           </span>
                         )}
                       </div>
 
-                      <h3 className="font-bold text-sm text-white mb-0.5">{lic.name} - {lic.title}</h3>
-                      <p className="text-xs text-slate-400">{lic.description}</p>
+                      <h3 className="font-bold text-[15px] text-white mb-0.5">{lic.name} - {lic.title}</h3>
+                      <p className="text-[13px] text-slate-400">{lic.description}</p>
                     </div>
                   </div>
 
-                  <div className="bg-slate-950 p-2.5 rounded border border-slate-850 mb-3 text-[11px] space-y-1">
+                  <div className="bg-slate-950 p-2.5 rounded border border-slate-850 mb-3 text-[12px] space-y-1">
                     <div className="text-slate-300 font-semibold">{lic.exam.title}</div>
                     <ul className="text-slate-400 list-disc list-inside space-y-0.5">
                       {lic.exam.instructions.map((ins, i) => (
@@ -224,7 +224,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
                   type="button"
                   disabled={!canStartExam}
                   onClick={() => onStartExam(lic.id)}
-                  className={`w-full py-2 rounded text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  className={`w-full py-2 rounded text-[13px] font-bold transition flex items-center justify-center gap-1.5 ${
                     !canStartExam
                       ? 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
                       : isPassed
@@ -246,7 +246,7 @@ export const LicensesModal: React.FC<LicensesModalProps> = ({
           })}
         </div>
 
-        <div className="mt-3 sm:mt-4 pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-[11px] sm:text-xs shrink-0">
+        <div className="mt-3 sm:mt-4 pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-[12px] sm:text-[13px] shrink-0">
           <span className="text-slate-400">Progressão por mestria pura, sem economia monetária.</span>
           <button
             onClick={() => LicenseSystem.getInstance().unlockAllLicenses()}

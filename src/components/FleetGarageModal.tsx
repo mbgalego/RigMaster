@@ -105,12 +105,12 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
         <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-800 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
           <div className="min-w-0 flex items-start justify-between gap-2 sm:block">
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
+              <h2 className="text-[18px] sm:text-[20px] font-bold text-white tracking-tight leading-snug">
                 {isSandbox
                   ? `Frota Completa (${totalModels} Camiões)`
                   : `Minha Frota Adquirida (${ownedCount}/${totalModels})`}
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 leading-relaxed">
+              <p className="text-[12px] sm:text-[13px] text-slate-400 mt-0.5 leading-relaxed">
                 {isSandbox
                   ? `Modo Sandbox — todos os ${totalModels} camiões disponíveis para troca imediata.`
                   : 'Apenas os camiões que já adquiriste aparecem aqui. Visita os 5 Stands no mapa para ver e adquirir novos modelos.'}
@@ -134,7 +134,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                   onClose();
                   onOpenBase();
                 }}
-                className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
+                className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 transition-colors whitespace-nowrap flex items-center gap-1.5"
               >
                 <Building2 className="w-3.5 h-3.5" />
                 Empresa &amp; Base
@@ -148,7 +148,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                   onClose();
                   onOpenWorldMap(undefined, 'dealership');
                 }}
-                className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/45 transition-colors whitespace-nowrap flex items-center gap-1.5"
+                className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/45 transition-colors whitespace-nowrap flex items-center gap-1.5"
               >
                 <Store className="w-3.5 h-3.5" />
                 Ver Stands no Mapa
@@ -181,7 +181,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterTab(tab.id)}
-                className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1 rounded text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   filterTab === tab.id
                     ? 'bg-cyan-500 text-slate-950'
                     : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
@@ -198,11 +198,11 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
           {!isSandbox && ownedCount < totalModels && (
             <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3">
               <div className="min-w-0">
-                <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                <div className="text-[13px] font-bold text-amber-200 flex items-center gap-1.5">
                   <Store className="w-4 h-4 text-amber-400 shrink-0" />
                   Faltam {totalModels - ownedCount} camiões nos 5 Stands da região
                 </div>
-                <p className="text-[11px] text-amber-100/75 mt-0.5 leading-relaxed">
+                <p className="text-[12px] text-amber-100/75 mt-0.5 leading-relaxed">
                   Conduz até um Stand (Ibérico, Nórdico, Atlântico, Obras &amp; Serra ou Clássicos) para conheceres e adquirires novos camiões para a tua frota.
                 </p>
               </div>
@@ -277,37 +277,37 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                               backgroundColor: `#${spec.cabColor.toString(16).padStart(6, '0')}`,
                             }}
                           />
-                          <h3 className="text-sm font-bold text-white truncate tracking-tight">
+                          <h3 className="text-[15px] font-bold text-white truncate tracking-tight">
                             {spec.name}
                           </h3>
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                        <div className="text-[12px] text-slate-400 mt-0.5 tabular-nums">
                           {spec.axleConfig} · Carta {spec.requiredLicense} · {spec.fuelCapacityL} L
                         </div>
                       </div>
 
                       {isActive ? (
-                        <span className="text-xs font-semibold text-cyan-300 flex items-center gap-1 whitespace-nowrap shrink-0">
+                        <span className="text-[13px] font-semibold text-cyan-300 flex items-center gap-1 whitespace-nowrap shrink-0">
                           <Truck className="w-3.5 h-3.5" />
                           Em Condução
                         </span>
                       ) : unlocked ? (
-                        <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1 whitespace-nowrap shrink-0">
+                        <span className="text-[13px] font-semibold text-emerald-400 flex items-center gap-1 whitespace-nowrap shrink-0">
                           <CheckCircle className="w-3.5 h-3.5" />
                           Disponível
                         </span>
                       ) : (
-                        <span className="text-xs font-semibold text-slate-400 flex items-center gap-1 whitespace-nowrap shrink-0">
+                        <span className="text-[13px] font-semibold text-slate-400 flex items-center gap-1 whitespace-nowrap shrink-0">
                           <Lock className="w-3.5 h-3.5" />
                           Bloqueado
                         </span>
                       )}
                     </div>
 
-                    <p className="text-xs text-slate-400 leading-relaxed">{spec.description}</p>
+                    <p className="text-[13px] text-slate-400 leading-relaxed">{spec.description}</p>
 
                     {/* Location & Distance */}
-                    <div className="text-xs text-slate-300 border-t border-slate-800/80 pt-2.5 space-y-1">
+                    <div className="text-[13px] text-slate-300 border-t border-slate-800/80 pt-2.5 space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-slate-400 flex items-center gap-1 shrink-0">
                           <MapPin className="w-3 h-3 text-slate-500" />
@@ -322,7 +322,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                         </span>
                       </div>
                       {!isActive && (
-                        <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[11px]">
+                        <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[12px]">
                           <span className="text-slate-400">Distância atual</span>
                           <span
                             className={
@@ -338,7 +338,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
 
                     {/* Specs / Condition when unlocked, or Requirements when locked */}
                     {unlocked ? (
-                      <div className="border-t border-slate-800/80 pt-2.5 space-y-2 text-[11px] text-slate-400">
+                      <div className="border-t border-slate-800/80 pt-2.5 space-y-2 text-[12px] text-slate-400">
                         <div className="grid grid-cols-2 gap-3 font-mono tabular-nums">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between">
@@ -386,7 +386,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="border-t border-slate-800/80 pt-2.5 space-y-1 text-[11px]">
+                      <div className="border-t border-slate-800/80 pt-2.5 space-y-1 text-[12px]">
                         <div className="text-slate-300 font-medium">Requisitos de desbloqueio</div>
                         {reqRep && (
                           <div
@@ -425,7 +425,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                         onClose();
                         onOpenWorkshop();
                       }}
-                      className="w-full py-2 px-4 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      className="w-full py-2 px-4 rounded-lg text-[13px] font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
                     >
                       <Wrench className="w-3.5 h-3.5" />
                       Abrir Oficina de Upgrades
@@ -438,7 +438,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                           onClose();
                           onOpenWorldMap(state.id);
                         }}
-                        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
+                        className="px-3.5 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap"
                       >
                         Localizar
                       </button>
@@ -447,7 +447,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                           type="button"
                           data-testid={`btn-fleet-recover-${state.id}`}
                           onClick={() => onRecoverTruckToBase(state.id)}
-                          className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 transition-colors whitespace-nowrap flex items-center gap-1 font-mono tabular-nums"
+                          className="px-3 py-2 rounded-lg text-[13px] font-semibold bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 transition-colors whitespace-nowrap flex items-center gap-1 font-mono tabular-nums"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           Recolher · {formatEur(recoveryQuote.costEur)}
@@ -460,7 +460,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                           onSwapTruck(state.id, canSandboxSwap && !canPhysicalSwap);
                           onClose();
                         }}
-                        className={`flex-1 py-2 px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`flex-1 py-2 px-3.5 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                           canPhysicalSwap || canSandboxSwap
                             ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                             : 'bg-slate-900 text-slate-500 border border-slate-800 cursor-not-allowed'
@@ -484,7 +484,7 @@ export const FleetGarageModal: React.FC<FleetGarageModalProps> = ({
                         onClose();
                         onOpenWorldMap(state.id);
                       }}
-                      className="w-full py-2 px-4 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition-colors whitespace-nowrap"
+                      className="w-full py-2 px-4 rounded-lg text-[13px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition-colors whitespace-nowrap"
                     >
                       Ver Localização no Mapa
                     </button>

@@ -153,10 +153,10 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
         <div className="px-3.5 sm:px-6 py-3 sm:py-4 border-b border-slate-800 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
           <div className="min-w-0 flex items-start justify-between gap-2 sm:block">
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
+              <h2 className="text-[18px] sm:text-[20px] font-bold text-white tracking-tight leading-snug">
                 Oficina · Reparações & Melhorias
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <p className="text-[12px] sm:text-[13px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span className="text-slate-200 font-medium">{spec.name}</span>
                 <span aria-hidden="true">·</span>
                 <span>{spec.axleConfig}</span>
@@ -188,7 +188,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
                 type="button"
                 data-testid="workshop-tab-repairs"
                 onClick={() => setActiveTab('repairs')}
-                className={`flex-1 sm:flex-initial justify-center px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                className={`flex-1 sm:flex-initial justify-center px-2.5 sm:px-3 py-1.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 ${
                   activeTab === 'repairs'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-300 hover:text-white'
@@ -203,7 +203,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
                 type="button"
                 data-testid="workshop-tab-upgrades"
                 onClick={() => setActiveTab('upgrades')}
-                className={`flex-1 sm:flex-initial justify-center px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial justify-center px-2.5 sm:px-3 py-1.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap ${
                   activeTab === 'upgrades'
                     ? 'bg-cyan-500 text-slate-950'
                     : 'text-slate-300 hover:text-white'
@@ -224,7 +224,7 @@ export const WorkshopUpgradesModal: React.FC<WorkshopUpgradesModalProps> = ({
         </div>
 
         {/* Status / Bay Gate Strip */}
-        <div className="px-3.5 sm:px-6 py-2.5 border-b border-slate-800/80 bg-slate-900/50 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs shrink-0">
+        <div className="px-3.5 sm:px-6 py-2.5 border-b border-slate-800/80 bg-slate-900/50 flex flex-wrap items-center justify-between gap-2 text-[12px] sm:text-[13px] shrink-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-slate-400">
             <span>
               Integridade:{' '}

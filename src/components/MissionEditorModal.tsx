@@ -303,10 +303,10 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
               <ClipboardList className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
+              <h2 className="text-[18px] sm:text-[20px] font-bold text-white tracking-tight leading-snug">
                 Editor de Missões
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
+              <p className="text-[12px] sm:text-[13px] text-slate-400 truncate">
                 {customMissions.length} {customMissions.length === 1 ? 'missão personalizada' : 'missões personalizadas'} · Guardadas com o JSON do mapa
               </p>
             </div>
@@ -330,7 +330,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                 type="button"
                 data-testid="btn-new-custom-mission"
                 onClick={handleNewMission}
-                className="w-full py-2 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full py-2 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-[13px] flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Nova Missão
@@ -339,7 +339,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                 aria-label="Filtrar missões por HUB"
                 value={filterHubId}
                 onChange={(e) => setFilterHubId(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-xs text-slate-200 focus:outline-none focus:border-cyan-400"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-[13px] text-slate-200 focus:outline-none focus:border-cyan-400"
               >
                 <option value="all">Todos os HUBs ({customMissions.length})</option>
                 {hubs.map((h) => {
@@ -357,7 +357,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
 
             <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5 max-h-56 md:max-h-none">
               {filteredMissions.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-slate-400 leading-relaxed">
+                <div className="px-3 py-6 text-center text-[13px] text-slate-400 leading-relaxed">
                   {customMissions.length === 0
                     ? 'Ainda não existem missões personalizadas. Preenche o formulário ao lado para criar a primeira.'
                     : 'Nenhuma missão personalizada associada a este HUB.'}
@@ -378,13 +378,13 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold text-white truncate">
+                          <div className="text-[13px] font-semibold text-white truncate">
                             {m.title}
                           </div>
-                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                          <div className="text-[12px] text-slate-400 truncate mt-0.5">
                             {getHubName(m.originHub)} → {getHubName(m.targetHub)}
                           </div>
-                          <div className="text-[10px] font-mono text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+                          <div className="text-[11px] font-mono text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
                             <span className="text-slate-300">
                               {TRAILER_TYPE_LABELS[m.trailerType] ?? m.trailerType}
                             </span>
@@ -430,13 +430,13 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
             className="flex-1 min-h-0 md:overflow-y-auto p-4 sm:p-5 space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-bold">
+              <div className="text-[13px] font-mono uppercase tracking-wider text-cyan-300 font-bold">
                 {form.id ? `Editar Missão (${form.id})` : 'Nova Missão Personalizada'}
               </div>
               {savedNotice && (
                 <span
                   data-testid="mission-editor-saved-notice"
-                  className="text-xs font-semibold text-emerald-400"
+                  className="text-[13px] font-semibold text-emerald-400"
                 >
                   {savedNotice}
                 </span>
@@ -446,7 +446,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
             {/* Title & Description */}
             <div className="grid grid-cols-1 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">Título da Missão</span>
+                <span className="text-[13px] font-medium text-slate-300">Título da Missão</span>
                 <input
                   type="text"
                   required
@@ -455,12 +455,12 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   value={form.title}
                   onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
                   placeholder="Ex.: Entrega de Toros para o Porto"
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[15px] text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">Descrição curta</span>
+                <span className="text-[13px] font-medium text-slate-300">Descrição curta</span>
                 <input
                   type="text"
                   maxLength={160}
@@ -468,7 +468,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   value={form.description}
                   onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                   placeholder="Breve resumo da rota e da carga..."
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-400"
                 />
               </label>
             </div>
@@ -476,12 +476,12 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
             {/* Route: Origin HUB, Target HUB, Target Dock */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">HUB de Origem (Recolha)</span>
+                <span className="text-[13px] font-medium text-slate-300">HUB de Origem (Recolha)</span>
                 <select
                   data-testid="mission-editor-origin"
                   value={form.originHub}
                   onChange={(e) => setForm((p) => ({ ...p, originHub: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] text-white focus:outline-none focus:border-cyan-400"
                 >
                   {hubs.map((h) => (
                     <option key={h.id} value={h.id}>
@@ -492,12 +492,12 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">HUB de Destino (Entrega)</span>
+                <span className="text-[13px] font-medium text-slate-300">HUB de Destino (Entrega)</span>
                 <select
                   data-testid="mission-editor-target"
                   value={form.targetHub}
                   onChange={(e) => handleSelectTargetHub(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] text-white focus:outline-none focus:border-cyan-400"
                 >
                   {hubs.map((h) => (
                     <option key={h.id} value={h.id}>
@@ -510,7 +510,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
 
             {/* Target Dock Selector */}
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-slate-300">Doca de Destino</span>
+              <span className="text-[13px] font-medium text-slate-300">Doca de Destino</span>
               {targetDocks.length > 0 ? (
                 <select
                   data-testid="mission-editor-dock"
@@ -524,7 +524,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                       targetDockId: chosen?.id ?? '',
                     }));
                   }}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] text-white focus:outline-none focus:border-cyan-400"
                 >
                   {targetDocks.map((d, idx) => (
                     <option key={d.id} value={idx}>
@@ -533,7 +533,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   ))}
                 </select>
               ) : (
-                <div className="px-3 py-2 rounded-lg bg-amber-950/50 border border-amber-500/50 text-xs text-amber-200 flex items-center gap-2">
+                <div className="px-3 py-2 rounded-lg bg-amber-950/50 border border-amber-500/50 text-[13px] text-amber-200 flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>
                     O HUB de destino não tem docas no seu raio. Coloca uma Doca no Editor para uma entrega precisa.
@@ -546,8 +546,8 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-300">Atrelado / Carga</span>
-                  <span className="text-[10px] font-mono text-cyan-300">
+                  <span className="text-[13px] font-medium text-slate-300">Atrelado / Carga</span>
+                  <span className="text-[11px] font-mono text-cyan-300">
                     Carta {requiredLicense}
                   </span>
                 </div>
@@ -557,7 +557,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   onChange={(e) =>
                     setForm((p) => ({ ...p, trailerType: e.target.value as TrailerType }))
                   }
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] text-white focus:outline-none focus:border-cyan-400"
                 >
                   {EDITABLE_MISSION_TRAILER_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -568,14 +568,14 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
               </label>
 
               <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">Trator Mínimo</span>
+                <span className="text-[13px] font-medium text-slate-300">Trator Mínimo</span>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(['4x2', '6x4', '8x4'] as AxleConfig[]).map((ax) => (
                     <button
                       key={ax}
                       type="button"
                       onClick={() => setForm((p) => ({ ...p, requiredAxleConfig: ax }))}
-                      className={`py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                      className={`py-2 rounded-lg text-[13px] font-semibold border transition-colors ${
                         form.requiredAxleConfig === ax
                           ? 'bg-cyan-500 text-slate-950 border-cyan-300'
                           : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
@@ -590,7 +590,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
 
             {/* Route Modifiers */}
             <div className="flex flex-wrap items-center gap-4 pt-0.5">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 text-[13px] text-slate-300 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={form.isOffroadRoute}
@@ -599,7 +599,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                 />
                 <span>Rota de Terra / Off-road (+15% risco)</span>
               </label>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 text-[13px] text-slate-300 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={form.nightRecommended}
@@ -613,7 +613,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
             {/* Reputation & Target Time */}
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">Reputação Base</span>
+                <span className="text-[13px] font-medium text-slate-300">Reputação Base</span>
                 <input
                   type="number"
                   min={50}
@@ -624,12 +624,12 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   onChange={(e) =>
                     setForm((p) => ({ ...p, baseReputation: Math.max(50, Number(e.target.value) || 50) }))
                   }
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] font-mono text-white focus:outline-none focus:border-cyan-400"
                 />
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-slate-300">Tempo Alvo (seg.)</span>
+                <span className="text-[13px] font-medium text-slate-300">Tempo Alvo (seg.)</span>
                 <input
                   type="number"
                   min={50}
@@ -640,14 +640,14 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   onChange={(e) =>
                     setForm((p) => ({ ...p, targetTimeSec: Math.max(50, Number(e.target.value) || 50) }))
                   }
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[13px] font-mono text-white focus:outline-none focus:border-cyan-400"
                 />
               </label>
 
               <button
                 type="button"
                 onClick={handleAutoCompute}
-                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[13px] font-semibold text-cyan-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                 title="Calcular reputação e tempo ideais com base na distância e tipo de carga"
               >
                 <Sparkles className="w-3.5 h-3.5" />
@@ -657,7 +657,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
 
             {/* Live Route Preview Strip */}
             <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-3 space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
                 <span className="text-slate-300 font-medium">
                   Distância estimada:{' '}
                   <strong className="font-mono text-white">
@@ -668,7 +668,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                   Risco ×{previewStats.riskMultiplier.toFixed(2)}
                 </span>
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-400">
+              <div className="text-[12px] font-mono tabular-nums text-slate-400">
                 Prémios estimados:{' '}
                 <span className="text-emerald-300 font-semibold">S +{projectedS}</span>
                 {' / '}
@@ -677,7 +677,7 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
                 <span className="text-slate-300">B +{projectedB}</span>
               </div>
               {originStats.parkingPads === 0 && (
-                <div className="text-[11px] text-slate-400 pt-0.5">
+                <div className="text-[12px] text-slate-400 pt-0.5">
                   Nota: o HUB de origem não tem Baías de Atrelado — o atrelado será gerado automaticamente junto ao HUB.
                 </div>
               )}
@@ -688,14 +688,14 @@ export const MissionEditorModal: React.FC<MissionEditorModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 transition-colors"
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[13px] font-semibold text-slate-300 transition-colors"
               >
                 Fechar
               </button>
               <button
                 type="submit"
                 data-testid="btn-save-custom-mission"
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[13px] font-bold flex items-center gap-1.5 transition-colors"
               >
                 <Save className="w-3.5 h-3.5" />
                 {form.id ? 'Guardar Alterações' : 'Criar Missão'}
