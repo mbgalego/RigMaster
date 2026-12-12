@@ -48,24 +48,33 @@ export class WorldChunkRenderer {
     (TERRAIN_CHUNK_TEXEL_RES / 8) * (TERRAIN_CHUNK_TEXEL_RES / 8),
   );
 
-  private tilePatternsReady = false;
   private waterTilePattern: CanvasPattern | null = null;
+  private waterShallowTilePattern: CanvasPattern | null = null;
   private grassTilePattern: CanvasPattern | null = null;
+  private meadowLushTilePattern: CanvasPattern | null = null;
   private cityGardenTilePattern: CanvasPattern | null = null;
   private forestTilePattern: CanvasPattern | null = null;
+  private forestAlpineTilePattern: CanvasPattern | null = null;
+  private forestFloorTilePattern: CanvasPattern | null = null;
+  private farmlandTilePattern: CanvasPattern | null = null;
   private sandTilePattern: CanvasPattern | null = null;
+  private wetSandTilePattern: CanvasPattern | null = null;
+  private coastalCliffTilePattern: CanvasPattern | null = null;
   private alpineRockTilePattern: CanvasPattern | null = null;
   private alpineSummitTilePattern: CanvasPattern | null = null;
   private padConcreteTilePattern: CanvasPattern | null = null;
+  private concretePortTilePattern: CanvasPattern | null = null;
   private cobbleTilePattern: CanvasPattern | null = null;
   private asphaltTilePattern: CanvasPattern | null = null;
   private dirtTilePattern: CanvasPattern | null = null;
+  private tundraTilePattern: CanvasPattern | null = null;
   private snowTilePattern: CanvasPattern | null = null;
   private iceTilePattern: CanvasPattern | null = null;
+  private savannaTilePattern: CanvasPattern | null = null;
   private desertDunesTilePattern: CanvasPattern | null = null;
   private desertMesaTilePattern: CanvasPattern | null = null;
+  private hasAnyTilePattern = false;
 
-  private detailSpritesReady = false;
   private deciduousTreeImgs: Array<HTMLImageElement | HTMLCanvasElement> = [];
   private alpinePineImgs: Array<HTMLImageElement | HTMLCanvasElement> = [];
   private snowPineImgs: Array<HTMLImageElement | HTMLCanvasElement> = [];
@@ -143,126 +152,159 @@ export class WorldChunkRenderer {
     return this.canopyScratchCtx;
   }
 
-  private ensureTilePatterns(): boolean {
+  private ensureTileMaskCanvas(): boolean {
     if (!this.tileMaskCanvas) {
       this.tileMaskCanvas = document.createElement('canvas');
       this.tileMaskCanvas.width = TERRAIN_CHUNK_TEXEL_RES;
       this.tileMaskCanvas.height = TERRAIN_CHUNK_TEXEL_RES;
       this.tileMaskCtx = this.tileMaskCanvas.getContext('2d');
     }
-    if (!this.tilePatternsReady) {
-      this.tilePatternsReady = true;
-      const waterImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_water');
-      const grassImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_grass');
-      const cityGardenImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_city_garden');
-      const forestImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_forest');
-      const sandImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_sand');
-      const alpineRockImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_alpine_rock');
-      const alpineSummitImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_alpine_summit');
-      const padConcreteImg = SpriteRegistry.getSourceImage(this.scene, 'tile_pad_concrete');
-      const cobbleImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_cobble');
-      const asphaltImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_asphalt');
-      const dirtImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_dirt');
-      const snowImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_snow');
-      const iceImg = SpriteRegistry.getSourceImage(this.scene, 'tile_road_ice');
-      const desertDunesImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_desert_dunes');
-      const desertMesaImg = SpriteRegistry.getSourceImage(this.scene, 'tile_terrain_desert_mesa');
+    return Boolean(this.tileMaskCanvas && this.tileMaskCtx);
+  }
 
-      const buildScaledPattern = (
-        img: HTMLImageElement | HTMLCanvasElement | null,
-        scale: number,
-      ): CanvasPattern | null => {
-        if (!img || !this.tileMaskCtx) return null;
-        const pat = this.tileMaskCtx.createPattern(img, 'repeat');
-        if (!pat) return null;
-        if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
-          pat.setTransform(new DOMMatrix().scale(scale, scale));
-        }
-        return pat;
-      };
+  private loadMissingTilePatterns(): boolean {
+    if (!this.ensureTileMaskCanvas() || !this.tileMaskCtx) return false;
+    const buildScaledPattern = (
+      img: HTMLImageElement | HTMLCanvasElement | null,
+      scale: number,
+    ): CanvasPattern | null => {
+      if (!img || !this.tileMaskCtx) return null;
+      const pat = this.tileMaskCtx.createPattern(img, 'repeat');
+      if (!pat) return null;
+      if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+        pat.setTransform(new DOMMatrix().scale(scale, scale));
+      }
+      return pat;
+    };
 
-      this.waterTilePattern = buildScaledPattern(waterImg, 0.5);
-      this.grassTilePattern = buildScaledPattern(grassImg, 0.5);
-      this.cityGardenTilePattern = buildScaledPattern(cityGardenImg, 0.25);
-      this.forestTilePattern = buildScaledPattern(forestImg, 0.25);
-      this.sandTilePattern = buildScaledPattern(sandImg, 0.5);
-      this.alpineRockTilePattern = buildScaledPattern(alpineRockImg, 0.25);
-      this.alpineSummitTilePattern = buildScaledPattern(alpineSummitImg, 0.5);
-      this.padConcreteTilePattern = buildScaledPattern(padConcreteImg, 0.25);
-      this.cobbleTilePattern = buildScaledPattern(cobbleImg, 0.125);
-      this.asphaltTilePattern = buildScaledPattern(asphaltImg, 0.25);
-      this.dirtTilePattern = buildScaledPattern(dirtImg, 0.25);
-      this.snowTilePattern = buildScaledPattern(snowImg, 0.5);
-      this.iceTilePattern = buildScaledPattern(iceImg, 0.5);
-      this.desertDunesTilePattern = buildScaledPattern(desertDunesImg, 0.5);
-      this.desertMesaTilePattern = buildScaledPattern(desertMesaImg, 0.5);
-    }
-    return Boolean(
-      this.tileMaskCanvas &&
-        this.tileMaskCtx &&
-        (this.waterTilePattern ||
-          this.grassTilePattern ||
-          this.cityGardenTilePattern ||
-          this.forestTilePattern ||
-          this.sandTilePattern ||
-          this.alpineRockTilePattern ||
-          this.alpineSummitTilePattern ||
-          this.padConcreteTilePattern ||
-          this.cobbleTilePattern ||
-          this.asphaltTilePattern ||
-          this.dirtTilePattern ||
-          this.snowTilePattern ||
-          this.iceTilePattern ||
-          this.desertDunesTilePattern ||
-          this.desertMesaTilePattern),
+    let changed = false;
+    const ensurePat = (
+      current: CanvasPattern | null,
+      key: Parameters<typeof SpriteRegistry.getSourceImage>[1],
+      scale: number,
+    ): CanvasPattern | null => {
+      if (current) return current;
+      const img = SpriteRegistry.getSourceImage(this.scene, key);
+      const pat = buildScaledPattern(img, scale);
+      if (pat) changed = true;
+      return pat;
+    };
+
+    this.waterTilePattern = ensurePat(this.waterTilePattern, 'tile_terrain_water', 0.5);
+    this.waterShallowTilePattern = ensurePat(this.waterShallowTilePattern, 'tile_terrain_water_shallow', 0.5);
+    this.grassTilePattern = ensurePat(this.grassTilePattern, 'tile_terrain_grass', 0.5);
+    this.meadowLushTilePattern = ensurePat(this.meadowLushTilePattern, 'tile_terrain_meadow_lush', 0.5);
+    this.cityGardenTilePattern = ensurePat(this.cityGardenTilePattern, 'tile_terrain_city_garden', 0.25);
+    this.forestTilePattern = ensurePat(this.forestTilePattern, 'tile_terrain_forest', 0.25);
+    this.forestAlpineTilePattern = ensurePat(this.forestAlpineTilePattern, 'tile_terrain_forest_alpine', 0.25);
+    this.forestFloorTilePattern = ensurePat(this.forestFloorTilePattern, 'tile_terrain_forest_floor', 0.25);
+    this.farmlandTilePattern = ensurePat(this.farmlandTilePattern, 'tile_terrain_farmland', 0.25);
+    this.sandTilePattern = ensurePat(this.sandTilePattern, 'tile_terrain_sand', 0.5);
+    this.wetSandTilePattern = ensurePat(this.wetSandTilePattern, 'tile_terrain_wet_sand', 0.5);
+    this.coastalCliffTilePattern = ensurePat(this.coastalCliffTilePattern, 'tile_terrain_coastal_cliff', 0.25);
+    this.alpineRockTilePattern = ensurePat(this.alpineRockTilePattern, 'tile_terrain_alpine_rock', 0.25);
+    this.alpineSummitTilePattern = ensurePat(this.alpineSummitTilePattern, 'tile_terrain_alpine_summit', 0.5);
+    this.padConcreteTilePattern = ensurePat(this.padConcreteTilePattern, 'tile_pad_concrete', 0.25);
+    this.concretePortTilePattern = ensurePat(this.concretePortTilePattern, 'tile_pad_concrete_port', 0.25);
+    this.cobbleTilePattern = ensurePat(this.cobbleTilePattern, 'tile_road_cobble', 0.125);
+    this.asphaltTilePattern = ensurePat(this.asphaltTilePattern, 'tile_road_asphalt', 0.25);
+    this.dirtTilePattern = ensurePat(this.dirtTilePattern, 'tile_road_dirt', 0.25);
+    this.tundraTilePattern = ensurePat(this.tundraTilePattern, 'tile_terrain_tundra', 0.25);
+    this.snowTilePattern = ensurePat(this.snowTilePattern, 'tile_terrain_snow', 0.5);
+    this.iceTilePattern = ensurePat(this.iceTilePattern, 'tile_road_ice', 0.5);
+    this.savannaTilePattern = ensurePat(this.savannaTilePattern, 'tile_terrain_savanna', 0.25);
+    this.desertDunesTilePattern = ensurePat(this.desertDunesTilePattern, 'tile_terrain_desert_dunes', 0.5);
+    this.desertMesaTilePattern = ensurePat(this.desertMesaTilePattern, 'tile_terrain_desert_mesa', 0.5);
+
+    this.hasAnyTilePattern = Boolean(
+      this.waterTilePattern ||
+        this.waterShallowTilePattern ||
+        this.grassTilePattern ||
+        this.meadowLushTilePattern ||
+        this.cityGardenTilePattern ||
+        this.forestTilePattern ||
+        this.forestAlpineTilePattern ||
+        this.forestFloorTilePattern ||
+        this.farmlandTilePattern ||
+        this.sandTilePattern ||
+        this.wetSandTilePattern ||
+        this.coastalCliffTilePattern ||
+        this.alpineRockTilePattern ||
+        this.alpineSummitTilePattern ||
+        this.padConcreteTilePattern ||
+        this.concretePortTilePattern ||
+        this.cobbleTilePattern ||
+        this.asphaltTilePattern ||
+        this.dirtTilePattern ||
+        this.tundraTilePattern ||
+        this.snowTilePattern ||
+        this.iceTilePattern ||
+        this.savannaTilePattern ||
+        this.desertDunesTilePattern ||
+        this.desertMesaTilePattern,
     );
+    return changed;
+  }
+
+  private ensureTilePatterns(): boolean {
+    if (!this.hasAnyTilePattern) {
+      this.loadMissingTilePatterns();
+    }
+    return this.ensureTileMaskCanvas() && this.hasAnyTilePattern;
+  }
+
+  /** Refreshes Tier-2 terrain tiles & detail prop images; returns true if any newly loaded asset appeared. */
+  public refreshAssets(): boolean {
+    const tilesChanged = this.loadMissingTilePatterns();
+    const detailsChanged = this.loadMissingDetailSprites();
+    return tilesChanged || detailsChanged;
   }
 
   private getPaintPattern(material: TerrainPaintMaterial): CanvasPattern | null {
     switch (material) {
       case 'asphalt': return this.asphaltTilePattern;
-      case 'concrete':
-      case 'concrete_port': return this.padConcreteTilePattern;
+      case 'concrete': return this.padConcreteTilePattern;
+      case 'concrete_port': return this.concretePortTilePattern || this.padConcreteTilePattern;
       case 'cobble': return this.cobbleTilePattern;
-      case 'dirt':
-      case 'farmland': return this.dirtTilePattern;
-      case 'sand':
-      case 'wet_sand': return this.sandTilePattern;
-      case 'grass':
-      case 'meadow_lush': return this.grassTilePattern;
+      case 'dirt': return this.dirtTilePattern;
+      case 'farmland': return this.farmlandTilePattern || this.dirtTilePattern;
+      case 'sand': return this.sandTilePattern;
+      case 'wet_sand': return this.wetSandTilePattern || this.sandTilePattern;
+      case 'grass': return this.grassTilePattern;
+      case 'meadow_lush': return this.meadowLushTilePattern || this.grassTilePattern;
       case 'city_garden': return this.cityGardenTilePattern || this.grassTilePattern;
-      case 'forest':
-      case 'forest_alpine':
-      case 'forest_floor': return this.forestTilePattern || this.grassTilePattern;
-      case 'coastal_cliff':
+      case 'forest': return this.forestTilePattern || this.grassTilePattern;
+      case 'forest_alpine': return this.forestAlpineTilePattern || this.forestTilePattern || this.grassTilePattern;
+      case 'forest_floor': return this.forestFloorTilePattern || this.forestTilePattern || this.grassTilePattern;
+      case 'coastal_cliff': return this.coastalCliffTilePattern || this.alpineRockTilePattern;
       case 'alpine_rock': return this.alpineRockTilePattern;
       case 'alpine_summit': return this.alpineSummitTilePattern;
-      case 'tundra': return this.snowTilePattern || this.forestTilePattern;
+      case 'tundra': return this.tundraTilePattern || this.snowTilePattern || this.forestTilePattern;
       case 'snow': return this.snowTilePattern;
       case 'glacier_ice': return this.iceTilePattern;
-      case 'savanna': return this.desertDunesTilePattern || this.grassTilePattern;
+      case 'savanna': return this.savannaTilePattern || this.desertDunesTilePattern || this.grassTilePattern;
       case 'desert_dunes': return this.desertDunesTilePattern || this.sandTilePattern;
       case 'desert_mesa': return this.desertMesaTilePattern || this.alpineRockTilePattern;
-      case 'water_shallow':
+      case 'water_shallow': return this.waterShallowTilePattern || this.waterTilePattern;
       case 'water': return this.waterTilePattern;
     }
   }
 
   private getPaintGlaze(material: TerrainPaintMaterial): string | null {
     switch (material) {
-      case 'water_shallow': return 'rgba(28, 120, 152, 0.24)';
+      case 'water_shallow': return this.waterShallowTilePattern ? null : 'rgba(28, 120, 152, 0.24)';
       case 'water': return 'rgba(4, 15, 30, 0.20)';
-      case 'forest_alpine': return 'rgba(10, 42, 34, 0.34)';
-      case 'forest_floor': return 'rgba(34, 46, 22, 0.22)';
-      case 'meadow_lush': return 'rgba(92, 168, 56, 0.24)';
-      case 'farmland': return 'rgba(66, 44, 22, 0.30)';
-      case 'wet_sand': return 'rgba(84, 62, 32, 0.36)';
-      case 'coastal_cliff': return 'rgba(28, 36, 46, 0.38)';
-      case 'tundra': return 'rgba(64, 102, 88, 0.42)';
+      case 'forest_alpine': return this.forestAlpineTilePattern ? null : 'rgba(10, 42, 34, 0.34)';
+      case 'forest_floor': return this.forestFloorTilePattern ? null : 'rgba(34, 46, 22, 0.22)';
+      case 'meadow_lush': return this.meadowLushTilePattern ? null : 'rgba(92, 168, 56, 0.24)';
+      case 'farmland': return this.farmlandTilePattern ? null : 'rgba(66, 44, 22, 0.30)';
+      case 'wet_sand': return this.wetSandTilePattern ? null : 'rgba(84, 62, 32, 0.36)';
+      case 'coastal_cliff': return this.coastalCliffTilePattern ? null : 'rgba(28, 36, 46, 0.38)';
+      case 'tundra': return this.tundraTilePattern ? null : 'rgba(64, 102, 88, 0.42)';
       case 'glacier_ice': return 'rgba(125, 211, 252, 0.22)';
-      case 'savanna': return 'rgba(116, 104, 52, 0.42)';
+      case 'savanna': return this.savannaTilePattern ? null : 'rgba(116, 104, 52, 0.42)';
       case 'concrete': return 'rgba(22, 26, 34, 0.36)';
-      case 'concrete_port': return 'rgba(18, 28, 40, 0.54)';
+      case 'concrete_port': return this.concretePortTilePattern ? null : 'rgba(18, 28, 40, 0.54)';
       case 'cobble': return 'rgba(24, 28, 36, 0.22)';
       default: return null;
     }
@@ -352,24 +394,52 @@ export class WorldChunkRenderer {
     }
   }
 
-  private ensureDetailSprites(): void {
-    if (this.detailSpritesReady) return;
-    this.detailSpritesReady = true;
+  private loadMissingDetailSprites(): boolean {
+    let changed = false;
     const dec1 = SpriteRegistry.getSourceImage(this.scene, 'prop_tree_deciduous_1');
     const dec2 = SpriteRegistry.getSourceImage(this.scene, 'prop_tree_deciduous_2');
-    this.deciduousTreeImgs = [dec1, dec2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+    const nextDec = [dec1, dec2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+    if (nextDec.length > this.deciduousTreeImgs.length) {
+      this.deciduousTreeImgs = nextDec;
+      changed = true;
+    }
 
     const pine1 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_alpine_1');
     const pine2 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_alpine_2');
-    this.alpinePineImgs = [pine1, pine2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+    const nextPine = [pine1, pine2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+    if (nextPine.length > this.alpinePineImgs.length) {
+      this.alpinePineImgs = nextPine;
+      changed = true;
+    }
 
     const snowPine1 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_snow_1');
     const snowPine2 = SpriteRegistry.getSourceImage(this.scene, 'prop_pine_snow_2');
-    this.snowPineImgs = [snowPine1, snowPine2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+    const nextSnowPine = [snowPine1, snowPine2].filter((img): img is HTMLImageElement | HTMLCanvasElement => Boolean(img));
+    if (nextSnowPine.length > this.snowPineImgs.length) {
+      this.snowPineImgs = nextSnowPine;
+      changed = true;
+    }
 
-    this.desertRockCactusImg = SpriteRegistry.getSourceImage(this.scene, 'prop_desert_rock_cactus');
-    this.desertOasisPalmsImg = SpriteRegistry.getSourceImage(this.scene, 'prop_desert_oasis_palms');
-    this.rockOutcropImg = SpriteRegistry.getSourceImage(this.scene, 'prop_rock_outcrop');
+    const cactus = SpriteRegistry.getSourceImage(this.scene, 'prop_desert_rock_cactus');
+    if (cactus && !this.desertRockCactusImg) {
+      this.desertRockCactusImg = cactus;
+      changed = true;
+    }
+    const oasis = SpriteRegistry.getSourceImage(this.scene, 'prop_desert_oasis_palms');
+    if (oasis && !this.desertOasisPalmsImg) {
+      this.desertOasisPalmsImg = oasis;
+      changed = true;
+    }
+    const rock = SpriteRegistry.getSourceImage(this.scene, 'prop_rock_outcrop');
+    if (rock && !this.rockOutcropImg) {
+      this.rockOutcropImg = rock;
+      changed = true;
+    }
+    return changed;
+  }
+
+  private ensureDetailSprites(): void {
+    this.loadMissingDetailSprites();
   }
 
   private compositeTileTag(
@@ -464,17 +534,19 @@ export class WorldChunkRenderer {
           } else {
             const g = this.biomeSystem.valueNoise(wx * 0.09, wy * 0.09);
             color = g > 0.5 ? '#a9915f' : '#9c855a';
-            tag = 3;
+            tag = m < 72 ? 25 : 3;
           }
         } else {
           const region = this.biomeSystem.regionAt(wx, wy, m);
           color = this.biomeSystem.landCellColor(wx, wy, region, isMountainChunk);
           if (region === 0) tag = 5;
           else if (region === 1) tag = 6;
+          else if (region === 2) tag = 24;
           else if (region === 7) tag = 7;
           else if (region === 8) tag = 8;
           else if (region === 9) tag = 9;
-          else if (region === 3 || region === 4 || region === 6) tag = 10;
+          else if (region === 3 || region === 4) tag = 10;
+          else if (region === 6) tag = 23;
           else if (region === 5) tag = 11;
           else if (region === 10) tag = 12;
           else if (region === 11) tag = 13;
@@ -499,19 +571,33 @@ export class WorldChunkRenderer {
     if (hasTileTextures && this.tileMaskCanvas && this.tileMaskCtx) {
       const mctx = this.tileMaskCtx;
 
-      if ((presentMask & ((1 << 1) | (1 << 2))) !== 0 && this.waterTilePattern) {
-        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.waterTilePattern, 1, 1, 2);
+      if ((presentMask & (1 << 1)) !== 0 && this.waterTilePattern) {
+        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.waterTilePattern, 1, 1);
         for (let gy = 0; gy < gridN; gy++) {
           const row = gy * gridN;
           const ty = gy * cell;
           for (let gx = 0; gx < gridN; gx++) {
-            const t = tags[row + gx];
-            if (t === 2) {
-              ctx.fillStyle = 'rgba(28, 120, 152, 0.24)';
-              ctx.fillRect(gx * cell, ty, cell, cell);
-            } else if (t === 1) {
+            if (tags[row + gx] === 1) {
               ctx.fillStyle = 'rgba(4, 15, 30, 0.20)';
               ctx.fillRect(gx * cell, ty, cell, cell);
+            }
+          }
+        }
+      }
+
+      if ((presentMask & (1 << 2)) !== 0) {
+        if (this.waterShallowTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.waterShallowTilePattern, 0.94, 2);
+        } else if (this.waterTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.waterTilePattern, 1, 2);
+          for (let gy = 0; gy < gridN; gy++) {
+            const row = gy * gridN;
+            const ty = gy * cell;
+            for (let gx = 0; gx < gridN; gx++) {
+              if (tags[row + gx] === 2) {
+                ctx.fillStyle = 'rgba(28, 120, 152, 0.24)';
+                ctx.fillRect(gx * cell, ty, cell, cell);
+              }
             }
           }
         }
@@ -520,8 +606,19 @@ export class WorldChunkRenderer {
       if ((presentMask & (1 << 3)) !== 0 && this.sandTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.sandTilePattern, 0.90, 3);
       }
-      if ((presentMask & (1 << 4)) !== 0 && this.alpineRockTilePattern) {
-        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.alpineRockTilePattern, 0.80, 4);
+      if ((presentMask & (1 << 25)) !== 0) {
+        if (this.wetSandTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.wetSandTilePattern, 0.92, 25);
+        } else if (this.sandTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.sandTilePattern, 0.90, 25);
+        }
+      }
+      if ((presentMask & (1 << 4)) !== 0) {
+        if (this.coastalCliffTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.coastalCliffTilePattern, 0.86, 4);
+        } else if (this.alpineRockTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.alpineRockTilePattern, 0.80, 4);
+        }
       }
       if ((presentMask & (1 << 5)) !== 0 && this.grassTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.86, 5);
@@ -533,8 +630,17 @@ export class WorldChunkRenderer {
           this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.52, 6);
         }
       }
+      if ((presentMask & (1 << 24)) !== 0) {
+        if (this.farmlandTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.farmlandTilePattern, 0.86, 24);
+        } else if (this.dirtTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.dirtTilePattern, 0.34, 24);
+        }
+      }
       if ((presentMask & (1 << 7)) !== 0) {
-        if (this.forestTilePattern) {
+        if (this.forestAlpineTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestAlpineTilePattern, 0.84, 7);
+        } else if (this.forestTilePattern) {
           this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.54, 7);
         } else if (this.grassTilePattern) {
           this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.36, 7);
@@ -549,15 +655,26 @@ export class WorldChunkRenderer {
       if ((presentMask & (1 << 10)) !== 0 && this.padConcreteTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.padConcreteTilePattern, 0.30, 10);
       }
+      if ((presentMask & (1 << 23)) !== 0) {
+        if (this.concretePortTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.concretePortTilePattern, 0.58, 23);
+        } else if (this.padConcreteTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.padConcreteTilePattern, 0.30, 23);
+        }
+      }
       if ((presentMask & (1 << 11)) !== 0 && this.cobbleTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.cobbleTilePattern, 0.46, 11);
       }
       if ((presentMask & (1 << 12)) !== 0) {
-        if (this.forestTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.44, 12);
-        }
-        if (this.snowTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.snowTilePattern, 0.48, 12);
+        if (this.tundraTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.tundraTilePattern, 0.84, 12);
+        } else {
+          if (this.forestTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.44, 12);
+          }
+          if (this.snowTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.snowTilePattern, 0.48, 12);
+          }
         }
       }
       if ((presentMask & (1 << 13)) !== 0 && this.snowTilePattern) {
@@ -567,11 +684,15 @@ export class WorldChunkRenderer {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.iceTilePattern, 0.84, 14);
       }
       if ((presentMask & (1 << 15)) !== 0) {
-        if (this.grassTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.38, 15);
-        }
-        if (this.desertDunesTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.52, 15);
+        if (this.savannaTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.savannaTilePattern, 0.82, 15);
+        } else {
+          if (this.grassTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.38, 15);
+          }
+          if (this.desertDunesTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.52, 15);
+          }
         }
       }
       if ((presentMask & (1 << 16)) !== 0 && this.desertDunesTilePattern) {
@@ -580,30 +701,44 @@ export class WorldChunkRenderer {
       if ((presentMask & (1 << 17)) !== 0 && this.desertMesaTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertMesaTilePattern, 0.68, 17);
       }
-      if ((presentMask & (1 << 18)) !== 0 && this.grassTilePattern) {
-        this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.82, 18);
+      if ((presentMask & (1 << 18)) !== 0) {
+        if (this.meadowLushTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.meadowLushTilePattern, 0.88, 18);
+        } else if (this.grassTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.82, 18);
+        }
       }
       if ((presentMask & (1 << 19)) !== 0) {
-        if (this.grassTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.48, 19);
-        }
-        if (this.forestTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.36, 19);
+        if (this.forestFloorTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestFloorTilePattern, 0.84, 19);
+        } else {
+          if (this.grassTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.48, 19);
+          }
+          if (this.forestTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.36, 19);
+          }
         }
       }
       if ((presentMask & (1 << 20)) !== 0 && this.alpineRockTilePattern) {
         this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.alpineRockTilePattern, 0.46, 20);
       }
       if ((presentMask & (1 << 21)) !== 0) {
-        if (this.grassTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.34, 21);
-        }
-        if (this.desertDunesTilePattern) {
-          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.36, 21);
+        if (this.savannaTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.savannaTilePattern, 0.86, 21);
+        } else {
+          if (this.grassTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.grassTilePattern, 0.34, 21);
+          }
+          if (this.desertDunesTilePattern) {
+            this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.desertDunesTilePattern, 0.36, 21);
+          }
         }
       }
       if ((presentMask & (1 << 22)) !== 0) {
-        if (this.forestTilePattern) {
+        if (this.savannaTilePattern) {
+          this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.savannaTilePattern, 0.68, 22);
+        } else if (this.forestTilePattern) {
           this.compositeTileTag(ctx, mctx, tags, gridN, cell, this.forestTilePattern, 0.32, 22);
         }
         if (this.alpineRockTilePattern) {
@@ -913,23 +1048,32 @@ export class WorldChunkRenderer {
     this.tileMaskCtx = null;
     this.canopyScratchCanvas = null;
     this.canopyScratchCtx = null;
-    this.tilePatternsReady = false;
+    this.hasAnyTilePattern = false;
     this.waterTilePattern = null;
+    this.waterShallowTilePattern = null;
     this.grassTilePattern = null;
+    this.meadowLushTilePattern = null;
     this.cityGardenTilePattern = null;
     this.forestTilePattern = null;
+    this.forestAlpineTilePattern = null;
+    this.forestFloorTilePattern = null;
+    this.farmlandTilePattern = null;
     this.sandTilePattern = null;
+    this.wetSandTilePattern = null;
+    this.coastalCliffTilePattern = null;
     this.alpineRockTilePattern = null;
     this.alpineSummitTilePattern = null;
     this.padConcreteTilePattern = null;
+    this.concretePortTilePattern = null;
     this.cobbleTilePattern = null;
     this.asphaltTilePattern = null;
     this.dirtTilePattern = null;
+    this.tundraTilePattern = null;
     this.snowTilePattern = null;
     this.iceTilePattern = null;
+    this.savannaTilePattern = null;
     this.desertDunesTilePattern = null;
     this.desertMesaTilePattern = null;
-    this.detailSpritesReady = false;
     this.deciduousTreeImgs = [];
     this.alpinePineImgs = [];
     this.snowPineImgs = [];

@@ -733,6 +733,7 @@ export class WorldObjects {
   private cachedGasPumpsVersion = -1;
   private lightingEnabled = false;
   private containerTintCache = new Map<string, HTMLCanvasElement>();
+  private tintedFlatCache = new Map<string, HTMLCanvasElement>();
   private turbineSprites = new Map<
     string,
     { shadow: Phaser.GameObjects.Image; rotor: Phaser.GameObjects.Image }
@@ -4029,6 +4030,24 @@ export class WorldObjects {
               ? o.variant
               : 'asphalt';
 
+          const padImg = flatTex?.images?.[SpriteRegistry.getParkingPadPropKey(style)];
+          if (flatTex && padImg && padImg.width > 0 && padImg.height > 0) {
+            const ctx = flatTex.ctx;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            const natAspect = padImg.height / padImg.width;
+            const worldAspect = o.h / Math.max(1, o.w);
+            if (Math.abs(worldAspect - natAspect) > 0.85) {
+              this.drawVerticalSlicedFlatSprite(ctx, padImg, o.w, o.h, 0.22, 0.14);
+            } else {
+              ctx.drawImage(padImg, -o.w / 2, -o.h / 2, o.w, o.h);
+            }
+            ctx.restore();
+            flatTex.markUsed();
+            break;
+          }
+
           const palette = {
             asphalt:  { bg: 0x1c2027, border: 0xfacc15, corner: 0xfde047, stop: 0xe2e8f0, guide: 0x64748b },
             concrete: { bg: 0x353d49, border: 0xe2e8f0, corner: 0xfacc15, stop: 0xf8fafc, guide: 0x94a3b8 },
@@ -4231,9 +4250,30 @@ export class WorldObjects {
           if (o.params?.cars !== false && depth / 2 - 14 >= 72) {
             const num = parseInt(o.id.replace(/\D/g, ''), 10) || 0;
             const palette = [0xd8dde3, 0x9aa2ac, 0x2b3440, 0x3a5a8c, 0x8c3a3a, 0x3a6b4f, 0xc9a227];
-            const drawCar = (cx: number, cy: number, vert: boolean, r: number) => {
-              const col = palette[Math.floor(r * palette.length) % palette.length];
+            const spritePalette = ['#f8fafc', '#b8c2ce', '#4b5563', '#5b8fd9', '#d15454', '#529b70', '#eab840'];
+            const carImg = flatTex?.images?.prop_parking_lot_car;
+            const drawCar = (cx: number, cy: number, vert: boolean, r: number, flipDir: boolean) => {
+              const colorIdx = Math.floor(r * palette.length) % palette.length;
               const L = 64, W = 28;
+              if (flatTex && carImg && carImg.width > 0 && carImg.height > 0) {
+                const tinted = this.getTintedFlatImage(carImg, spritePalette[colorIdx], 'parking_car');
+                const ctx = flatTex.ctx;
+                ctx.save();
+                ctx.translate(o.x, o.y);
+                if (o.angle !== 0) ctx.rotate(o.angle);
+                ctx.translate(cx - o.x, cy - o.y);
+                const carAngle = vert
+                  ? (flipDir ? Math.PI : 0)
+                  : (flipDir ? -Math.PI / 2 : Math.PI / 2);
+                ctx.rotate(carAngle);
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+                ctx.fillRect(-W / 2 + 2, -L / 2 + 3, W, L);
+                ctx.drawImage(tinted, -W / 2, -L / 2, W, L);
+                ctx.restore();
+                flatTex.markUsed();
+                return;
+              }
+              const col = palette[colorIdx];
               g.fillStyle(0x000000, 0.3);
               if (vert) g.fillRect(cx - W / 2 + 2, cy - L / 2 + 3, W, L);
               else g.fillRect(cx - L / 2 + 2, cy - W / 2 + 3, L, W);
@@ -4261,19 +4301,28 @@ export class WorldObjects {
               const col = rnd(k * 3 + 2);
               const jit = (rnd(k * 3 + 3) - 0.5) * 8;
               if (horizontal) {
-                drawCar(o.x + centre + jit, y0 + depth * 0.27, false, col);
-                if (rnd(k * 3 + 5) > 0.3) drawCar(o.x + centre + jit, y0 + depth * 0.73, false, rnd(k * 3 + 6));
+                drawCar(o.x + centre + jit, y0 + depth * 0.27, false, col, rnd(k * 3 + 7) > 0.5);
+                if (rnd(k * 3 + 5) > 0.3) {
+                  drawCar(o.x + centre + jit, y0 + depth * 0.73, false, rnd(k * 3 + 6), rnd(k * 3 + 8) > 0.5);
+                }
               } else {
-                drawCar(x0 + depth * 0.27, o.y + centre + jit, true, col);
-                if (rnd(k * 3 + 5) > 0.3) drawCar(x0 + depth * 0.73, o.y + centre + jit, true, rnd(k * 3 + 6));
+                drawCar(x0 + depth * 0.27, o.y + centre + jit, true, col, rnd(k * 3 + 7) > 0.5);
+                if (rnd(k * 3 + 5) > 0.3) {
+                  drawCar(x0 + depth * 0.73, o.y + centre + jit, true, rnd(k * 3 + 6), rnd(k * 3 + 8) > 0.5);
+                }
               }
             }
           }
           break;
         }
         case 'entrance': {
-          g.fillStyle(0x2e333d, 1);
-          g.fillRect(x0, y0, o.w, o.h);
+          const apronPat = flatTex?.patterns.concrete ?? flatTex?.patterns.asphalt ?? null;
+          if (flatTex && apronPat) {
+            this.fillTexturedFlatRect(flatTex, o, apronPat, 'rgba(20, 25, 34, 0.44)');
+          } else {
+            g.fillStyle(0x2e333d, 1);
+            g.fillRect(x0, y0, o.w, o.h);
+          }
           g.lineStyle(2, 0xe2e8f0, 0.45);
           g.strokeRect(x0 + 3, y0 + 3, o.w - 6, o.h - 6);
           // Door sill stripes on the far edge + centre guide dashes
@@ -4292,8 +4341,43 @@ export class WorldObjects {
           const mark = ENTRANCE_MARKS[String(o.params?.mark || 'green')] || ENTRANCE_MARKS.green;
           const half = Math.max(26, o.w * 0.16); // stem half-width
           const yj = y0 + o.h * 0.46;            // fork junction
+          const texPat = flatTex?.patterns.concrete ?? flatTex?.patterns.asphalt ?? null;
+          const entrySprite = flatTex?.images?.prop_road_entry_access;
+          let texturedFill = false;
+          if (flatTex && (texPat || entrySprite)) {
+            const ctx = flatTex.ctx;
+            const hw = o.w / 2;
+            const hh = o.h / 2;
+            const lyj = -hh + o.h * 0.46;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            ctx.beginPath();
+            ctx.moveTo(-hw, hh);
+            ctx.lineTo(-half, lyj);
+            ctx.lineTo(-half, -hh);
+            ctx.lineTo(half, -hh);
+            ctx.lineTo(half, lyj);
+            ctx.lineTo(hw, hh);
+            ctx.closePath();
+            ctx.clip();
+            if (texPat) {
+              ctx.fillStyle = texPat;
+              ctx.fillRect(-hw, -hh, o.w, o.h);
+              ctx.fillStyle = 'rgba(20, 25, 34, 0.44)';
+              ctx.fillRect(-hw, -hh, o.w, o.h);
+            } else if (entrySprite) {
+              ctx.filter = 'brightness(0.84) contrast(1.04)';
+              ctx.drawImage(entrySprite, -hw, -hh, o.w, o.h);
+            }
+            ctx.restore();
+            flatTex.markUsed();
+            texturedFill = true;
+          }
           // Y-shaped apron (mouth spans the full bottom edge)
-          g.fillStyle(0x2e333d, 1);
+          if (!texturedFill) {
+            g.fillStyle(0x2e333d, 1);
+          }
           g.beginPath();
           g.moveTo(x0, y0 + o.h);
           g.lineTo(o.x - half, yj);
@@ -4302,7 +4386,9 @@ export class WorldObjects {
           g.lineTo(o.x + half, yj);
           g.lineTo(x0 + o.w, y0 + o.h);
           g.closePath();
-          g.fillPath();
+          if (!texturedFill) {
+            g.fillPath();
+          }
           g.lineStyle(2, 0xe2e8f0, 0.45);
           g.strokePath();
           // Stop bar + door sill at the stem top (building side)
@@ -4346,8 +4432,13 @@ export class WorldObjects {
         case 'entrance_gas': {
           // Entrada de posto de combustível — pista em alcatrão com ilhas de abastecimento e setas
           const pumps = Math.max(1, Math.min(2, Number(o.params?.pumps ?? 1) || 1));
-          g.fillStyle(0x1e2634, 1);
-          g.fillRect(x0, y0, o.w, o.h);
+          const gasPat = flatTex?.patterns.asphalt ?? null;
+          if (flatTex && gasPat) {
+            this.fillTexturedFlatRect(flatTex, o, gasPat, 'rgba(13, 18, 26, 0.36)');
+          } else {
+            g.fillStyle(0x1e2634, 1);
+            g.fillRect(x0, y0, o.w, o.h);
+          }
           g.lineStyle(2, 0x3a4457, 0.9);
           g.strokeRect(x0 + 2, y0 + 2, o.w - 4, o.h - 4);
           // Juntas e faixa de saída/entrada
@@ -4399,6 +4490,53 @@ export class WorldObjects {
           // local -y meets building/yard). Matches asphalt 0x1e2634 & edge 0x3a4457.
           const lanes = Number(o.params?.lanes ?? 1) === 2 ? 2 : 1;
           const island = !!o.params?.island;
+          const entryImg = flatTex?.images?.prop_road_entry_access;
+          if (flatTex && entryImg && entryImg.width > 0 && entryImg.height > 0) {
+            const ctx = flatTex.ctx;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            ctx.filter = 'brightness(0.78) contrast(1.06)';
+            ctx.drawImage(entryImg, -o.w / 2, -o.h / 2, o.w, o.h);
+            ctx.filter = 'none';
+            if (lanes === 2) {
+              const flare = Math.min(o.w * 0.22, 44);
+              const stemW = o.w - flare * 2;
+              if (island) {
+                const iw = Math.min(22, Math.max(12, stemW * 0.14));
+                const iy0 = -o.h / 2 + 16;
+                const ih = Math.max(24, o.h - 46);
+                ctx.fillStyle = '#283140';
+                ctx.beginPath();
+                ctx.roundRect(-iw / 2, iy0, iw, ih, iw / 2);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(58, 68, 87, 0.95)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+                ctx.lineWidth = 1.5;
+                for (let hy = iy0 + 10; hy < iy0 + ih - 8; hy += 12) {
+                  ctx.beginPath();
+                  ctx.moveTo(-iw * 0.28, hy);
+                  ctx.lineTo(iw * 0.28, hy - 4);
+                  ctx.stroke();
+                }
+              } else {
+                ctx.strokeStyle = 'rgba(250, 204, 21, 0.88)';
+                ctx.lineWidth = 3.5;
+                for (let yy = -o.h / 2 + 10; yy < o.h / 2 - 28; yy += 30) {
+                  ctx.beginPath();
+                  ctx.moveTo(0, yy);
+                  ctx.lineTo(0, Math.min(yy + 16, o.h / 2 - 26));
+                  ctx.stroke();
+                }
+              }
+            }
+            ctx.restore();
+            flatTex.markUsed();
+            break;
+          }
+
           const flare = Math.min(o.w * 0.22, lanes === 2 ? 44 : 34);
           const flareH = Math.min(o.h * 0.42, 68);
           const sx0 = x0 + flare;
@@ -4494,17 +4632,53 @@ export class WorldObjects {
           const splitX = Math.max(stemHalf * 0.72, o.w * 0.14);
           const botY = y0 + o.h;
 
-          // Outer Y asphalt fill
-          g.fillStyle(0x1e2634, 1);
-          g.beginPath();
-          g.moveTo(o.x - stemHalf, y0);
-          g.lineTo(o.x + stemHalf, y0);
-          g.lineTo(o.x + stemHalf, yj);
-          g.lineTo(x0 + o.w, botY);
-          g.lineTo(x0, botY);
-          g.lineTo(o.x - stemHalf, yj);
-          g.closePath();
-          g.fillPath();
+          let texturedFill = false;
+          const yPat = flatTex?.patterns.asphalt ?? null;
+          const yImg = flatTex?.images?.prop_road_entry_access;
+          if (flatTex && (yPat || yImg)) {
+            const ctx = flatTex.ctx;
+            const hw = o.w / 2;
+            const hh = o.h / 2;
+            const lyj = -hh + o.h * 0.44;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            ctx.beginPath();
+            ctx.moveTo(-stemHalf, -hh);
+            ctx.lineTo(stemHalf, -hh);
+            ctx.lineTo(stemHalf, lyj);
+            ctx.lineTo(hw, hh);
+            ctx.lineTo(-hw, hh);
+            ctx.lineTo(-stemHalf, lyj);
+            ctx.closePath();
+            ctx.clip();
+            if (yPat) {
+              ctx.fillStyle = yPat;
+              ctx.fillRect(-hw, -hh, o.w, o.h);
+              ctx.fillStyle = 'rgba(13, 18, 26, 0.36)';
+              ctx.fillRect(-hw, -hh, o.w, o.h);
+            } else if (yImg) {
+              ctx.filter = 'brightness(0.78) contrast(1.06)';
+              ctx.drawImage(yImg, -hw, -hh, o.w, o.h);
+            }
+            ctx.restore();
+            flatTex.markUsed();
+            texturedFill = true;
+          }
+
+          // Outer Y asphalt fill (procedural fallback)
+          if (!texturedFill) {
+            g.fillStyle(0x1e2634, 1);
+            g.beginPath();
+            g.moveTo(o.x - stemHalf, y0);
+            g.lineTo(o.x + stemHalf, y0);
+            g.lineTo(o.x + stemHalf, yj);
+            g.lineTo(x0 + o.w, botY);
+            g.lineTo(x0, botY);
+            g.lineTo(o.x - stemHalf, yj);
+            g.closePath();
+            g.fillPath();
+          }
 
           // Central triangular curbed splitter island between the two branches
           const islandTopY = yj + 14;
@@ -4583,6 +4757,20 @@ export class WorldObjects {
           // Road-coloured roadside turnout / parking bay (local +y is the open edge
           // abutting the main road, with diagonal tapers on both ends).
           const layout = String(o.params?.layout || 'layby');
+          const turnoutImg = flatTex?.images?.[SpriteRegistry.getRoadTurnoutPropKey(layout)];
+          if (flatTex && turnoutImg && turnoutImg.width > 0 && turnoutImg.height > 0) {
+            const ctx = flatTex.ctx;
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            if (o.angle !== 0) ctx.rotate(o.angle);
+            ctx.filter = 'brightness(0.78) contrast(1.06)';
+            ctx.drawImage(turnoutImg, -o.w / 2, -o.h / 2, o.w, o.h);
+            ctx.filter = 'none';
+            ctx.restore();
+            flatTex.markUsed();
+            break;
+          }
+
           const taper = Math.min(o.w * 0.16, layout === 'layby' || layout === 'parallel' ? 76 : 64);
 
           // Trapezoidal asphalt apron (matching road colour 0x1e2634)
@@ -5314,6 +5502,63 @@ export class WorldObjects {
     }
     this.containerTintCache.set(hexColor, canvas);
     return canvas;
+  }
+
+  /** Lazily caches a multiply-tinted offscreen canvas for tintable flat sprites (e.g. parked cars). */
+  private getTintedFlatImage(
+    baseImg: HTMLImageElement | HTMLCanvasElement,
+    hexColor: string,
+    keyPrefix: string,
+  ): HTMLCanvasElement {
+    const cacheKey = `${keyPrefix}:${hexColor}`;
+    const cached = this.tintedFlatCache.get(cacheKey);
+    if (cached) return cached;
+    const cw = Math.max(1, baseImg.width);
+    const ch = Math.max(1, baseImg.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(baseImg, 0, 0, cw, ch);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = hexColor;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(baseImg, 0, 0, cw, ch);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    this.tintedFlatCache.set(cacheKey, canvas);
+    return canvas;
+  }
+
+  /** Draws a vertical flat pad sprite using 3-slice caps so wheel stops & corners never squash across bay sizes. */
+  private drawVerticalSlicedFlatSprite(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement | HTMLCanvasElement,
+    w: number,
+    h: number,
+    topRatio: number,
+    botRatio: number,
+  ): void {
+    const iw = img.width;
+    const ih = img.height;
+    if (iw <= 0 || ih <= 0) return;
+    const natTop = Math.max(1, Math.round(ih * topRatio));
+    const natBot = Math.max(1, Math.round(ih * botRatio));
+    const natMid = Math.max(1, ih - natTop - natBot);
+    const topDest = Math.min(h * 0.44, w * (natTop / iw));
+    const botDest = Math.min(h * 0.34, w * (natBot / iw));
+    const midDest = Math.max(0, h - topDest - botDest);
+    const hw = w * 0.5;
+    const yTop = -h * 0.5;
+    ctx.drawImage(img, 0, 0, iw, natTop, -hw, yTop, w, topDest + 0.6);
+    if (midDest > 0.5) {
+      ctx.drawImage(img, 0, natTop, iw, natMid, -hw, yTop + topDest, w, midDest + 0.6);
+    }
+    ctx.drawImage(img, 0, ih - natBot, iw, natBot, -hw, h * 0.5 - botDest, w, botDest);
   }
 
   private drawFastShadowRect(
@@ -6203,8 +6448,12 @@ export class WorldObjects {
         }
         case 'crosswalk': {
           // NOTE: crosswalks render in the SOLIDS layer (depth 3) so the paint
-          // sits ABOVE the road ribbons (depth 2) — placing one over a road
-          // used to hide it completely.
+          // sits ABOVE the road ribbons (depth 2).
+          const crosswalkImg = solidTex?.images.prop_crosswalk_zebra;
+          if (solidTex && crosswalkImg && crosswalkImg.width > 0 && crosswalkImg.height > 0) {
+            this.drawTexturedProp(solidTex, o, crosswalkImg, 'none', o.w, o.h);
+            break;
+          }
           g.fillStyle(0x1c2027, 1);
           g.fillRect(x0, y0, o.w, o.h);
           // Zebra stripes: each stripe spans o.w (along the road), repeating across o.h
@@ -6250,7 +6499,13 @@ export class WorldObjects {
               angle += dashAngle + gapAngle;
             }
           }
-          // Kerb ring + landscaped island
+          const islandImg = solidTex?.images.prop_roundabout_island;
+          if (solidTex && islandImg && islandImg.width > 0 && islandImg.height > 0) {
+            const islandDiam = R * 1.02;
+            this.drawTexturedProp(solidTex, o, islandImg, 'low', islandDiam, islandDiam);
+            break;
+          }
+          // Kerb ring + landscaped island (procedural fallback)
           g.fillStyle(0x8a93a8, 1);
           g.fillCircle(o.x, o.y, R * 0.5);
           g.fillStyle(0x3e5a38, 1);
@@ -8348,7 +8603,17 @@ export class WorldObjects {
           break;
         }
         case 'sign': {
-          // Sinais de trânsito europeus / Código da Estrada — chapas nítidas e proporcionais
+          // Sinais de trânsito europeus / Código da Estrada — sprite WebP com fallback vetorial
+          const signKey = SpriteRegistry.getSignPropKey(o.variant);
+          const signImg = signKey ? solidTex?.images[signKey] : undefined;
+          if (signImg && solidTex) {
+            const plateSize = Math.max(24, Math.min(o.w, o.h) * 1.1);
+            // Aro/poste metálico fino de suporte por baixo da chapa do sinal
+            g.fillStyle(0x475569, 0.95);
+            g.fillCircle(o.x, o.y, 4);
+            this.drawTexturedProp(solidTex, o, signImg, 'low', plateSize, plateSize);
+            break;
+          }
           const s = Math.max(12, Math.min(o.w, o.h) * 0.55);
           const u = s / 12;
 
@@ -9996,6 +10261,7 @@ export class WorldObjects {
     }
     this.trafficLightSprites.clear();
     this.containerTintCache.clear();
+    this.tintedFlatCache.clear();
     this.objects = [];
   }
 }

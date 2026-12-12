@@ -68,6 +68,8 @@ export interface StaticChunkScratches {
   roadFlatCtx: CanvasRenderingContext2D | null;
   /** World-aligned seamless CanvasPatterns for road overlays, or null entries if unavailable. */
   roadFlatPatterns: FlatSurfacePatterns;
+  /** Loaded HTMLImageElement map shared with road-overlay sprites (turnouts, flared entries). */
+  roadFlatImages: FlatSpriteImages;
   /** Optional world-translated Canvas2D scratch context for textured building roofs & future static props. */
   solidCtx: CanvasRenderingContext2D | null;
   /** Loaded HTMLImageElement map for building roofs & future static props. */
@@ -170,6 +172,7 @@ export class StaticWorldChunks {
       roadPatterns: { asphalt: null, cobble: null, dirt: null, snow: null, ice: null, desert_sand: null },
       roadFlatCtx: null,
       roadFlatPatterns: { concrete: null, asphalt: null, dirt: null },
+      roadFlatImages: {},
       solidCtx: null,
       solidImages: {},
     };
@@ -290,7 +293,7 @@ export class StaticWorldChunks {
           asphalt: buildScaledPattern(ctx, asphaltImg, 0.5),
           dirt: buildScaledPattern(ctx, dirtImg, 0.5),
         };
-        if (this.roadFlatPatterns.concrete || this.roadFlatPatterns.asphalt || this.roadFlatPatterns.dirt) {
+        if (this.roadFlatPatterns.concrete || this.roadFlatPatterns.asphalt || this.roadFlatPatterns.dirt || loadedFlatImgCount > 0) {
           this.roadFlatTex = rfTex;
           this.roadFlatImg = new Phaser.GameObjects.Image(
             this.scene,
@@ -423,10 +426,30 @@ export class StaticWorldChunks {
       }
     }
     this.scratches.flatImages = this.flatImages;
+    this.scratches.roadFlatImages = this.flatImages;
     const createdFlatTexNow = !hadFlatTex && Boolean(this.flatTex && this.flatImg);
+    const hadRoadFlatTex = Boolean(this.roadFlatTex && this.roadFlatImg);
+    if (!hadRoadFlatTex && newlyLoadedFlat.length > 0) {
+      if (this.scene.textures.exists(StaticWorldChunks.ROAD_FLAT_SCRATCH_KEY)) {
+        this.scene.textures.remove(StaticWorldChunks.ROAD_FLAT_SCRATCH_KEY);
+      }
+      const rfTex = this.scene.textures.createCanvas(StaticWorldChunks.ROAD_FLAT_SCRATCH_KEY, CHUNK_SIZE, CHUNK_SIZE);
+      if (rfTex) {
+        this.roadFlatTex = rfTex;
+        this.roadFlatImg = new Phaser.GameObjects.Image(
+          this.scene,
+          0,
+          0,
+          StaticWorldChunks.ROAD_FLAT_SCRATCH_KEY,
+        )
+          .setOrigin(0, 0)
+          .setLighting(false);
+      }
+    }
+    const createdRoadFlatTexNow = !hadRoadFlatTex && Boolean(this.roadFlatTex && this.roadFlatImg);
 
     for (const entry of this.chunks.values()) {
-      if (createdSolidTexNow || createdFlatTexNow) {
+      if (createdSolidTexNow || createdFlatTexNow || createdRoadFlatTexNow) {
         entry.roadVersion = -1;
         entry.objectsVersion = -1;
         entry.missingSolidKeys.clear();
@@ -738,9 +761,11 @@ export class StaticWorldChunks {
       rfctx.translate(-worldX, -worldY);
       this.scratches.roadFlatCtx = rfctx;
       this.scratches.roadFlatPatterns = this.roadFlatPatterns;
+      this.scratches.roadFlatImages = trackedFlatImages;
     } else {
       this.scratches.roadFlatCtx = null;
       this.scratches.roadFlatPatterns = { concrete: null, asphalt: null, dirt: null };
+      this.scratches.roadFlatImages = trackedFlatImages;
     }
 
     entry.missingSolidKeys.clear();

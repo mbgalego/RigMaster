@@ -8,6 +8,7 @@ import { WorldOverviewCache } from '../world/WorldOverviewCache';
 import { DEFAULT_WORLD_LAND_PATCHES } from '../world/worldOverviewMath';
 import { WorldObjects, RepairBay } from '../world/WorldObjects';
 import { StaticWorldChunks, type StaticChunkStats, type RoadSurfacePatterns } from '../world/StaticWorldChunks';
+import { BridgeSurfaceChunks } from '../world/BridgeSurfaceChunks';
 import { WorldLightPools, type HubGlowSpot, type LightPoolStats } from '../world/WorldLightPools';
 import {
   LightOcclusionSystem,
@@ -176,6 +177,7 @@ export class MainScene extends Phaser.Scene {
   // The single procedural island world (no tiles)
   public world!: World;
   private staticWorldChunks: StaticWorldChunks | null = null;
+  private bridgeSurfaceChunks: BridgeSurfaceChunks | null = null;
   private flatsGraphics: Phaser.GameObjects.Graphics | null = null;
   private roadFlatsGraphics: Phaser.GameObjects.Graphics | null = null;
   private solidsGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -196,6 +198,7 @@ export class MainScene extends Phaser.Scene {
   private bridgeBarrierBodies: MatterJS.BodyType[] = [];
   private bridgeBarrierVersion: number = -1;
   private bridgeRenderVersion: number = -1;
+  private lastBridgeShadowOnly: boolean = false;
   private lastBridgeRender = { x: NaN, y: NaN, halfW: 0, halfH: 0 };
   private lastHubSignStateKey: string = '';
   private lastHubSignPulseAt: number = -1000;
@@ -892,6 +895,7 @@ export class MainScene extends Phaser.Scene {
           ? {
               ctx: scratches.roadFlatCtx,
               patterns: scratches.roadFlatPatterns,
+              images: scratches.roadFlatImages,
               markUsed: () => {
                 hasRoadFlatTex = true;
               },
@@ -917,6 +921,7 @@ export class MainScene extends Phaser.Scene {
         hasSolidTex,
       };
     });
+    this.bridgeSurfaceChunks = new BridgeSurfaceChunks(this);
     // Traffic light LEDs stay emissive (unlit) at depth 14.5 above cantilevered overhead signal housings
     this.lightsGraphics = this.add.graphics().setDepth(14.5).setLighting(false);
     // Seamless batched additive light pools (ground at 4.2 + overhead luminaire spill at 14.2)
@@ -1052,6 +1057,8 @@ export class MainScene extends Phaser.Scene {
       }
       this.staticWorldChunks?.destroy();
       this.staticWorldChunks = null;
+      this.bridgeSurfaceChunks?.destroy();
+      this.bridgeSurfaceChunks = null;
       this.worldLightPools?.destroy();
       this.worldLightPools = null;
       this.lightingController?.destroy();
@@ -5325,6 +5332,7 @@ export class MainScene extends Phaser.Scene {
       const targetAlpha = underBridge ? 0.42 : 1.0;
       this.bridgeUnderpassAlpha += (targetAlpha - this.bridgeUnderpassAlpha) * Math.min(1, dt * 8);
       this.bridgeRoadGraphics?.setAlpha(this.bridgeUnderpassAlpha);
+      this.bridgeSurfaceChunks?.setElevatedAlpha(this.bridgeUnderpassAlpha);
       this.bridgeShadowGraphics?.setAlpha(0.18 + 0.82 * ((this.bridgeUnderpassAlpha - 0.42) / 0.58));
     }
 
@@ -6332,7 +6340,11 @@ export class MainScene extends Phaser.Scene {
           SpriteRegistry.preloadDeferred(
             this,
             () => {
+              this.world?.terrain?.refreshTileTextures();
               this.staticWorldChunks?.refreshLoadedTextures();
+              if (this.bridgeSurfaceChunks?.refreshAssets()) {
+                this.bridgeRenderVersion = -1;
+              }
               // Upgrade any vector fallbacks (trailers, parked fleet trucks, streetlamps, traffic lights)
               // to sprites now that their deferred Tier-2 textures have finished streaming.
               TrailerManager.getInstance().refreshTextures();
@@ -7263,6 +7275,10 @@ export class MainScene extends Phaser.Scene {
   private renderStaticWorldAndRoads(cam: Phaser.Cameras.Scene2D.Camera, view: Phaser.Geom.Rectangle) {
     // 1. Elevated viaducts & low ramp aprons: viewport-culled with generous 1200px margin
     //    so distant bridges don't re-tessellate ~10,600 Graphics commands on the CPU every frame!
+    const bridgeCaches = this.roadNetwork.getBridgeCaches();
+    const bTexRes = this.bridgeSurfaceChunks?.update(view, this.roadNetwork.version, bridgeCaches);
+    const useShadowOnly = Boolean(bTexRes && bTexRes.active && !bTexRes.fallbackActive);
+
     const bMidX = view.x + view.width * 0.5;
     const bMidY = view.y + view.height * 0.5;
     const bHalfW = view.width * 0.5;
@@ -7270,6 +7286,7 @@ export class MainScene extends Phaser.Scene {
     const lastB = this.lastBridgeRender;
     const needsBridgeRebuild =
       this.bridgeRenderVersion !== this.roadNetwork.version ||
+      this.lastBridgeShadowOnly !== useShadowOnly ||
       Number.isNaN(lastB.x) ||
       Math.abs(bMidX - lastB.x) > 420 ||
       Math.abs(bMidY - lastB.y) > 420 ||
@@ -7277,6 +7294,7 @@ export class MainScene extends Phaser.Scene {
       bHalfH > lastB.halfH + 320;
     if (needsBridgeRebuild) {
       this.bridgeRenderVersion = this.roadNetwork.version;
+      this.lastBridgeShadowOnly = useShadowOnly;
       this.lastBridgeRender = { x: bMidX, y: bMidY, halfW: bHalfW, halfH: bHalfH };
       this.rampBaseGraphics?.clear();
       this.bridgeShadowGraphics?.clear();
@@ -7286,12 +7304,12 @@ export class MainScene extends Phaser.Scene {
       const bMinY = view.y - bMargin;
       const bMaxX = view.x + view.width + bMargin;
       const bMaxY = view.y + view.height + bMargin;
-      for (const cache of this.roadNetwork.getBridgeCaches()) {
-        this.renderBridgeCache(cache, bMinX, bMinY, bMaxX, bMaxY);
+      for (const cache of bridgeCaches) {
+        this.renderBridgeCache(cache, bMinX, bMinY, bMaxX, bMaxY, useShadowOnly);
       }
-      this.rampBaseGraphics?.setVisible((this.rampBaseGraphics.commandBuffer.length ?? 0) > 0);
+      this.rampBaseGraphics?.setVisible(!useShadowOnly && (this.rampBaseGraphics.commandBuffer.length ?? 0) > 0);
       this.bridgeShadowGraphics?.setVisible((this.bridgeShadowGraphics.commandBuffer.length ?? 0) > 0);
-      this.bridgeRoadGraphics?.setVisible((this.bridgeRoadGraphics.commandBuffer.length ?? 0) > 0);
+      this.bridgeRoadGraphics?.setVisible(!useShadowOnly && (this.bridgeRoadGraphics.commandBuffer.length ?? 0) > 0);
     }
 
     // 2. Chunked static world textures (flats + ground roads + roadFlats + solids)
@@ -7783,6 +7801,7 @@ export class MainScene extends Phaser.Scene {
   private renderBridgeCache(
     cache: BridgeRoadCache,
     vx0: number, vy0: number, vx1: number, vy1: number,
+    shadowOnly: boolean = false,
   ) {
     const sg = this.bridgeShadowGraphics;
     const bg = this.bridgeRoadGraphics;
@@ -7818,6 +7837,8 @@ export class MainScene extends Phaser.Scene {
         sg.fillPath();
       }
     }
+
+    if (shadowOnly) return;
 
     // 2. Carriageway ribbon (low ramp portal apron z < 0.28 at depth 2.6, elevated span z >= 0.28 at depth 16)
     let altIdx = 0;
@@ -8645,6 +8666,7 @@ export class MainScene extends Phaser.Scene {
     this.world?.terrain?.setLightingEnabled(enabled);
     this.world?.objects?.setLightingEnabled(enabled);
     this.staticWorldChunks?.setLightingEnabled(enabled);
+    this.bridgeSurfaceChunks?.setLightingEnabled(enabled);
     this.flatsGraphics?.setLighting(enabled);
     this.roadGraphics?.setLighting(enabled);
     this.rampBaseGraphics?.setLighting(enabled);

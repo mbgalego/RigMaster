@@ -34,7 +34,18 @@ export type TileAssetKey =
   | 'tile_road_snow'
   | 'tile_road_ice'
   | 'tile_terrain_desert_dunes'
-  | 'tile_terrain_desert_mesa';
+  | 'tile_terrain_desert_mesa'
+  | 'tile_bridge_deck_asphalt'
+  | 'tile_terrain_water_shallow'
+  | 'tile_terrain_forest_alpine'
+  | 'tile_terrain_forest_floor'
+  | 'tile_terrain_meadow_lush'
+  | 'tile_terrain_farmland'
+  | 'tile_terrain_wet_sand'
+  | 'tile_terrain_coastal_cliff'
+  | 'tile_terrain_tundra'
+  | 'tile_terrain_savanna'
+  | 'tile_pad_concrete_port';
 
 export type TruckAssetKey = `truck_${TruckType}`;
 export type TrailerAssetKey = `trailer_${TrailerType}`;
@@ -264,7 +275,46 @@ export type PropAssetKey =
   | 'prop_traffic_light'
   | 'prop_hub_sign_pedestal'
   | 'prop_chemical_reactor'
-  | 'prop_oil_pumpjack';
+  | 'prop_oil_pumpjack'
+  // Sinais de Trânsito Europeus (24 variantes)
+  | 'prop_sign_stop'
+  | 'prop_sign_yield'
+  | 'prop_sign_priority_road'
+  | 'prop_sign_roundabout'
+  | 'prop_sign_mandatory_straight'
+  | 'prop_sign_mandatory_right'
+  | 'prop_sign_mandatory_left'
+  | 'prop_sign_keep_right'
+  | 'prop_sign_one_way'
+  | 'prop_sign_no_entry'
+  | 'prop_sign_no_trucks'
+  | 'prop_sign_trucks_only'
+  | 'prop_sign_no_parking'
+  | 'prop_sign_speed_30'
+  | 'prop_sign_speed_50'
+  | 'prop_sign_speed_80'
+  | 'prop_sign_speed_120'
+  | 'prop_sign_parking'
+  | 'prop_sign_pedestrian'
+  | 'prop_sign_danger_roundabout'
+  | 'prop_sign_danger_curve'
+  | 'prop_sign_danger_work'
+  | 'prop_sign_steep_uphill'
+  | 'prop_sign_steep_downhill'
+  // Grupo 5 — Viadutos, Rotundas, Baías & Pátios Rodoviários
+  | 'prop_bridge_guardrail'
+  | 'prop_roundabout_island'
+  | 'prop_crosswalk_zebra'
+  | 'prop_parking_pad_asphalt'
+  | 'prop_parking_pad_concrete'
+  | 'prop_parking_pad_hazard'
+  | 'prop_parking_pad_clean'
+  | 'prop_parking_lot_car'
+  | 'prop_road_turnout_layby'
+  | 'prop_road_turnout_parallel'
+  | 'prop_road_turnout_perpendicular'
+  | 'prop_road_turnout_diagonal'
+  | 'prop_road_entry_access';
 
 export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_container_base',
@@ -344,6 +394,43 @@ export const PROP_ASSET_KEYS: readonly PropAssetKey[] = [
   'prop_hub_sign_pedestal',
   'prop_chemical_reactor',
   'prop_oil_pumpjack',
+  'prop_sign_stop',
+  'prop_sign_yield',
+  'prop_sign_priority_road',
+  'prop_sign_roundabout',
+  'prop_sign_mandatory_straight',
+  'prop_sign_mandatory_right',
+  'prop_sign_mandatory_left',
+  'prop_sign_keep_right',
+  'prop_sign_one_way',
+  'prop_sign_no_entry',
+  'prop_sign_no_trucks',
+  'prop_sign_trucks_only',
+  'prop_sign_no_parking',
+  'prop_sign_speed_30',
+  'prop_sign_speed_50',
+  'prop_sign_speed_80',
+  'prop_sign_speed_120',
+  'prop_sign_parking',
+  'prop_sign_pedestrian',
+  'prop_sign_danger_roundabout',
+  'prop_sign_danger_curve',
+  'prop_sign_danger_work',
+  'prop_sign_steep_uphill',
+  'prop_sign_steep_downhill',
+  'prop_bridge_guardrail',
+  'prop_roundabout_island',
+  'prop_crosswalk_zebra',
+  'prop_parking_pad_asphalt',
+  'prop_parking_pad_concrete',
+  'prop_parking_pad_hazard',
+  'prop_parking_pad_clean',
+  'prop_parking_lot_car',
+  'prop_road_turnout_layby',
+  'prop_road_turnout_parallel',
+  'prop_road_turnout_perpendicular',
+  'prop_road_turnout_diagonal',
+  'prop_road_entry_access',
 ] as const;
 
 export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
@@ -414,11 +501,47 @@ export const STATIC_PROP_SOLID_KEYS: readonly PropAssetKey[] = [
   'prop_hub_sign_pedestal',
   'prop_chemical_reactor',
   'prop_oil_pumpjack',
+  'prop_sign_stop',
+  'prop_sign_yield',
+  'prop_sign_priority_road',
+  'prop_sign_roundabout',
+  'prop_sign_mandatory_straight',
+  'prop_sign_mandatory_right',
+  'prop_sign_mandatory_left',
+  'prop_sign_keep_right',
+  'prop_sign_one_way',
+  'prop_sign_no_entry',
+  'prop_sign_no_trucks',
+  'prop_sign_trucks_only',
+  'prop_sign_no_parking',
+  'prop_sign_speed_30',
+  'prop_sign_speed_50',
+  'prop_sign_speed_80',
+  'prop_sign_speed_120',
+  'prop_sign_parking',
+  'prop_sign_pedestrian',
+  'prop_sign_danger_roundabout',
+  'prop_sign_danger_curve',
+  'prop_sign_danger_work',
+  'prop_sign_steep_uphill',
+  'prop_sign_steep_downhill',
+  'prop_roundabout_island',
+  'prop_crosswalk_zebra',
 ] as const;
 
 export const STATIC_PROP_FLAT_KEYS: readonly PropAssetKey[] = [
   'prop_dock',
   'prop_exam_dock',
+  'prop_parking_pad_asphalt',
+  'prop_parking_pad_concrete',
+  'prop_parking_pad_hazard',
+  'prop_parking_pad_clean',
+  'prop_parking_lot_car',
+  'prop_road_turnout_layby',
+  'prop_road_turnout_parallel',
+  'prop_road_turnout_perpendicular',
+  'prop_road_turnout_diagonal',
+  'prop_road_entry_access',
 ] as const;
 
 export type TrafficAssetKey =
@@ -499,6 +622,18 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'tile_road_ice', url: '/assets/sprites/tiles/road_ice.webp', category: 'tile', critical: true },
   { key: 'tile_terrain_desert_dunes', url: '/assets/sprites/tiles/terrain_desert_dunes.webp', category: 'tile', critical: true },
   { key: 'tile_terrain_desert_mesa', url: '/assets/sprites/tiles/terrain_desert_mesa.webp', category: 'tile', critical: true },
+  { key: 'tile_bridge_deck_asphalt', url: '/assets/sprites/tiles/bridge_deck_asphalt.webp', category: 'tile' },
+  // Grupo 6 — Biomas & Pincéis de Terreno (10/10 — 512×512 WebP seamless, Tier-2)
+  { key: 'tile_terrain_water_shallow', url: '/assets/sprites/tiles/terrain_water_shallow.webp', category: 'tile' },
+  { key: 'tile_terrain_forest_alpine', url: '/assets/sprites/tiles/terrain_forest_alpine.webp', category: 'tile' },
+  { key: 'tile_terrain_forest_floor', url: '/assets/sprites/tiles/terrain_forest_floor.webp', category: 'tile' },
+  { key: 'tile_terrain_meadow_lush', url: '/assets/sprites/tiles/terrain_meadow_lush.webp', category: 'tile' },
+  { key: 'tile_terrain_farmland', url: '/assets/sprites/tiles/terrain_farmland.webp', category: 'tile' },
+  { key: 'tile_terrain_wet_sand', url: '/assets/sprites/tiles/terrain_wet_sand.webp', category: 'tile' },
+  { key: 'tile_terrain_coastal_cliff', url: '/assets/sprites/tiles/terrain_coastal_cliff.webp', category: 'tile' },
+  { key: 'tile_terrain_tundra', url: '/assets/sprites/tiles/terrain_tundra.webp', category: 'tile' },
+  { key: 'tile_terrain_savanna', url: '/assets/sprites/tiles/terrain_savanna.webp', category: 'tile' },
+  { key: 'tile_pad_concrete_port', url: '/assets/sprites/tiles/pad_concrete_port.webp', category: 'tile' },
 
   // Phase D1 + v2.29 — Drivable Fleet Trucks (23/23 — 100% complete! RGBA WebP, facing UP / North)
   { key: 'truck_iveco_daily_4x2', url: '/assets/sprites/vehicles/trucks/iveco_daily_4x2.webp', category: 'truck', critical: true },
@@ -710,6 +845,47 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'prop_lamp_floodlight', url: '/assets/sprites/props/lamp_floodlight.webp', category: 'prop' },
   { key: 'prop_traffic_light', url: '/assets/sprites/props/traffic_light.webp', category: 'prop' },
   { key: 'prop_hub_sign_pedestal', url: '/assets/sprites/props/hub_sign_pedestal.webp', category: 'prop' },
+
+  // Sinais de Trânsito Europeus (24/24 — RGBA WebP, vista ortográfica 1:1)
+  { key: 'prop_sign_stop', url: '/assets/sprites/props/signs/sign_stop.webp', category: 'prop' },
+  { key: 'prop_sign_yield', url: '/assets/sprites/props/signs/sign_yield.webp', category: 'prop' },
+  { key: 'prop_sign_priority_road', url: '/assets/sprites/props/signs/sign_priority_road.webp', category: 'prop' },
+  { key: 'prop_sign_roundabout', url: '/assets/sprites/props/signs/sign_roundabout.webp', category: 'prop' },
+  { key: 'prop_sign_mandatory_straight', url: '/assets/sprites/props/signs/sign_mandatory_straight.webp', category: 'prop' },
+  { key: 'prop_sign_mandatory_right', url: '/assets/sprites/props/signs/sign_mandatory_right.webp', category: 'prop' },
+  { key: 'prop_sign_mandatory_left', url: '/assets/sprites/props/signs/sign_mandatory_left.webp', category: 'prop' },
+  { key: 'prop_sign_keep_right', url: '/assets/sprites/props/signs/sign_keep_right.webp', category: 'prop' },
+  { key: 'prop_sign_one_way', url: '/assets/sprites/props/signs/sign_one_way.webp', category: 'prop' },
+  { key: 'prop_sign_no_entry', url: '/assets/sprites/props/signs/sign_no_entry.webp', category: 'prop' },
+  { key: 'prop_sign_no_trucks', url: '/assets/sprites/props/signs/sign_no_trucks.webp', category: 'prop' },
+  { key: 'prop_sign_trucks_only', url: '/assets/sprites/props/signs/sign_trucks_only.webp', category: 'prop' },
+  { key: 'prop_sign_no_parking', url: '/assets/sprites/props/signs/sign_no_parking.webp', category: 'prop' },
+  { key: 'prop_sign_speed_30', url: '/assets/sprites/props/signs/sign_speed_30.webp', category: 'prop' },
+  { key: 'prop_sign_speed_50', url: '/assets/sprites/props/signs/sign_speed_50.webp', category: 'prop' },
+  { key: 'prop_sign_speed_80', url: '/assets/sprites/props/signs/sign_speed_80.webp', category: 'prop' },
+  { key: 'prop_sign_speed_120', url: '/assets/sprites/props/signs/sign_speed_120.webp', category: 'prop' },
+  { key: 'prop_sign_parking', url: '/assets/sprites/props/signs/sign_parking.webp', category: 'prop' },
+  { key: 'prop_sign_pedestrian', url: '/assets/sprites/props/signs/sign_pedestrian.webp', category: 'prop' },
+  { key: 'prop_sign_danger_roundabout', url: '/assets/sprites/props/signs/sign_danger_roundabout.webp', category: 'prop' },
+  { key: 'prop_sign_danger_curve', url: '/assets/sprites/props/signs/sign_danger_curve.webp', category: 'prop' },
+  { key: 'prop_sign_danger_work', url: '/assets/sprites/props/signs/sign_danger_work.webp', category: 'prop' },
+  { key: 'prop_sign_steep_uphill', url: '/assets/sprites/props/signs/sign_steep_uphill.webp', category: 'prop' },
+  { key: 'prop_sign_steep_downhill', url: '/assets/sprites/props/signs/sign_steep_downhill.webp', category: 'prop' },
+
+  // Grupo 5 — Viadutos, Rotundas, Baías & Pátios Rodoviários (13/13 props + 1 tile)
+  { key: 'prop_bridge_guardrail', url: '/assets/sprites/props/bridge_guardrail.webp', category: 'prop' },
+  { key: 'prop_roundabout_island', url: '/assets/sprites/props/roundabout_island.webp', category: 'prop' },
+  { key: 'prop_crosswalk_zebra', url: '/assets/sprites/props/crosswalk_zebra.webp', category: 'prop' },
+  { key: 'prop_parking_pad_asphalt', url: '/assets/sprites/props/parking_pad_asphalt.webp', category: 'prop' },
+  { key: 'prop_parking_pad_concrete', url: '/assets/sprites/props/parking_pad_concrete.webp', category: 'prop' },
+  { key: 'prop_parking_pad_hazard', url: '/assets/sprites/props/parking_pad_hazard.webp', category: 'prop' },
+  { key: 'prop_parking_pad_clean', url: '/assets/sprites/props/parking_pad_clean.webp', category: 'prop' },
+  { key: 'prop_parking_lot_car', url: '/assets/sprites/props/parking_lot_car.webp', category: 'prop' },
+  { key: 'prop_road_turnout_layby', url: '/assets/sprites/props/road_turnout_layby.webp', category: 'prop' },
+  { key: 'prop_road_turnout_parallel', url: '/assets/sprites/props/road_turnout_parallel.webp', category: 'prop' },
+  { key: 'prop_road_turnout_perpendicular', url: '/assets/sprites/props/road_turnout_perpendicular.webp', category: 'prop' },
+  { key: 'prop_road_turnout_diagonal', url: '/assets/sprites/props/road_turnout_diagonal.webp', category: 'prop' },
+  { key: 'prop_road_entry_access', url: '/assets/sprites/props/road_entry_access.webp', category: 'prop' },
 
   // Phase D4 — AI Traffic Vehicles (Neutral RGBA WebPs facing UP / North for GPU tinting)
   { key: 'traffic_car_compact', url: '/assets/sprites/vehicles/traffic/car_compact.webp', category: 'traffic', critical: true },
@@ -1229,6 +1405,94 @@ export class SpriteRegistry {
       case 'concrete_jersey':
       default:
         return 'prop_barrier_jersey_concrete';
+    }
+  }
+
+  /** Resolves a `sign` object variant to its `prop_sign_*` asset key (or null if unknown). */
+  public static getSignPropKey(variant?: string): PropAssetKey | null {
+    switch (variant ?? '') {
+      case 'stop':
+        return 'prop_sign_stop';
+      case 'yield':
+        return 'prop_sign_yield';
+      case 'priority_road':
+        return 'prop_sign_priority_road';
+      case 'roundabout':
+        return 'prop_sign_roundabout';
+      case 'mandatory_straight':
+        return 'prop_sign_mandatory_straight';
+      case 'mandatory_right':
+        return 'prop_sign_mandatory_right';
+      case 'mandatory_left':
+        return 'prop_sign_mandatory_left';
+      case 'keep_right':
+        return 'prop_sign_keep_right';
+      case 'one_way':
+        return 'prop_sign_one_way';
+      case 'no_entry':
+        return 'prop_sign_no_entry';
+      case 'no_trucks':
+        return 'prop_sign_no_trucks';
+      case 'trucks_only':
+        return 'prop_sign_trucks_only';
+      case 'no_parking':
+        return 'prop_sign_no_parking';
+      case 'speed_30':
+        return 'prop_sign_speed_30';
+      case 'speed':
+      case 'speed_50':
+        return 'prop_sign_speed_50';
+      case 'speed_80':
+        return 'prop_sign_speed_80';
+      case 'speed_120':
+        return 'prop_sign_speed_120';
+      case 'parking':
+        return 'prop_sign_parking';
+      case 'pedestrian':
+        return 'prop_sign_pedestrian';
+      case 'danger_roundabout':
+        return 'prop_sign_danger_roundabout';
+      case 'danger_curve':
+        return 'prop_sign_danger_curve';
+      case 'danger_work':
+        return 'prop_sign_danger_work';
+      case 'steep_uphill':
+        return 'prop_sign_steep_uphill';
+      case 'steep_downhill':
+        return 'prop_sign_steep_downhill';
+      default:
+        return null;
+    }
+  }
+
+  /** Resolves a `parking_pad` style variant to its dedicated top-down bay sprite key. */
+  public static getParkingPadPropKey(variant?: string): PropAssetKey {
+    switch (variant ?? 'asphalt') {
+      case 'concrete':
+        return 'prop_parking_pad_concrete';
+      case 'hazard':
+        return 'prop_parking_pad_hazard';
+      case 'clean':
+        return 'prop_parking_pad_clean';
+      case 'asphalt':
+      default:
+        return 'prop_parking_pad_asphalt';
+    }
+  }
+
+  /** Resolves a `road_turnout` layout variant to its dedicated turnout bay sprite key. */
+  public static getRoadTurnoutPropKey(layout?: string): PropAssetKey {
+    switch (layout ?? 'layby') {
+      case 'parallel':
+        return 'prop_road_turnout_parallel';
+      case 'perpendicular':
+        return 'prop_road_turnout_perpendicular';
+      case 'diagonal':
+      case 'diagonal_truck':
+        return 'prop_road_turnout_diagonal';
+      case 'layby':
+      default:
+        return 'prop_road_turnout_layby';
     }
   }
 

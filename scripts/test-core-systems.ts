@@ -2396,7 +2396,7 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       !terrainSrc.includes("id: 'water_deep'") &&
       terrainSrc.includes("id: 'water_shallow'") &&
       terrainSrc.includes("id: 'water'") &&
-      terrainSrc.includes("case 'water_shallow': return 'rgba(28, 120, 152, 0.24)';") &&
+      terrainSrc.includes("case 'water_shallow': return this.waterShallowTilePattern ? null : 'rgba(28, 120, 152, 0.24)';") &&
       terrainSrc.includes("case 'water': return 'rgba(4, 15, 30, 0.20)';") &&
       terrainSrc.includes("id: 'forest_alpine'") &&
       terrainSrc.includes("id: 'forest_floor'") &&
@@ -2535,9 +2535,36 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     '/assets/sprites/buildings/arctic_outpost.webp',
     '/assets/sprites/buildings/desert_outpost.webp',
   ];
+  const requiredSignSprites = [
+    '/assets/sprites/props/signs/sign_stop.webp',
+    '/assets/sprites/props/signs/sign_yield.webp',
+    '/assets/sprites/props/signs/sign_priority_road.webp',
+    '/assets/sprites/props/signs/sign_roundabout.webp',
+    '/assets/sprites/props/signs/sign_mandatory_straight.webp',
+    '/assets/sprites/props/signs/sign_mandatory_right.webp',
+    '/assets/sprites/props/signs/sign_mandatory_left.webp',
+    '/assets/sprites/props/signs/sign_keep_right.webp',
+    '/assets/sprites/props/signs/sign_one_way.webp',
+    '/assets/sprites/props/signs/sign_no_entry.webp',
+    '/assets/sprites/props/signs/sign_no_trucks.webp',
+    '/assets/sprites/props/signs/sign_trucks_only.webp',
+    '/assets/sprites/props/signs/sign_no_parking.webp',
+    '/assets/sprites/props/signs/sign_speed_30.webp',
+    '/assets/sprites/props/signs/sign_speed_50.webp',
+    '/assets/sprites/props/signs/sign_speed_80.webp',
+    '/assets/sprites/props/signs/sign_speed_120.webp',
+    '/assets/sprites/props/signs/sign_parking.webp',
+    '/assets/sprites/props/signs/sign_pedestrian.webp',
+    '/assets/sprites/props/signs/sign_danger_roundabout.webp',
+    '/assets/sprites/props/signs/sign_danger_curve.webp',
+    '/assets/sprites/props/signs/sign_danger_work.webp',
+    '/assets/sprites/props/signs/sign_steep_uphill.webp',
+    '/assets/sprites/props/signs/sign_steep_downhill.webp',
+  ];
   const allNewRegistered =
     requiredNewSprites.every((u) => spriteUrls.includes(u)) &&
-    requiredBiomeSprites.every((u) => spriteUrls.includes(u));
+    requiredBiomeSprites.every((u) => spriteUrls.includes(u)) &&
+    requiredSignSprites.every((u) => spriteUrls.includes(u));
   const criticalKeyCount = (spriteRegSrc.match(/critical:\s*true/g) ?? []).length;
   const derivesCriticalFromCatalog = spriteRegSrc.includes('.filter((entry) => entry.critical)');
   const flowerGardenNotCritical = !/key:\s*'tile_terrain_flower_garden'[^\n]*critical:\s*true/.test(spriteRegSrc);
@@ -2554,8 +2581,6 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       criticalKeyCount < 65,
     `total=${spriteUrls.length}, allRefs=${allReferencedSpriteUrls.length}, missing=${missingSprites.length}, critical=${criticalKeyCount}, noStalePngs=${noStalePngs}`,
   );
-
-  // Tripled-Map Snow/Ice & Desert Biome Expansion checks
   const rawWorldExp = JSON.parse(fs.readFileSync('src/world/rigworld.json', 'utf8')) as {
     version: number;
     worldMinX: number;
@@ -2565,6 +2590,118 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     roads: Array<{ id: string; surface: string; points: Array<{ x: number; y: number; w: number }> }>;
     objects: Array<{ id: string; type: string; variant?: string; x: number; y: number }>;
   };
+  const signCatalogSrc = fs.readFileSync('src/data/editorCatalog.ts', 'utf8');
+  const worldObjectsSrc = fs.readFileSync('src/world/WorldObjects.ts', 'utf8');
+  const catalogSignVariants = [
+    ...signCatalogSrc.matchAll(/type:\s*'sign'[^}]*variant:\s*'([^']+)'/g),
+  ].map((m) => m[1]);
+  const getSignBlockMatch = spriteRegSrc.match(/public static getSignPropKey[\s\S]*?\n  \}/);
+  const getSignBlock = getSignBlockMatch?.[0] ?? '';
+  const solidKeysBlockMatch = spriteRegSrc.match(/export const STATIC_PROP_SOLID_KEYS[\s\S]*?\] as const;/);
+  const solidKeysBlock = solidKeysBlockMatch?.[0] ?? '';
+  const rwSignVariants = [...new Set(rawWorldExp.objects.filter((o) => o.type === 'sign').map((o) => o.variant ?? ''))];
+  const expectedKeyFor = (v: string) => (v === 'speed' ? 'prop_sign_speed_50' : `prop_sign_${v}`);
+  const unmappedCatalog = catalogSignVariants.filter(
+    (v) => !getSignBlock.includes(`case '${v}':`) || !solidKeysBlock.includes(`'${expectedKeyFor(v)}'`),
+  );
+  const unmappedWorld = rwSignVariants.filter(
+    (v) => !getSignBlock.includes(`case '${v}':`) || !solidKeysBlock.includes(`'${expectedKeyFor(v)}'`),
+  );
+  check(
+    'SpriteRegistry & WorldObjects: all 24 traffic sign variants resolve to prop_sign_* WebP sprites with fallback',
+    catalogSignVariants.length === 24 &&
+      unmappedCatalog.length === 0 &&
+      unmappedWorld.length === 0 &&
+      getSignBlock.includes("case 'speed':") &&
+      getSignBlock.includes("case 'speed_50':") &&
+      worldObjectsSrc.includes('SpriteRegistry.getSignPropKey(o.variant)'),
+    `catalog=${catalogSignVariants.length}, worldVariants=${rwSignVariants.length}, unmapped=${[...unmappedCatalog, ...unmappedWorld].join(',') || 'none'}`,
+  );
+
+  // Group 5 (Viaducts, Roundabouts, Crosswalks, Parking Bays, Cars & Road Turnouts/Entries)
+  const requiredGroup5Sprites = [
+    '/assets/sprites/tiles/bridge_deck_asphalt.webp',
+    '/assets/sprites/props/bridge_guardrail.webp',
+    '/assets/sprites/props/roundabout_island.webp',
+    '/assets/sprites/props/crosswalk_zebra.webp',
+    '/assets/sprites/props/parking_pad_asphalt.webp',
+    '/assets/sprites/props/parking_pad_concrete.webp',
+    '/assets/sprites/props/parking_pad_hazard.webp',
+    '/assets/sprites/props/parking_pad_clean.webp',
+    '/assets/sprites/props/parking_lot_car.webp',
+    '/assets/sprites/props/road_turnout_layby.webp',
+    '/assets/sprites/props/road_turnout_parallel.webp',
+    '/assets/sprites/props/road_turnout_perpendicular.webp',
+    '/assets/sprites/props/road_turnout_diagonal.webp',
+    '/assets/sprites/props/road_entry_access.webp',
+  ];
+  const group5AllExist = requiredGroup5Sprites.every(
+    (u) => spriteUrls.includes(u) && fs.existsSync(`public${u}`),
+  );
+  const getParkingPadBlock =
+    spriteRegSrc.match(/public static getParkingPadPropKey[\s\S]*?\n  \}/)?.[0] ?? '';
+  const getRoadTurnoutBlock =
+    spriteRegSrc.match(/public static getRoadTurnoutPropKey[\s\S]*?\n  \}/)?.[0] ?? '';
+  const bridgeChunksSrc = fs.readFileSync('src/world/BridgeSurfaceChunks.ts', 'utf8');
+  const mainSceneGroup5Src = fs.readFileSync('src/scenes/MainScene.ts', 'utf8');
+  const staticChunksGroup5Src = fs.readFileSync('src/world/StaticWorldChunks.ts', 'utf8');
+  check(
+    'SpriteRegistry, BridgeSurfaceChunks & WorldObjects: all 14 Group 5 viaduct/road/parking WebP assets are wired with fallbacks',
+    group5AllExist &&
+      getParkingPadBlock.includes("'prop_parking_pad_concrete'") &&
+      getParkingPadBlock.includes("'prop_parking_pad_hazard'") &&
+      getParkingPadBlock.includes("'prop_parking_pad_clean'") &&
+      getParkingPadBlock.includes("'prop_parking_pad_asphalt'") &&
+      getRoadTurnoutBlock.includes("'prop_road_turnout_parallel'") &&
+      getRoadTurnoutBlock.includes("'prop_road_turnout_perpendicular'") &&
+      getRoadTurnoutBlock.includes("'prop_road_turnout_diagonal'") &&
+      getRoadTurnoutBlock.includes("'prop_road_turnout_layby'") &&
+      bridgeChunksSrc.includes('tile_bridge_deck_asphalt') &&
+      bridgeChunksSrc.includes('prop_bridge_guardrail') &&
+      staticChunksGroup5Src.includes('roadFlatImages') &&
+      mainSceneGroup5Src.includes('new BridgeSurfaceChunks(this)') &&
+      mainSceneGroup5Src.includes('images: scratches.roadFlatImages') &&
+      worldObjectsSrc.includes('SpriteRegistry.getParkingPadPropKey(') &&
+      worldObjectsSrc.includes('SpriteRegistry.getRoadTurnoutPropKey(') &&
+      worldObjectsSrc.includes('prop_roundabout_island') &&
+      worldObjectsSrc.includes('prop_crosswalk_zebra') &&
+      worldObjectsSrc.includes('prop_parking_lot_car') &&
+      worldObjectsSrc.includes('prop_road_entry_access'),
+    `group5OnDisk=${group5AllExist}, bridgeChunks=${bridgeChunksSrc.includes('tile_bridge_deck_asphalt')}`,
+  );
+
+  // Group 6 (10 Seamless Terrain & Biome Brush Tiles)
+  const requiredGroup6Tiles: Array<[string, string, string]> = [
+    ['tile_terrain_water_shallow', '/assets/sprites/tiles/terrain_water_shallow.webp', 'water_shallow'],
+    ['tile_terrain_forest_alpine', '/assets/sprites/tiles/terrain_forest_alpine.webp', 'forest_alpine'],
+    ['tile_terrain_forest_floor', '/assets/sprites/tiles/terrain_forest_floor.webp', 'forest_floor'],
+    ['tile_terrain_meadow_lush', '/assets/sprites/tiles/terrain_meadow_lush.webp', 'meadow_lush'],
+    ['tile_terrain_farmland', '/assets/sprites/tiles/terrain_farmland.webp', 'farmland'],
+    ['tile_terrain_wet_sand', '/assets/sprites/tiles/terrain_wet_sand.webp', 'wet_sand'],
+    ['tile_terrain_coastal_cliff', '/assets/sprites/tiles/terrain_coastal_cliff.webp', 'coastal_cliff'],
+    ['tile_terrain_tundra', '/assets/sprites/tiles/terrain_tundra.webp', 'tundra'],
+    ['tile_terrain_savanna', '/assets/sprites/tiles/terrain_savanna.webp', 'savanna'],
+    ['tile_pad_concrete_port', '/assets/sprites/tiles/pad_concrete_port.webp', 'concrete_port'],
+  ];
+  const group6AllExist = requiredGroup6Tiles.every(
+    ([k, u]) => spriteRegSrc.includes(`'${k}'`) && spriteUrls.includes(u) && fs.existsSync(`public${u}`),
+  );
+  const group6ChunkRendererSrc = fs.readFileSync('src/world/WorldChunkRenderer.ts', 'utf8');
+  const group6WorldTerrainSrc = fs.readFileSync('src/world/WorldTerrain.ts', 'utf8');
+  const group6WiredInChunkRenderer =
+    requiredGroup6Tiles.every(
+      ([k, , mat]) => group6ChunkRendererSrc.includes(`'${k}'`) && group6ChunkRendererSrc.includes(`case '${mat}':`),
+    ) &&
+    group6ChunkRendererSrc.includes('public refreshAssets(): boolean') &&
+    group6WorldTerrainSrc.includes('public refreshTileTextures(): boolean') &&
+    mainSceneGroup5Src.includes('this.world?.terrain?.refreshTileTextures()');
+  check(
+    'SpriteRegistry, WorldChunkRenderer & WorldTerrain: all 10 Group 6 seamless terrain tiles are wired with Tier-2 refresh and fallbacks',
+    group6AllExist && group6WiredInChunkRenderer && criticalKeyCount < 65,
+    `group6OnDisk=${group6AllExist}, wired=${group6WiredInChunkRenderer}, critical=${criticalKeyCount}`,
+  );
+
+  // Tripled-Map Snow/Ice & Desert Biome Expansion checks
   const rnExp = new RoadNetwork();
   rnExp.fromJSON(rawWorldExp.roads);
   const hasSnowRoad = rawWorldExp.roads.some((r) => r.surface === 'snow');

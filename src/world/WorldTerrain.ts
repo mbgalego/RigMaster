@@ -220,6 +220,15 @@ export class WorldTerrain {
     this.evictAll();
   }
 
+  public refreshTileTextures(): boolean {
+    if (!this.chunkRenderer.refreshAssets()) return false;
+    for (const key of this.chunks.keys()) {
+      this.dirtyChunks.add(key);
+      this.queue.delete(key);
+    }
+    return true;
+  }
+
   public invalidateRegion(
     minX: number,
     minY: number,
