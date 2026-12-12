@@ -148,6 +148,7 @@ import {
   evaluateEmergencyOvertake,
   evaluateFollowingTruckCourtesy,
   evaluateIntersectionRightOfWay,
+  evaluateOvertakePullOutManeuver,
   evaluateTrafficControls,
   evaluateTrafficDensityForBiome,
   evaluateTrafficDensityForContext,
@@ -160,6 +161,7 @@ import {
   isSparseTrafficSurface,
   isWithinEmergencyPatrolZone,
   projectPointOntoLane,
+  sampleLaneAtS,
   stepFifthWheelTrailer,
   type JunctionGroup,
   type TrafficLane,
@@ -1408,6 +1410,270 @@ function check(name: string, ok: boolean, detail: string = ''): void {
       mergeAfterTrafficPass.targetLateralOffset === 0 &&
       mergeAfterTrafficPass.turnSignal === 'right',
     `under10=${underTenSec.reason}, clear=${overTenSecClear.reason}(${overTenSecClear.targetLateralOffset.toFixed(1)}), oncoming=${overTenSecOncoming.reason}, red=${overTenSecRedLight.reason}, cw=${overTenSecCrosswalk.reason}, merge=${mergeAfterTrafficPass.reason}`,
+  );
+
+  // Multi-tick overtake pull-out simulation: stopped closely behind a stalled car or wide semi-trailer
+  // MUST cleanly pull into the passing lane, pass without hitting the blocker, and merge back right.
+  const simOvertakeScenario = (opts: {
+    egoWidth: number;
+    egoLength: number;
+    blockerWidth: number;
+    blockerLength: number;
+    initialGap: number;
+    initialRearGap: number;
+    laneWidth?: number;
+  }) => {
+    const lw = opts.laneWidth ?? 128;
+    const lane: TrafficLane = {
+      id: 'test:sim:fwd',
+      roadId: 'test_sim',
+      dir: 1,
+      layer: 0,
+      oneWay: false,
+      surface: 'asphalt',
+      speedLimitPxS: 105,
+      points: [
+        { x: 1032, y: 1800, s: 0, angle: 0, tx: 0, ty: -1, w: lw, laneOffsetPx: 32 },
+        { x: 1032, y: 200, s: 1600, angle: 0, tx: 0, ty: -1, w: lw, laneOffsetPx: 32 },
+      ],
+      totalLength: 1600,
+      controls: [],
+      connections: [],
+      junctions: [],
+      minX: 950,
+      minY: 200,
+      maxX: 1120,
+      maxY: 1800,
+    };
+    const blockerS = 700;
+    const blockerY = 1800 - blockerS;
+    let s = blockerS - opts.egoLength * 0.5 - opts.blockerLength * 0.5 - opts.initialGap;
+    let lat = 0;
+    let speed = 0;
+    let minGapWhileOverlapping = Infinity;
+    let minLatReached = 0;
+    let passedAndMerged = false;
+    let alreadyOvertaking = false;
+    const dt = 1 / 60;
+    const accel = 102;
+    const decel = 210;
+
+    for (let step = 0; step < 60 * 10; step++) {
+      const x = 1032 + lat;
+      const y = 1800 - s;
+      const dec = evaluateTrafficOvertake({
+        x,
+        y,
+        lane,
+        currentS: s,
+        egoWidth: opts.egoWidth,
+        egoLength: opts.egoLength,
+        egoCruiseSpeed: 105,
+        currentLateralOffset: lat,
+        blockedSec: 11.0,
+        alreadyOvertaking,
+        plannedConn: null,
+        isHeavy: false,
+        clearedStopId: null,
+        obstacles: [
+          {
+            x: 1032,
+            y: blockerY,
+            angle: 0,
+            width: opts.blockerWidth,
+            length: opts.blockerLength,
+            speed: 0,
+          },
+        ],
+        getLightState: () => 'green',
+      });
+
+      let targetSpeed = 105;
+      let targetLat = 0;
+      let baseLatRate = 34;
+      let maxSlope = 0.46;
+
+      if (dec.active && !dec.oncomingBlocked) {
+        alreadyOvertaking = true;
+        targetLat = dec.targetLateralOffset;
+        const alongCenter = blockerS - s;
+        const longGap = Math.max(0, alongCenter - opts.egoLength * 0.5 - opts.blockerLength * 0.5);
+        const latOverlapCurrent = Math.abs(lat) <= opts.egoWidth * 0.5 + opts.blockerWidth * 0.5 + 2;
+        const latOverlapTarget =
+          Math.abs(targetLat) <= opts.egoWidth * 0.5 + opts.blockerWidth * 0.5 + 2;
+        const currentLaneGap = alongCenter > 0 && latOverlapCurrent ? longGap : Infinity;
+        const passGap = alongCenter > 0 && latOverlapTarget ? longGap : Infinity;
+
+        if (alongCenter > 0 && latOverlapCurrent) {
+          minGapWhileOverlapping = Math.min(minGapWhileOverlapping, longGap);
+        }
+
+        const plan = evaluateOvertakePullOutManeuver({
+          currentLateralOffset: lat,
+          targetLateralOffset: targetLat,
+          currentSpeed: speed,
+          baseTargetSpeed: 105,
+          passSpeedCap: dec.passSpeedCap,
+          passGap,
+          passLeadSpeed: 0,
+          currentLaneGap,
+          currentLaneLeadSpeed: 0,
+          rearGap: opts.initialRearGap,
+          emergencyActive: false,
+          isHeavy: false,
+          hasTrailer: false,
+          decel,
+        });
+        targetSpeed = plan.targetSpeed;
+        baseLatRate = plan.baseLatRate;
+        maxSlope = plan.maxSlope;
+      } else {
+        targetLat = 0;
+        if (alreadyOvertaking && Math.abs(lat) < 4) {
+          passedAndMerged = true;
+          break;
+        }
+      }
+
+      if (targetSpeed > speed) speed = Math.min(targetSpeed, speed + accel * dt);
+      else speed = Math.max(targetSpeed, speed - decel * dt);
+
+      if (Math.abs(targetLat - lat) > 0.05) {
+        const kin = speed > 2.0 ? speed * maxSlope : 0;
+        const latStep = Math.min(baseLatRate, kin) * dt;
+        if (lat < targetLat) lat = Math.min(targetLat, lat + latStep);
+        else lat = Math.max(targetLat, lat - latStep);
+      }
+      minLatReached = Math.min(minLatReached, lat);
+      s += speed * dt;
+    }
+
+    return {
+      minGapWhileOverlapping,
+      minLatReached,
+      passedAndMerged,
+      finalS: s,
+      blockerClearS: blockerS + opts.blockerLength * 0.5 + opts.egoLength * 0.5,
+    };
+  };
+
+  const closeSedanSim = simOvertakeScenario({
+    egoWidth: 26,
+    egoLength: 54,
+    blockerWidth: 26,
+    blockerLength: 54,
+    initialGap: 16,
+    initialRearGap: 120,
+  });
+  const closeSemiTrailerSim = simOvertakeScenario({
+    egoWidth: 26,
+    egoLength: 54,
+    blockerWidth: 42,
+    blockerLength: 190,
+    initialGap: 24,
+    initialRearGap: 120,
+  });
+  const boxedInRearSim = simOvertakeScenario({
+    egoWidth: 26,
+    egoLength: 54,
+    blockerWidth: 26,
+    blockerLength: 54,
+    initialGap: 22,
+    initialRearGap: 9,
+  });
+
+  // Blocked passing lane safety + 1-way multi-lane curb bounds
+  const blockedPassPlan = evaluateOvertakePullOutManeuver({
+    currentLateralOffset: 0,
+    targetLateralOffset: -36,
+    currentSpeed: 0,
+    baseTargetSpeed: 105,
+    passSpeedCap: 117,
+    passGap: 18,
+    passLeadSpeed: 0,
+    currentLaneGap: 24,
+    currentLaneLeadSpeed: 0,
+    rearGap: 120,
+    emergencyActive: false,
+    isHeavy: false,
+    hasTrailer: false,
+    decel: 210,
+  });
+  const multiLaneGraph = buildTrafficLaneGraph(
+    [
+      {
+        id: 'oneway_2lane_test',
+        surface: 'asphalt',
+        closed: false,
+        oneWay: true,
+        lanesPerDir: 2,
+        points: [
+          { x: 0, y: 1200, w: 144 },
+          { x: 0, y: 0, w: 144 },
+        ],
+      },
+    ],
+    [],
+  );
+  const oneWayRightLane = multiLaneGraph.lanes.find((l) => l.id === 'oneway_2lane_test:fwd');
+  const oneWayLeftLane = multiLaneGraph.lanes.find((l) => l.id === 'oneway_2lane_test:fwd_L1');
+  const rightPose = oneWayRightLane ? sampleLaneAtS(oneWayRightLane, 400) : null;
+  const leftPose = oneWayLeftLane ? sampleLaneAtS(oneWayLeftLane, 400) : null;
+  const oneWayPassFromRight = oneWayRightLane && rightPose
+    ? evaluateTrafficOvertake({
+        x: rightPose.x,
+        y: rightPose.y,
+        lane: oneWayRightLane,
+        currentS: 400,
+        egoWidth: 26,
+        egoLength: 54,
+        egoCruiseSpeed: 105,
+        currentLateralOffset: 0,
+        blockedSec: 11,
+        alreadyOvertaking: false,
+        plannedConn: null,
+        isHeavy: false,
+        clearedStopId: null,
+        obstacles: [{ x: rightPose.x, y: rightPose.y - 80, angle: 0, width: 26, length: 54, speed: 0 }],
+        getLightState: () => 'green',
+      })
+    : null;
+  const oneWayRefuseFromLeftCurb = oneWayLeftLane && leftPose
+    ? evaluateTrafficOvertake({
+        x: leftPose.x,
+        y: leftPose.y,
+        lane: oneWayLeftLane,
+        currentS: 400,
+        egoWidth: 26,
+        egoLength: 54,
+        egoCruiseSpeed: 105,
+        currentLateralOffset: 0,
+        blockedSec: 11,
+        alreadyOvertaking: false,
+        plannedConn: null,
+        isHeavy: false,
+        clearedStopId: null,
+        obstacles: [{ x: leftPose.x, y: leftPose.y - 80, angle: 0, width: 26, length: 54, speed: 0 }],
+        getLightState: () => 'green',
+      })
+    : null;
+
+  check(
+    'TrafficMath: AI overtaking cleanly pulls across into passing lane from close stop behind cars/trailers, respects blocked passing lane & multi-lane curbs',
+    closeSedanSim.passedAndMerged &&
+      closeSedanSim.minLatReached <= -34 &&
+      closeSedanSim.minGapWhileOverlapping >= 4 &&
+      closeSemiTrailerSim.passedAndMerged &&
+      closeSemiTrailerSim.minLatReached <= -42 &&
+      closeSemiTrailerSim.minGapWhileOverlapping >= 4 &&
+      boxedInRearSim.passedAndMerged &&
+      boxedInRearSim.minLatReached <= -34 &&
+      boxedInRearSim.minGapWhileOverlapping >= 3 &&
+      blockedPassPlan.targetSpeed === 0 &&
+      !blockedPassPlan.isReversingToClear &&
+      oneWayPassFromRight?.reason === 'passing_clear' &&
+      oneWayRefuseFromLeftCurb?.reason === 'no_road_room',
+    `sedan=(merged=${closeSedanSim.passedAndMerged},lat=${closeSedanSim.minLatReached.toFixed(1)},gap=${closeSedanSim.minGapWhileOverlapping.toFixed(1)}), semi=(merged=${closeSemiTrailerSim.passedAndMerged},lat=${closeSemiTrailerSim.minLatReached.toFixed(1)},gap=${closeSemiTrailerSim.minGapWhileOverlapping.toFixed(1)}), boxed=(merged=${boxedInRearSim.passedAndMerged},lat=${boxedInRearSim.minLatReached.toFixed(1)},gap=${boxedInRearSim.minGapWhileOverlapping.toFixed(1)}), blockedPass=${blockedPassPlan.targetSpeed}, 1wayR=${oneWayPassFromRight?.reason}, 1wayL=${oneWayRefuseFromLeftCurb?.reason}`,
   );
 
   // Per-intersection decision groups & balanced straight / left / right turn selection
@@ -2699,6 +2965,66 @@ function check(name: string, ok: boolean, detail: string = ''): void {
     'SpriteRegistry, WorldChunkRenderer & WorldTerrain: all 10 Group 6 seamless terrain tiles are wired with Tier-2 refresh and fallbacks',
     group6AllExist && group6WiredInChunkRenderer && criticalKeyCount < 65,
     `group6OnDisk=${group6AllExist}, wired=${group6WiredInChunkRenderer}, critical=${criticalKeyCount}`,
+  );
+
+  // Group 7 (Steerable Wheels, Snow Chains, PSP Police & INEM Ambulance)
+  const requiredGroup7Sprites: Array<[string, string]> = [
+    ['part_wheel_tire_topdown', '/assets/sprites/vehicles/parts/wheel_tire_topdown.webp'],
+    ['part_wheel_chains_overlay', '/assets/sprites/vehicles/parts/wheel_chains_overlay.webp'],
+    ['traffic_police_car', '/assets/sprites/vehicles/traffic/police_car.webp'],
+    ['traffic_ambulance', '/assets/sprites/vehicles/traffic/ambulance.webp'],
+  ];
+  const group7AllExist = requiredGroup7Sprites.every(
+    ([k, u]) => spriteRegSrc.includes(`'${k}'`) && spriteUrls.includes(u) && fs.existsSync(`public${u}`),
+  );
+  const truckGroup7Src = fs.readFileSync('src/entities/Truck.ts', 'utf8');
+  const trafficMathGroup7Src = fs.readFileSync('src/systems/TrafficMath.ts', 'utf8');
+  const trafficSysGroup7Src = fs.readFileSync('src/systems/TrafficSystem.ts', 'utf8');
+  const group7Wired =
+    truckGroup7Src.includes('part_wheel_tire_topdown') &&
+    truckGroup7Src.includes('part_wheel_chains_overlay') &&
+    truckGroup7Src.includes('public refreshTextures(): void') &&
+    mainSceneGroup5Src.includes('this.truck?.refreshTextures()') &&
+    trafficMathGroup7Src.includes("spriteKey: 'traffic_police_car'") &&
+    trafficMathGroup7Src.includes("spriteKey: 'traffic_ambulance'") &&
+    trafficSysGroup7Src.includes('this.drawPoliceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase, !v.sprite)') &&
+    trafficSysGroup7Src.includes('this.drawAmbulanceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase, !v.sprite)') &&
+    staticChunksGroup5Src.includes('traffic_police_car') &&
+    staticChunksGroup5Src.includes('traffic_ambulance') &&
+    worldObjectsSrc.includes('traffic_police_car') &&
+    worldObjectsSrc.includes('traffic_ambulance');
+  check(
+    'SpriteRegistry, Truck, TrafficSystem & WorldObjects: all 4 Group 7 vehicle/wheel WebP sprites are registered and wired with Tier-2 refresh & fallbacks',
+    group7AllExist && group7Wired && criticalKeyCount < 65,
+    `group7OnDisk=${group7AllExist}, wired=${group7Wired}, critical=${criticalKeyCount}`,
+  );
+
+  // Group 8 Completion (East Cove HQ, Ribeira HQ, Flatbed Pipes, Silo Bulk & Hazmat Tank-Container)
+  const requiredGroup8NewSprites: Array<[string, string]> = [
+    ['building_hub_hq_east_cove', '/assets/sprites/buildings/hub_hq_east_cove.webp'],
+    ['building_hub_hq_ribeira', '/assets/sprites/buildings/hub_hq_ribeira.webp'],
+    ['trailer_flatbed_pipes', '/assets/sprites/vehicles/trailers/flatbed_pipes.webp'],
+    ['trailer_silo_bulk', '/assets/sprites/vehicles/trailers/silo_bulk.webp'],
+    ['trailer_container_hazmat', '/assets/sprites/vehicles/trailers/container_hazmat.webp'],
+  ];
+  const group8AllExist = requiredGroup8NewSprites.every(
+    ([k, u]) => spriteRegSrc.includes(`'${k}'`) && spriteUrls.includes(u) && fs.existsSync(`public${u}`),
+  );
+  const trailerSrc = fs.readFileSync('src/entities/Trailer.ts', 'utf8');
+  const group8Wired =
+    spriteRegSrc.includes("case 'hub_hq_east_cove':") &&
+    spriteRegSrc.includes("return 'building_hub_hq_east_cove';") &&
+    spriteRegSrc.includes("case 'hub_hq_ribeira':") &&
+    spriteRegSrc.includes("return 'building_hub_hq_ribeira';") &&
+    spriteRegSrc.includes('public static getTrailerKey(type: TrailerType): TrailerAssetKey {\n    return `trailer_${type}`;') &&
+    trailerSrc.includes("  | 'flatbed_pipes'\n  | 'silo_bulk'\n  | 'container_hazmat'") &&
+    trailerSrc.includes('SpriteRegistry.getTrailerKey(this.type)') &&
+    trailerSrc.includes('public refreshTexture(): boolean') &&
+    worldObjectsSrc.includes('SpriteRegistry.getBuildingKey(o.variant)');
+  check(
+    'SpriteRegistry, Trailer & WorldObjects: all 5 remaining Group 8 Eastern HQ & trailer WebP sprites are registered and wired in Tier-2',
+    group8AllExist && group8Wired && criticalKeyCount < 65,
+    `group8OnDisk=${group8AllExist}, wired=${group8Wired}, critical=${criticalKeyCount}`,
   );
 
   // Tripled-Map Snow/Ice & Desert Biome Expansion checks
@@ -6605,14 +6931,19 @@ async function runAsyncRegressionTests(): Promise<void> {
     const spritesOnDisk = [
       'public/assets/sprites/buildings/hub_hq_chemical.webp',
       'public/assets/sprites/buildings/hub_hq_oilfield.webp',
+      'public/assets/sprites/buildings/hub_hq_east_cove.webp',
+      'public/assets/sprites/buildings/hub_hq_ribeira.webp',
       'public/assets/sprites/props/chemical_reactor.webp',
       'public/assets/sprites/props/oil_pumpjack.webp',
       'public/assets/sprites/vehicles/trailers/tanker_chemical.webp',
       'public/assets/sprites/vehicles/trailers/tanker_crude.webp',
+      'public/assets/sprites/vehicles/trailers/flatbed_pipes.webp',
+      'public/assets/sprites/vehicles/trailers/silo_bulk.webp',
+      'public/assets/sprites/vehicles/trailers/container_hazmat.webp',
     ].every((p) => fs.existsSync(p));
 
     check(
-      'EasternAssets: 5 new trailer cargo/label specs & all 6 generated WebP sprites present on disk',
+      'EasternAssets: 5 new trailer cargo/label specs & all 11 Group 8 WebP sprites present on disk',
       trailersWired && spritesOnDisk,
       `trailers=${trailersWired}, sprites=${spritesOnDisk}`,
     );

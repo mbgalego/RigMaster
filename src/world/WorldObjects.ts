@@ -5997,6 +5997,24 @@ export class WorldObjects {
         bodyColor: string,
         special?: 'police' | 'ambulance',
       ) => {
+        const emImg =
+          special === 'police'
+            ? flatTex?.images?.traffic_police_car
+            : special === 'ambulance'
+              ? flatTex?.images?.traffic_ambulance
+              : undefined;
+        if (emImg && emImg.width > 0 && emImg.height > 0) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+          ctx.beginPath();
+          ctx.roundRect(-width / 2 + 2.5, -length / 2 + 3.5, width, length, 5);
+          ctx.fill();
+          ctx.drawImage(emImg, -width / 2, -length / 2, width, length);
+          ctx.restore();
+          flatTex.markUsed();
+          return;
+        }
         ctx.save();
         ctx.translate(cx, cy);
         // Drop shadow

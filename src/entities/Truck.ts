@@ -71,6 +71,7 @@ export class Truck {
   public rigidAnimGraphics: Phaser.GameObjects.Graphics;
   public damageGraphics: Phaser.GameObjects.Graphics;
   public wheelGraphics: Phaser.GameObjects.Graphics;
+  private frontWheelSprites: Phaser.GameObjects.Image[] = [];
   // Rear dual tires draw ABOVE the chassis so both tires of each pair stay visible (vector fallback)
   public rearWheelsGraphics: Phaser.GameObjects.Graphics;
   public lightsGraphics: Phaser.GameObjects.Graphics;
@@ -316,10 +317,24 @@ export class Truck {
     this.syncFrontBody();
   }
 
-  /** Updates installed sidegrade upgrades immediately (workshop tuning). */
+  /** Updates installed sidegrade upgrades immediately (workshop tuning & snow chains). */
   public setUpgrades(upgrades: TruckUpgrades): void {
     this.upgrades = { ...upgrades };
     this.recomputeEffectiveSpecs(false);
+    this.lastWheelsKey = '';
+    this.drawWheels();
+  }
+
+  /** Refreshes cab and steered front wheel sprites after deferred Tier-2 textures finish loading. */
+  public refreshTextures(): void {
+    const prevUsingCab = this.usingCabSprite;
+    this.drawTruck();
+    this.lastWheelsKey = '';
+    this.drawWheels();
+    if (prevUsingCab !== this.usingCabSprite) {
+      this.lastLightsKey = '';
+      this.drawLights();
+    }
   }
 
   private recomputeEffectiveSpecs(resetFuel: boolean): void {
@@ -913,6 +928,9 @@ export class Truck {
   public setLightingEnabled(enabled: boolean) {
     this.lightingEnabled = enabled;
     this.wheelGraphics.setLighting(enabled);
+    for (const img of this.frontWheelSprites) {
+      img.setLighting(enabled);
+    }
     this.rearWheelsGraphics.setLighting(enabled);
     this.cabGraphics.setLighting(enabled);
     this.damageGraphics.setLighting(enabled);
@@ -2078,7 +2096,10 @@ export class Truck {
   private drawWheels() {
     const spec = TRUCK_CATALOG[this.truckType] ?? TRUCK_CATALOG.iveco_daily_4x2;
     const steerQ = Math.round(this.currentSteerAngle * 200);
-    const key = `${spec.axleConfig}|${steerQ}`;
+    const chainsMounted = Boolean(this.upgrades.snowChainsMounted);
+    const wheelTexKey = chainsMounted ? 'part_wheel_chains_overlay' : 'part_wheel_tire_topdown';
+    const hasWheelSprite = SpriteRegistry.hasTexture(this.scene, wheelTexKey);
+    const key = `${spec.axleConfig}|${steerQ}|${this.usingCabSprite ? 1 : 0}|${chainsMounted ? 1 : 0}|${hasWheelSprite ? 1 : 0}`;
     if (key === this.lastWheelsKey) return;
     this.lastWheelsKey = key;
 
@@ -2094,16 +2115,17 @@ export class Truck {
     const drawTire = (
       ctx: Phaser.GameObjects.Graphics,
       x: number, y: number, angle: number,
-      tw: number, th: number, lineColor: number, withHub: boolean
+      tw: number, th: number, lineColor: number, withHub: boolean, withChains: boolean = false
     ) => {
       const c = Math.cos(angle);
       const s = Math.sin(angle);
+      const toLocal = (lx: number, ly: number) => ({ x: x + lx * c - ly * s, y: y + lx * s + ly * c });
       const corners = [
-        { x: -tw / 2, y: -th / 2 },
-        { x: tw / 2, y: -th / 2 },
-        { x: tw / 2, y: th / 2 },
-        { x: -tw / 2, y: th / 2 },
-      ].map((p) => ({ x: x + p.x * c - p.y * s, y: y + p.x * s + p.y * c }));
+        toLocal(-tw / 2, -th / 2),
+        toLocal(tw / 2, -th / 2),
+        toLocal(tw / 2, th / 2),
+        toLocal(-tw / 2, th / 2),
+      ];
 
       ctx.fillStyle(0x0f172a, 1);
       ctx.lineStyle(1.5, lineColor, 0.85);
@@ -2116,32 +2138,107 @@ export class Truck {
       ctx.fillPath();
       ctx.strokePath();
 
+      if (withChains) {
+        ctx.lineStyle(1.3, 0xe2e8f0, 0.92);
+        const halfW = tw * 0.45;
+        for (const frac of [-0.32, 0, 0.32]) {
+          const y0 = th * (frac - 0.12);
+          const y1 = th * (frac + 0.12);
+          const a = toLocal(-halfW, y0);
+          const b = toLocal(halfW, y1);
+          const d = toLocal(halfW, y0);
+          const e = toLocal(-halfW, y1);
+          ctx.lineBetween(a.x, a.y, b.x, b.y);
+          ctx.lineBetween(d.x, d.y, e.x, e.y);
+        }
+      }
+
       if (withHub) {
         ctx.fillStyle(0x475569, 1);
         ctx.fillCircle(x, y, Math.min(tw, th) * 0.22);
       }
     };
 
-    // Steered front axle #1 (tucked cleanly under front fenders when sprite is active so steering pivots visibly)
+    // Steered front axle #1 (and #2 on 8x4 heavy haulers) — tucked cleanly under fenders when sprite is active
     const frontOffsetX = this.usingCabSprite ? hw - 2 : hw + 1;
     const frontRimColor = this.usingCabSprite ? 0x334155 : spec.accentColor;
-    drawTire(g, -frontOffsetX, frontY, this.currentSteerAngle, 7, 17, frontRimColor, false);
-    drawTire(g, frontOffsetX, frontY, this.currentSteerAngle, 7, 17, frontRimColor, false);
-
-    // Second steered front axle on 8x4 heavy haulers
+    const frontWheels: Array<{ x: number; y: number; angle: number; w: number; h: number }> = [
+      {
+        x: -frontOffsetX,
+        y: frontY,
+        angle: this.currentSteerAngle,
+        w: chainsMounted ? 8 : 7,
+        h: chainsMounted ? 18 : 17,
+      },
+      {
+        x: frontOffsetX,
+        y: frontY,
+        angle: this.currentSteerAngle,
+        w: chainsMounted ? 8 : 7,
+        h: chainsMounted ? 18 : 17,
+      },
+    ];
     if (spec.axleConfig === '8x4') {
-      drawTire(g, -frontOffsetX, frontY + 20, this.currentSteerAngle * 0.72, 7, 16, frontRimColor, false);
-      drawTire(g, frontOffsetX, frontY + 20, this.currentSteerAngle * 0.72, 7, 16, frontRimColor, false);
+      frontWheels.push(
+        {
+          x: -frontOffsetX,
+          y: frontY + 20,
+          angle: this.currentSteerAngle * 0.72,
+          w: chainsMounted ? 8 : 7,
+          h: chainsMounted ? 17 : 16,
+        },
+        {
+          x: frontOffsetX,
+          y: frontY + 20,
+          angle: this.currentSteerAngle * 0.72,
+          w: chainsMounted ? 8 : 7,
+          h: chainsMounted ? 17 : 16,
+        },
+      );
+    }
+
+    if (hasWheelSprite) {
+      while (this.frontWheelSprites.length < frontWheels.length) {
+        const img = this.scene.add
+          .image(0, 0, wheelTexKey)
+          .setOrigin(0.5, 0.5)
+          .setLighting(this.lightingEnabled);
+        const insertIdx = Math.max(0, this.container.getIndex(this.wheelGraphics) + 1);
+        this.container.addAt(img, insertIdx);
+        this.frontWheelSprites.push(img);
+      }
+      for (let i = 0; i < this.frontWheelSprites.length; i++) {
+        const img = this.frontWheelSprites[i];
+        if (i < frontWheels.length) {
+          const fw = frontWheels[i];
+          img
+            .setTexture(wheelTexKey)
+            .setPosition(fw.x, fw.y)
+            .setRotation(fw.angle)
+            .setDisplaySize(fw.w, fw.h)
+            .setLighting(this.lightingEnabled)
+            .setVisible(true);
+        } else {
+          img.setVisible(false);
+        }
+      }
+    } else {
+      for (const img of this.frontWheelSprites) {
+        img.setVisible(false);
+      }
+      for (const fw of frontWheels) {
+        drawTire(g, fw.x, fw.y, fw.angle, fw.w, fw.h, frontRimColor, false, chainsMounted);
+      }
     }
 
     // Rear mudguards/tires are already rendered in high detail inside 2D truck sprites
     if (this.usingCabSprite) return;
 
     const drawRearDualAxle = (ay: number, th: number) => {
-      drawTire(gRear, -hw - 3, ay, 0, 8, th, 0x64748b, true);
-      drawTire(gRear, hw - 3, ay, 0, 8, th, 0x64748b, true);
-      drawTire(gRear, -hw + 5, ay, 0, 8, th, 0x64748b, true);
-      drawTire(gRear, hw + 5, ay, 0, 8, th, 0x64748b, true);
+      drawTire(gRear, -hw - 3, ay, 0, 8, th, 0x64748b, true, chainsMounted);
+      drawTire(gRear, hw - 3, ay, 0, 8, th, 0x64748b, true, chainsMounted);
+      drawTire(gRear, -hw + 5, ay, 0, 8, th, 0x64748b, true, chainsMounted);
+      drawTire(gRear, hw + 5, ay, 0, 8, th, 0x64748b, true, chainsMounted);
     };
 
     if (spec.axleConfig === '4x2') {
@@ -2296,6 +2393,7 @@ export class Truck {
       this.scene.matter.world.off('collisionstart', this.collisionHandler);
       this.collisionHandler = null;
     }
+    this.frontWheelSprites = [];
     this.container.destroy();
     if (this.scene.matter && this.scene.matter.world) {
       this.scene.matter.world.remove(this.body);

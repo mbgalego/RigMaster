@@ -40,8 +40,15 @@ export interface FlatSurfacePatterns {
   dirt: CanvasPattern | null;
 }
 
+export type FlatEmergencyVehicleKey = 'traffic_police_car' | 'traffic_ambulance';
+
+export const STATIC_FLAT_EMERGENCY_KEYS: readonly FlatEmergencyVehicleKey[] = [
+  'traffic_police_car',
+  'traffic_ambulance',
+] as const;
+
 export type FlatSpriteImages = Partial<
-  Record<PropAssetKey, HTMLImageElement | HTMLCanvasElement>
+  Record<PropAssetKey | FlatEmergencyVehicleKey, HTMLImageElement | HTMLCanvasElement>
 >;
 
 export type SolidSpriteImages = Partial<
@@ -246,7 +253,7 @@ export class StaticWorldChunks {
 
     const loadedFlats: FlatSpriteImages = {};
     let loadedFlatImgCount = 0;
-    for (const key of STATIC_PROP_FLAT_KEYS) {
+    for (const key of [...STATIC_PROP_FLAT_KEYS, ...STATIC_FLAT_EMERGENCY_KEYS]) {
       const img = SpriteRegistry.getSourceImage(this.scene, key);
       if (img) {
         loadedFlats[key] = img;
@@ -375,7 +382,7 @@ export class StaticWorldChunks {
     }
 
     const newlyLoadedFlat: string[] = [];
-    for (const key of STATIC_PROP_FLAT_KEYS) {
+    for (const key of [...STATIC_PROP_FLAT_KEYS, ...STATIC_FLAT_EMERGENCY_KEYS]) {
       if (this.flatImages[key]) continue;
       const img = SpriteRegistry.getSourceImage(this.scene, key);
       if (img) {

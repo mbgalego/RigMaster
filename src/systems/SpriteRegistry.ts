@@ -117,6 +117,8 @@ export type BuildingAssetKey =
   | 'building_hub_hq_planalto'
   | 'building_hub_hq_chemical'
   | 'building_hub_hq_oilfield'
+  | 'building_hub_hq_east_cove'
+  | 'building_hub_hq_ribeira'
   | 'building_hub_hq_savana_rancho'
   | 'building_hub_hq_savana_reserva';
 
@@ -187,6 +189,8 @@ export const BUILDING_ASSET_KEYS: readonly BuildingAssetKey[] = [
   'building_hub_hq_planalto',
   'building_hub_hq_chemical',
   'building_hub_hq_oilfield',
+  'building_hub_hq_east_cove',
+  'building_hub_hq_ribeira',
   'building_hub_hq_savana_rancho',
   'building_hub_hq_savana_reserva',
 ] as const;
@@ -549,6 +553,8 @@ export type TrafficAssetKey =
   | 'traffic_car_sedan'
   | 'traffic_van_delivery'
   | 'traffic_truck_rigid'
+  | 'traffic_police_car'
+  | 'traffic_ambulance'
   | 'traffic_fire_truck'
   | 'traffic_tractor_cabover'
   | 'traffic_tractor_highway'
@@ -559,11 +565,17 @@ export const TRAFFIC_ASSET_KEYS: readonly TrafficAssetKey[] = [
   'traffic_car_sedan',
   'traffic_van_delivery',
   'traffic_truck_rigid',
+  'traffic_police_car',
+  'traffic_ambulance',
   'traffic_fire_truck',
   'traffic_tractor_cabover',
   'traffic_tractor_highway',
   'traffic_tractor_heavy',
 ] as const;
+
+export type VehiclePartAssetKey =
+  | 'part_wheel_tire_topdown'
+  | 'part_wheel_chains_overlay';
 
 export type StaticTruckAssetKey =
   | 'static_truck_school_rigid_4x2'
@@ -587,12 +599,13 @@ export type SpriteAssetKey =
   | BuildingAssetKey
   | PropAssetKey
   | TrafficAssetKey
+  | VehiclePartAssetKey
   | StaticTruckAssetKey;
 
 export interface SpriteAssetEntry {
   key: SpriteAssetKey;
   url: string;
-  category: 'tile' | 'truck' | 'trailer' | 'building' | 'prop' | 'traffic';
+  category: 'tile' | 'truck' | 'trailer' | 'building' | 'prop' | 'traffic' | 'part';
   /** When true, preloaded in Tier-1 boot pack before the first interactive frame. */
   critical?: boolean;
 }
@@ -660,7 +673,7 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'truck_tatra_phoenix_8x8', url: '/assets/sprites/vehicles/trucks/tatra_phoenix_8x8.webp', category: 'truck' },
   { key: 'truck_scania_torpedo_t730_6x4', url: '/assets/sprites/vehicles/trucks/scania_torpedo_t730_6x4.webp', category: 'truck' },
 
-  // Phase D2 — Semi-Trailers (14/14 — 100% complete! RGBA WebP, facing UP / North)
+  // Phase D2 — Semi-Trailers (21/21 — 100% complete! RGBA WebP, facing UP / North)
   { key: 'trailer_standard', url: '/assets/sprites/vehicles/trailers/standard.webp', category: 'trailer', critical: true },
   { key: 'trailer_reefer', url: '/assets/sprites/vehicles/trailers/reefer.webp', category: 'trailer', critical: true },
   { key: 'trailer_container', url: '/assets/sprites/vehicles/trailers/container.webp', category: 'trailer', critical: true },
@@ -677,6 +690,9 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'trailer_tanker_hazmat', url: '/assets/sprites/vehicles/trailers/tanker_hazmat.webp', category: 'trailer', critical: true },
   { key: 'trailer_tanker_chemical', url: '/assets/sprites/vehicles/trailers/tanker_chemical.webp', category: 'trailer' },
   { key: 'trailer_tanker_crude', url: '/assets/sprites/vehicles/trailers/tanker_crude.webp', category: 'trailer' },
+  { key: 'trailer_flatbed_pipes', url: '/assets/sprites/vehicles/trailers/flatbed_pipes.webp', category: 'trailer' },
+  { key: 'trailer_silo_bulk', url: '/assets/sprites/vehicles/trailers/silo_bulk.webp', category: 'trailer' },
+  { key: 'trailer_container_hazmat', url: '/assets/sprites/vehicles/trailers/container_hazmat.webp', category: 'trailer' },
   { key: 'trailer_livestock_cattle', url: '/assets/sprites/vehicles/trailers/livestock_cattle.webp', category: 'trailer' },
   { key: 'trailer_livestock_equine', url: '/assets/sprites/vehicles/trailers/livestock_equine.webp', category: 'trailer' },
 
@@ -750,6 +766,8 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'building_hub_hq_planalto', url: '/assets/sprites/buildings/hub_hq_planalto.webp', category: 'building' },
   { key: 'building_hub_hq_chemical', url: '/assets/sprites/buildings/hub_hq_chemical.webp', category: 'building' },
   { key: 'building_hub_hq_oilfield', url: '/assets/sprites/buildings/hub_hq_oilfield.webp', category: 'building' },
+  { key: 'building_hub_hq_east_cove', url: '/assets/sprites/buildings/hub_hq_east_cove.webp', category: 'building' },
+  { key: 'building_hub_hq_ribeira', url: '/assets/sprites/buildings/hub_hq_ribeira.webp', category: 'building' },
   { key: 'building_hub_hq_savana_rancho', url: '/assets/sprites/buildings/hub_hq_savana_rancho.webp', category: 'building' },
   { key: 'building_hub_hq_savana_reserva', url: '/assets/sprites/buildings/hub_hq_savana_reserva.webp', category: 'building' },
 
@@ -892,10 +910,16 @@ export const AVAILABLE_SPRITES: readonly SpriteAssetEntry[] = [
   { key: 'traffic_car_sedan', url: '/assets/sprites/vehicles/traffic/car_sedan.webp', category: 'traffic', critical: true },
   { key: 'traffic_van_delivery', url: '/assets/sprites/vehicles/traffic/van_delivery.webp', category: 'traffic', critical: true },
   { key: 'traffic_truck_rigid', url: '/assets/sprites/vehicles/traffic/truck_rigid.webp', category: 'traffic', critical: true },
+  { key: 'traffic_police_car', url: '/assets/sprites/vehicles/traffic/police_car.webp', category: 'traffic' },
+  { key: 'traffic_ambulance', url: '/assets/sprites/vehicles/traffic/ambulance.webp', category: 'traffic' },
   { key: 'traffic_fire_truck', url: '/assets/sprites/vehicles/traffic/fire_truck.webp', category: 'traffic' },
   { key: 'traffic_tractor_cabover', url: '/assets/sprites/vehicles/traffic/tractor_cabover.webp', category: 'traffic' },
   { key: 'traffic_tractor_highway', url: '/assets/sprites/vehicles/traffic/tractor_highway.webp', category: 'traffic' },
   { key: 'traffic_tractor_heavy', url: '/assets/sprites/vehicles/traffic/tractor_heavy.webp', category: 'traffic' },
+
+  // Grupo 7 — Dynamic Truck Wheel & Snow-Chain Details (Tier-2 streaming with vector fallback)
+  { key: 'part_wheel_tire_topdown', url: '/assets/sprites/vehicles/parts/wheel_tire_topdown.webp', category: 'part' },
+  { key: 'part_wheel_chains_overlay', url: '/assets/sprites/vehicles/parts/wheel_chains_overlay.webp', category: 'part' },
 
   // Driving School Specialized Trucks (RGBA WebP, facing UP / North — ready for future driving)
   { key: 'static_truck_school_rigid_4x2', url: '/assets/sprites/vehicles/trucks/school_rigid_4x2.webp', category: 'truck' },
@@ -1320,6 +1344,10 @@ export class SpriteRegistry {
         return 'building_hub_hq_chemical';
       case 'hub_hq_oilfield':
         return 'building_hub_hq_oilfield';
+      case 'hub_hq_east_cove':
+        return 'building_hub_hq_east_cove';
+      case 'hub_hq_ribeira':
+        return 'building_hub_hq_ribeira';
       case 'hub_hq_savana_rancho':
         return 'building_hub_hq_savana_rancho';
       case 'hub_hq_savana_reserva':

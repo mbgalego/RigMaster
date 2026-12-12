@@ -54,6 +54,7 @@ import {
   evaluateEmergencyOvertake,
   evaluateFollowingTruckCourtesy,
   evaluateIntersectionRightOfWay,
+  evaluateOvertakePullOutManeuver,
   evaluateTrafficControls,
   evaluateTrafficDensityForBiome,
   evaluateTrafficDensityForContext,
@@ -83,6 +84,7 @@ import {
   type JunctionGroup,
   type JunctionOtherVehicle,
   type LaneConnection,
+  type OvertakePullOutPlan,
   type PlayerRigTelemetry,
   type TrafficBiomeKind,
   type TrafficEmergencyStation,
@@ -1044,11 +1046,10 @@ export class TrafficSystem {
       tint = pickRandom(RIGID_TRUCK_TINTS);
     } else if (kind === 'tractor_semi') {
       tint = pickRandom(AI_TRACTOR_TINTS);
-    } else if (kind === 'fire_truck') {
-      // Dedicated Bombeiros red/white/yellow Portuguese sprite stays un-tinted for full vibrancy
+    } else if (kind === 'fire_truck' || kind === 'police' || kind === 'ambulance') {
+      // Dedicated Portuguese emergency liveries (Bombeiros, PSP, INEM) stay un-tinted for full vibrancy
       tint = 0xffffff;
     } else {
-      // Police & Ambulance use pure white base + crisp vector livery markings
       tint = 0xf8fafc;
     }
 
@@ -1405,7 +1406,7 @@ export class TrafficSystem {
       overtakeDecision = this.planEmergencyOvertake(v, lane, playerRig);
       if (overtakeDecision.active) {
         v.targetLateralOffset = overtakeDecision.targetLateralOffset;
-        if (overtakeDecision.passSpeedCap !== null) {
+        if (overtakeDecision.passSpeedCap !== null && overtakeDecision.oncomingBlocked) {
           targetSpeed = Math.min(targetSpeed, overtakeDecision.passSpeedCap);
         }
         if (v.state === 'cruising') v.state = 'overtaking_emergency';
@@ -1508,7 +1509,7 @@ export class TrafficSystem {
       });
 
       targetSpeed = Math.min(targetSpeed, ctrl.targetSpeedPxS);
-      if (ctrl.keepRightOffsetPx > 0) {
+      if (ctrl.keepRightOffsetPx > 0 && !overtakeDecision?.active) {
         v.targetLateralOffset = Math.max(v.targetLateralOffset, ctrl.keepRightOffsetPx);
       }
       if (ctrl.mustStopAtDistPx !== null) {
@@ -1623,9 +1624,6 @@ export class TrafficSystem {
           if (trafficOvertakeDecision.active) {
             v.state = 'overtaking_traffic';
             v.targetLateralOffset = trafficOvertakeDecision.targetLateralOffset;
-            if (trafficOvertakeDecision.passSpeedCap !== null) {
-              targetSpeed = Math.min(Math.max(targetSpeed, trafficOvertakeDecision.passSpeedCap), trafficOvertakeDecision.passSpeedCap);
-            }
           } else if (v.state === 'overtaking_traffic') {
             v.targetLateralOffset = 0;
             if (Math.abs(v.lateralOffset) < 4) {
@@ -1649,36 +1647,70 @@ export class TrafficSystem {
       }
     }
 
-    // 3d. Car-following (other AI vehicles + player rig footprint ahead in our forward corridor)
+    // 3d. Car-following & coordinated overtake pull-out (reverse-for-room when pinned close behind
+    //     a stalled vehicle + lane-aligned passing corridor tracking)
     const activeOvertake = overtakeDecision ?? trafficOvertakeDecision;
-    const activePassTrackShift =
-      activeOvertake && activeOvertake.active && !activeOvertake.oncomingBlocked
-        ? activeOvertake.targetLateralOffset - v.lateralOffset
-        : 0;
-    const gapInfo = this.measureForwardClearance(v, playerRig, activePassTrackShift);
-    if (gapInfo.gap < 190) {
-      const followBuffer = activePassTrackShift < -4 ? 10 : 24;
+    const activelyOvertaking = Boolean(
+      activeOvertake && activeOvertake.active && !activeOvertake.oncomingBlocked,
+    );
+    const activePassTrackShift = activelyOvertaking
+      ? activeOvertake!.targetLateralOffset - v.lateralOffset
+      : 0;
+    const laneAngleRef = v.state !== 'turning_arc' ? lanePoseHere.angle : undefined;
+
+    let gapInfo = this.measureForwardClearance(v, playerRig, 0, laneAngleRef);
+    let pullOutPlan: OvertakePullOutPlan | null = null;
+
+    if (activelyOvertaking && activeOvertake && v.state !== 'turning_arc') {
+      const passGapInfo =
+        activePassTrackShift < -3
+          ? this.measureForwardClearance(v, playerRig, activePassTrackShift, laneAngleRef)
+          : gapInfo;
+      const rearClear = this.measureRearClearance(v, playerRig, lanePoseHere.angle);
+      const laneStartRoom = lane.roundabout ? Infinity : Math.max(0, v.s - 2);
+      pullOutPlan = evaluateOvertakePullOutManeuver({
+        currentLateralOffset: v.lateralOffset,
+        targetLateralOffset: activeOvertake.targetLateralOffset,
+        currentSpeed: v.speed,
+        baseTargetSpeed: targetSpeed,
+        passSpeedCap: activeOvertake.passSpeedCap,
+        passGap: passGapInfo.gap,
+        passLeadSpeed: passGapInfo.leadSpeed,
+        currentLaneGap: gapInfo.gap,
+        currentLaneLeadSpeed: gapInfo.leadSpeed,
+        rearGap: Math.min(laneStartRoom, rearClear),
+        emergencyActive: v.emergencyActive,
+        isHeavy: v.spec.heavy,
+        hasTrailer: Boolean(v.trailer),
+        decel: v.spec.decel,
+      });
+      if (waitingAtControl || isPatientYield) {
+        targetSpeed = Math.min(targetSpeed, Math.max(0, pullOutPlan.targetSpeed));
+      } else {
+        targetSpeed = pullOutPlan.targetSpeed;
+      }
+      gapInfo = passGapInfo;
+    } else if (gapInfo.gap < 190) {
+      const followBuffer = 28;
       const followSpeed = this.speedForStopDistance(Math.max(0, gapInfo.gap - followBuffer), v.spec.decel);
       if (gapInfo.isPlayer && gapInfo.gap < 95 && v.speed > 65 && followSpeed < v.speed - 45) {
         hardCutOff = true;
       }
       targetSpeed = Math.min(targetSpeed, Math.max(0, Math.min(followSpeed, gapInfo.leadSpeed + gapInfo.gap * 0.55)));
+      if (
+        !waitingAtControl &&
+        v.state === 'overtaking_traffic' &&
+        v.lateralOffset < -4 &&
+        v.targetLateralOffset === 0 &&
+        gapInfo.gap > 10 &&
+        gapInfo.gap < 30
+      ) {
+        // Gentle roll-in creep so an aborted pull-out tucks smoothly back to lane center
+        targetSpeed = Math.max(targetSpeed, Math.min(18, (gapInfo.gap - 9) * 2.2));
+      }
       if (gapInfo.isPlayer && gapInfo.gap < 85 && targetSpeed < 10) {
         blockedByPlayer = true;
       }
-    }
-
-    // Smooth initial swing-out when pulling left out of a close standstill behind a blocker
-    if (
-      activeOvertake &&
-      activeOvertake.active &&
-      !activeOvertake.oncomingBlocked &&
-      !waitingAtControl &&
-      v.state === 'overtaking_traffic' &&
-      v.lateralOffset > activeOvertake.targetLateralOffset + 8 &&
-      gapInfo.gap > 8
-    ) {
-      targetSpeed = Math.max(targetSpeed, Math.min(34, maxDesired));
     }
 
     // Track continuous blocked time in traffic (excludes legal red-light/STOP/yield waits)
@@ -1697,7 +1729,7 @@ export class TrafficSystem {
     // 3e. Horn logic (cut off suddenly OR blocked by player while not patiently yielding to a wide turn / red light)
     if (hardCutOff && !isPatientYield) {
       this.triggerHorn(v, playerRig.x, playerRig.y, false);
-    } else if (blockedByPlayer && !isPatientYield && !waitingAtControl && v.speed < 8) {
+    } else if (blockedByPlayer && !isPatientYield && !waitingAtControl && !pullOutPlan?.isReversingToClear && v.speed < 8) {
       v.blockedByPlayerTimer += dt;
       if (v.blockedByPlayerTimer >= 3.2) {
         v.blockedByPlayerTimer = 0.6;
@@ -1716,7 +1748,10 @@ export class TrafficSystem {
     } else {
       v.speed = Math.max(targetSpeed, v.speed - decelRate * dt);
     }
-    v.braking = v.speed < prevSpeed - 8 * dt || (v.speed < 4 && (waitingAtControl || isPatientYield || blockedByPlayer));
+    v.braking =
+      v.speed < prevSpeed - 8 * dt ||
+      v.speed < -1 ||
+      (v.speed < 4 && (waitingAtControl || isPatientYield || blockedByPlayer));
 
     // Natural steering-coupled lateral shift: vehicles ONLY translate laterally while moving
     // forward and steering their heading (never crabbing sideways while stopped at red lights!)
@@ -1724,16 +1759,20 @@ export class TrafficSystem {
     if (waitingAtControl && v.speed < 8) {
       // Hold lateral position cleanly while stopped at a red light / STOP / yield control
     } else if (Math.abs(v.targetLateralOffset - v.lateralOffset) > 0.05) {
-      const baseLatRate = v.emergencyActive
-        ? 68
-        : v.state === 'overtaking_traffic'
-          ? 48
-          : 34;
-      const maxSlope = v.emergencyActive
-        ? 0.68
-        : v.state === 'overtaking_traffic'
-          ? 0.78
-          : 0.46;
+      const baseLatRate = pullOutPlan
+        ? pullOutPlan.baseLatRate
+        : v.emergencyActive
+          ? 68
+          : v.state === 'overtaking_traffic'
+            ? 54
+            : 34;
+      const maxSlope = pullOutPlan
+        ? pullOutPlan.maxSlope
+        : v.emergencyActive
+          ? 0.95
+          : v.state === 'overtaking_traffic'
+            ? 1.15
+            : 0.46;
       const kinematicLatRate = v.speed > 2.0 ? v.speed * maxSlope : 0;
       const latStep = Math.min(baseLatRate, kinematicLatRate) * dt;
       if (latStep > 0) {
@@ -1750,7 +1789,14 @@ export class TrafficSystem {
     if (v.state === 'turning_arc' && v.activeArc) {
       this.advanceAlongArc(v, dt);
     } else {
-      this.advanceAlongLane(v, lane, dt, latVel, activeOvertake?.turnSignal ?? 'none');
+      this.advanceAlongLane(
+        v,
+        lane,
+        dt,
+        latVel,
+        activeOvertake?.turnSignal ?? 'none',
+        pullOutPlan?.maxYawTiltRad ?? (v.state === 'overtaking_traffic' || v.state === 'overtaking_emergency' ? 0.5 : 0.38),
+      );
     }
 
     this.syncVehicleHandles(v, dt);
@@ -1775,6 +1821,7 @@ export class TrafficSystem {
     dt: number,
     latVel: number = 0,
     overtakeSignal: 'none' | 'left' | 'right' = 'none',
+    maxYawTiltRad: number = 0.38,
   ): void {
     // Check if vehicle wants to pull into an available nearby gas station or parking spot
     // (articulated semi-trucks skip tight parking spots and keep circulating on routes)
@@ -1784,7 +1831,8 @@ export class TrafficSystem {
       v.layer === 0 &&
       v.errandCooldown <= 0 &&
       !v.plannedConn &&
-      v.state === 'cruising'
+      v.state === 'cruising' &&
+      v.speed > 0
     ) {
       const spot = this.findNearbyAvailableResource(v, lane);
       if (spot) {
@@ -1820,11 +1868,11 @@ export class TrafficSystem {
       v.turnSignal = 'none';
     }
 
-    // Advance along current lane
+    // Advance (or reverse-for-room) along current lane
     const ds = v.speed * dt;
     const prevS = v.s;
     let reachedPlannedConn = false;
-    if (v.plannedConn) {
+    if (v.plannedConn && ds > 0) {
       if (isRoundaboutRing) {
         const distBefore = wrapFwd(v.plannedConn.fromS, prevS);
         reachedPlannedConn = distBefore <= ds + 0.001;
@@ -1832,9 +1880,13 @@ export class TrafficSystem {
         reachedPlannedConn = prevS + ds >= v.plannedConn.fromS;
       }
     }
-    v.s = isRoundaboutRing ? (prevS + ds) % lane.totalLength : prevS + ds;
     if (isRoundaboutRing) {
-      v.roundaboutTraveled += ds;
+      let nextS = (prevS + ds) % lane.totalLength;
+      if (nextS < 0) nextS += lane.totalLength;
+      v.s = nextS;
+      if (ds > 0) v.roundaboutTraveled += ds;
+    } else {
+      v.s = Math.max(2, prevS + ds);
     }
 
     // Trigger Bezier turn transition when reaching plannedConn.fromS
@@ -1861,7 +1913,7 @@ export class TrafficSystem {
         v.decidedJunctionId = null;
         v.clearedStopId = null;
       }
-    } else if (v.s >= lane.totalLength - 4) {
+    } else if (ds >= 0 && v.s >= lane.totalLength - 4) {
       // Reached end of open lane without a planned connection — pick from end junction or wrap smoothly
       const endJunction = lane.junctions.find((j) => j.isEndOfLane);
       const rawEndConns = endJunction ? endJunction.connections : lane.connections.filter((c) => !c.isMidRoad);
@@ -1951,11 +2003,11 @@ export class TrafficSystem {
     // Smooth steering angle interpolation including natural lane-change yaw while moving forward
     const yawTilt =
       Math.abs(latVel) > 1.5 && v.speed > 6
-        ? clamp(Math.atan2(latVel, Math.max(22, v.speed)) * 0.85, -0.38, 0.38)
+        ? clamp(Math.atan2(latVel, Math.max(22, v.speed)) * 0.9, -maxYawTiltRad, maxYawTiltRad)
         : 0;
     const desiredHeading = normalizeAngle(pose.angle + yawTilt);
     const dAng = angleDiff(desiredHeading, v.angle);
-    const maxYawRate = v.trailer ? 4.2 : 6.5;
+    const maxYawRate = v.trailer ? 4.2 : Math.abs(latVel) > 12 ? 7.8 : 6.5;
     v.angle = normalizeAngle(v.angle + clamp(dAng, -maxYawRate * dt, maxYawRate * dt));
   }
 
@@ -2765,9 +2817,11 @@ export class TrafficSystem {
     v: ActiveTrafficVehicle,
     playerRig: PlayerRigTelemetry,
     plannedPassLatShift: number = 0,
+    laneAngleOverride?: number,
   ): { gap: number; leadSpeed: number; isPlayer: boolean } {
-    const fwd = vehicleForward(v.angle);
-    const right = vehicleRight(v.angle);
+    const refAngle = laneAngleOverride !== undefined ? laneAngleOverride : v.angle;
+    const fwd = vehicleForward(refAngle);
+    const right = vehicleRight(refAngle);
     const myHalfL = v.spec.length * 0.5;
     const myHalfW = v.spec.width * 0.5;
     const activelyPassing = plannedPassLatShift < -3;
@@ -2814,11 +2868,9 @@ export class TrafficSystem {
         : myHalfW + o.spec.width * 0.52 + 4;
       const gap = Math.max(0, along - myHalfL - o.spec.length * 0.5);
 
-      // While actively pulling left to overtake a slower/blocked vehicle with >8px room,
-      // check clearance along the target passing track so we swing around cleanly instead of braking!
-      if (activelyPassing && gap > 8) {
+      if (activelyPassing) {
         const shiftedLat = Math.abs(rawLat - plannedPassLatShift);
-        if (shiftedLat > myHalfW + o.spec.width * 0.5 + 3) continue;
+        if (shiftedLat > myHalfW + o.spec.width * 0.5 + 2) continue;
       } else if (lat > halfSpan) {
         continue;
       }
@@ -2826,7 +2878,9 @@ export class TrafficSystem {
       // Ignore oncoming vehicles neatly separated in opposite lane unless overlapping laterally
       const headingDot =
         fwd.x * Math.sin(o.angle) + fwd.y * -Math.cos(o.angle);
-      if (headingDot < -0.55 && lat > myHalfW + o.spec.width * 0.35) continue;
+      if (headingDot < -0.55 && (activelyPassing ? Math.abs(rawLat - plannedPassLatShift) : lat) > myHalfW + o.spec.width * 0.35) {
+        continue;
+      }
 
       if (gap < minGap) {
         minGap = gap;
@@ -2839,7 +2893,8 @@ export class TrafficSystem {
         const tr = o.trailer;
         const tfwd = vehicleForward(tr.angle);
         const thalfL = tr.spec.length * 0.5;
-        const trRad = tr.spec.width * 0.52;
+        const trRad = isOvertakingMode ? tr.spec.width * 0.5 : tr.spec.width * 0.52;
+        const trMargin = isOvertakingMode ? 2 : 5;
         const tHeadingDot = fwd.x * tfwd.x + fwd.y * tfwd.y;
         for (let k = 0; k < 3; k++) {
           const frac = -0.68 + 0.68 * k;
@@ -2852,13 +2907,15 @@ export class TrafficSystem {
           const trawLat = trx * right.x + try_ * right.y;
           const tlat = Math.abs(trawLat);
           const tgap = Math.max(0, talong - myHalfL - trRad);
-          if (activelyPassing && tgap > 10) {
+          if (activelyPassing) {
             const shiftedLat = Math.abs(trawLat - plannedPassLatShift);
-            if (shiftedLat > myHalfW + trRad + 4) continue;
-          } else if (tlat > myHalfW + trRad + 5) {
+            if (shiftedLat > myHalfW + trRad + 2) continue;
+          } else if (tlat > myHalfW + trRad + trMargin) {
             continue;
           }
-          if (tHeadingDot < -0.55 && tlat > myHalfW + trRad * 0.7) continue;
+          if (tHeadingDot < -0.55 && (activelyPassing ? Math.abs(trawLat - plannedPassLatShift) : tlat) > myHalfW + trRad * 0.7) {
+            continue;
+          }
           if (tgap < minGap) {
             minGap = tgap;
             leadSpeed = Math.max(0, o.speed * Math.max(0, tHeadingDot));
@@ -2874,7 +2931,8 @@ export class TrafficSystem {
         const sfwd = vehicleForward(sAng);
         const halfL = sl * 0.5;
         const sampleCount = sl > 95 ? 3 : 2;
-        const r = sw * 0.55;
+        const r = isOvertakingMode ? sw * 0.5 : sw * 0.55;
+        const segMargin = isOvertakingMode ? 2 : 5;
         for (let k = 0; k < sampleCount; k++) {
           const frac = -0.68 + (1.36 * k) / (sampleCount - 1);
           const cx = sx + sfwd.x * halfL * frac;
@@ -2887,10 +2945,10 @@ export class TrafficSystem {
           const lat = Math.abs(rawLat);
           const gap = Math.max(0, along - myHalfL - r);
 
-          if (activelyPassing && gap > 10) {
+          if (activelyPassing) {
             const shiftedLat = Math.abs(rawLat - plannedPassLatShift);
-            if (shiftedLat > myHalfW + r + 4) continue;
-          } else if (lat > myHalfW + r + 5) {
+            if (shiftedLat > myHalfW + r + 2) continue;
+          } else if (lat > myHalfW + r + segMargin) {
             continue;
           }
 
@@ -2931,6 +2989,96 @@ export class TrafficSystem {
     }
 
     return { gap: minGap, leadSpeed, isPlayer };
+  }
+
+  private measureRearClearance(
+    v: ActiveTrafficVehicle,
+    playerRig: PlayerRigTelemetry,
+    laneAngle: number,
+  ): number {
+    const fwd = vehicleForward(laneAngle);
+    const right = vehicleRight(laneAngle);
+    const myHalfL = v.spec.length * 0.5;
+    const myHalfW = v.spec.width * 0.5;
+    let minRearGap = Infinity;
+
+    for (const o of this.vehicles) {
+      if (o.id === v.id || o.layer !== v.layer) continue;
+      const rx = o.x - v.x;
+      const ry = o.y - v.y;
+      const along = rx * fwd.x + ry * fwd.y;
+      if (along < 0 && along >= -150) {
+        const lat = Math.abs(rx * right.x + ry * right.y);
+        if (lat <= myHalfW + o.spec.width * 0.5 + 3) {
+          const gap = Math.max(0, -along - myHalfL - o.spec.length * 0.5);
+          if (gap < minRearGap) minRearGap = gap;
+        }
+      }
+      if (o.trailer && o.trailer.layer === v.layer) {
+        const tr = o.trailer;
+        const tfwd = vehicleForward(tr.angle);
+        const thalfL = tr.spec.length * 0.5;
+        const trRad = tr.spec.width * 0.5;
+        for (let k = 0; k < 3; k++) {
+          const frac = -0.68 + 0.68 * k;
+          const cx = tr.x + tfwd.x * thalfL * frac;
+          const cy = tr.y + tfwd.y * thalfL * frac;
+          const trx = cx - v.x;
+          const try_ = cy - v.y;
+          const talong = trx * fwd.x + try_ * fwd.y;
+          if (talong < 0 && talong >= -160) {
+            const tlat = Math.abs(trx * right.x + try_ * right.y);
+            if (tlat <= myHalfW + trRad + 3) {
+              const tgap = Math.max(0, -talong - myHalfL - trRad);
+              if (tgap < minRearGap) minRearGap = tgap;
+            }
+          }
+        }
+      }
+    }
+
+    if (playerRig.layer === v.layer) {
+      const checkPlayerRear = (sx: number, sy: number, sAng: number, sw: number, sl: number) => {
+        const sfwd = vehicleForward(sAng);
+        const halfL = sl * 0.5;
+        const sampleCount = sl > 95 ? 3 : 2;
+        const r = sw * 0.52;
+        for (let k = 0; k < sampleCount; k++) {
+          const frac = -0.68 + (1.36 * k) / (sampleCount - 1);
+          const cx = sx + sfwd.x * halfL * frac;
+          const cy = sy + sfwd.y * halfL * frac;
+          const rx = cx - v.x;
+          const ry = cy - v.y;
+          const along = rx * fwd.x + ry * fwd.y;
+          if (along >= 0 || along < -160) continue;
+          const lat = Math.abs(rx * right.x + ry * right.y);
+          if (lat > myHalfW + r + 3) continue;
+          const gap = Math.max(0, -along - myHalfL - r);
+          if (gap < minRearGap) minRearGap = gap;
+        }
+      };
+      checkPlayerRear(playerRig.x, playerRig.y, playerRig.angle, playerRig.width, playerRig.length);
+      if (playerRig.trailer) {
+        checkPlayerRear(
+          playerRig.trailer.x,
+          playerRig.trailer.y,
+          playerRig.trailer.angle,
+          playerRig.trailer.width,
+          playerRig.trailer.length,
+        );
+      }
+      if (playerRig.pupTrailer) {
+        checkPlayerRear(
+          playerRig.pupTrailer.x,
+          playerRig.pupTrailer.y,
+          playerRig.pupTrailer.angle,
+          playerRig.pupTrailer.width,
+          playerRig.pupTrailer.length,
+        );
+      }
+    }
+
+    return minRearGap;
   }
 
   private speedForStopDistance(distPx: number, decel: number): number {
@@ -3030,7 +3178,11 @@ export class TrafficSystem {
           toWorld,
           halfW,
           halfL,
-          v.kind === 'fire_truck' ? 0xdc2626 : v.tint,
+          v.kind === 'fire_truck'
+            ? 0xdc2626
+            : v.kind === 'police' || v.kind === 'ambulance'
+              ? 0xf8fafc
+              : v.tint,
         );
       }
 
@@ -3053,9 +3205,9 @@ export class TrafficSystem {
 
       // 1. Police, Ambulance & Bombeiros livery markings + roof lightbars
       if (v.kind === 'police') {
-        this.drawPoliceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase);
+        this.drawPoliceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase, !v.sprite);
       } else if (v.kind === 'ambulance') {
-        this.drawAmbulanceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase);
+        this.drawAmbulanceLivery(g, toWorld, halfW, halfL, v.emergencyActive, strobePhase, !v.sprite);
       } else if (v.kind === 'fire_truck') {
         this.drawFireTruckLivery(
           g,
@@ -3206,8 +3358,9 @@ export class TrafficSystem {
     halfL: number,
     emergencyActive: boolean,
     strobePhase: boolean,
+    drawVectorFallbackDetails: boolean,
   ): void {
-    // Deep police navy hood & trunk stripes
+    // Deep police navy hood & trunk stripes (only when procedural fallback body is drawn)
     const drawStrip = (y0: number, y1: number, wFrac: number, color: number, alpha: number = 0.92) => {
       const a = toWorld(-halfW * wFrac, y0);
       const b = toWorld(halfW * wFrac, y0);
@@ -3223,13 +3376,15 @@ export class TrafficSystem {
       g.fillPath();
     };
 
-    drawStrip(halfL * 0.28, halfL * 0.78, 0.72, 0x1d4ed8, 0.88);
-    drawStrip(-halfL * 0.82, -halfL * 0.42, 0.72, 0x1d4ed8, 0.88);
-    // Lightbar housing across roof center
-    drawStrip(-2.5, 4.5, 0.68, 0x0f172a, 0.95);
+    if (drawVectorFallbackDetails) {
+      drawStrip(halfL * 0.28, halfL * 0.78, 0.72, 0x1d4ed8, 0.88);
+      drawStrip(-halfL * 0.82, -halfL * 0.42, 0.72, 0x1d4ed8, 0.88);
+      // Lightbar housing across roof center
+      drawStrip(-2.5, 4.5, 0.68, 0x0f172a, 0.95);
+    }
 
-    const leftBar = toWorld(-halfW * 0.34, 1);
-    const rightBar = toWorld(halfW * 0.34, 1);
+    const leftBar = toWorld(-halfW * 0.28, halfL * 0.06);
+    const rightBar = toWorld(halfW * 0.28, halfL * 0.06);
 
     if (emergencyActive) {
       const leftCol = strobePhase ? 0x3b82f6 : 0xef4444;
@@ -3246,8 +3401,8 @@ export class TrafficSystem {
       g.fillCircle(rightBar.x, rightBar.y, 4.0);
       g.fillStyle(0xffffff, 0.9);
       g.fillCircle(strobePhase ? leftBar.x : rightBar.x, strobePhase ? leftBar.y : rightBar.y, 2.0);
-    } else {
-      // Inactive blue/red roof bar lenses in normal patrol
+    } else if (drawVectorFallbackDetails) {
+      // Inactive blue/red roof bar lenses in normal patrol (sprite already renders realistic unlit bar)
       g.fillStyle(0x2563eb, 0.85);
       g.fillCircle(leftBar.x, leftBar.y, 2.6);
       g.fillStyle(0xdc2626, 0.85);
@@ -3262,6 +3417,7 @@ export class TrafficSystem {
     halfL: number,
     emergencyActive: boolean,
     strobePhase: boolean,
+    drawVectorFallbackDetails: boolean,
   ): void {
     const drawRect = (x0: number, x1: number, y0: number, y1: number, color: number, alpha: number = 0.92) => {
       const a = toWorld(x0, y0);
@@ -3278,17 +3434,19 @@ export class TrafficSystem {
       g.fillPath();
     };
 
-    // High-visibility emergency red/amber side stripes along box sides
-    drawRect(-halfW * 0.92, -halfW * 0.66, -halfL * 0.8, halfL * 0.45, 0xdc2626, 0.9);
-    drawRect(halfW * 0.66, halfW * 0.92, -halfL * 0.8, halfL * 0.45, 0xdc2626, 0.9);
-    // Crisp red medical cross on roof box
-    drawRect(-2.4, 2.4, -halfL * 0.48, -halfL * 0.04, 0xdc2626, 0.95);
-    drawRect(-halfW * 0.44, halfW * 0.44, -halfL * 0.32, -halfL * 0.2, 0xdc2626, 0.95);
+    if (drawVectorFallbackDetails) {
+      // High-visibility emergency red/amber side stripes along box sides
+      drawRect(-halfW * 0.92, -halfW * 0.66, -halfL * 0.8, halfL * 0.45, 0xdc2626, 0.9);
+      drawRect(halfW * 0.66, halfW * 0.92, -halfL * 0.8, halfL * 0.45, 0xdc2626, 0.9);
+      // Crisp red medical cross on roof box
+      drawRect(-2.4, 2.4, -halfL * 0.48, -halfL * 0.04, 0xdc2626, 0.95);
+      drawRect(-halfW * 0.44, halfW * 0.44, -halfL * 0.32, -halfL * 0.2, 0xdc2626, 0.95);
+      drawRect(-halfW * 0.62, halfW * 0.62, halfL * 0.34, halfL * 0.48, 0x0f172a, 0.92);
+    }
 
-    // Front cab roof emergency lightbar
-    const leftBar = toWorld(-halfW * 0.42, halfL * 0.42);
-    const rightBar = toWorld(halfW * 0.42, halfL * 0.42);
-    drawRect(-halfW * 0.62, halfW * 0.62, halfL * 0.34, halfL * 0.48, 0x0f172a, 0.92);
+    // Front cab roof emergency lightbar matching `ambulance.webp`
+    const leftBar = toWorld(-halfW * 0.34, halfL * 0.42);
+    const rightBar = toWorld(halfW * 0.34, halfL * 0.42);
 
     if (emergencyActive) {
       const activePt = strobePhase ? leftBar : rightBar;
@@ -3299,11 +3457,11 @@ export class TrafficSystem {
       g.fillCircle(otherPt.x, otherPt.y, 18);
       g.fillStyle(0x38bdf8, 1);
       g.fillCircle(activePt.x, activePt.y, 4.2);
-      g.fillStyle(0xef4444, 0.92);
+      g.fillStyle(0x2563eb, 0.95);
       g.fillCircle(otherPt.x, otherPt.y, 3.2);
       g.fillStyle(0xffffff, 0.92);
       g.fillCircle(activePt.x, activePt.y, 2.0);
-    } else {
+    } else if (drawVectorFallbackDetails) {
       g.fillStyle(0x2563eb, 0.82);
       g.fillCircle(leftBar.x, leftBar.y, 2.5);
       g.fillStyle(0x2563eb, 0.82);

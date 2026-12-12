@@ -6345,8 +6345,9 @@ export class MainScene extends Phaser.Scene {
               if (this.bridgeSurfaceChunks?.refreshAssets()) {
                 this.bridgeRenderVersion = -1;
               }
-              // Upgrade any vector fallbacks (trailers, parked fleet trucks, streetlamps, traffic lights)
+              // Upgrade any vector fallbacks (truck wheels/chains, trailers, parked fleet trucks, streetlamps, traffic lights)
               // to sprites now that their deferred Tier-2 textures have finished streaming.
+              this.truck?.refreshTextures();
               TrailerManager.getInstance().refreshTextures();
               this.parkedTruckManager?.refreshTextures();
               this.lastObjRender.x = Number.NaN;

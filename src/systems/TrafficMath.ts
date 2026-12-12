@@ -109,7 +109,7 @@ export const TRAFFIC_VEHICLE_SPECS: Record<TrafficVehicleKind, TrafficVehicleSpe
   },
   police: {
     kind: 'police',
-    spriteKey: 'traffic_car_sedan',
+    spriteKey: 'traffic_police_car',
     width: 26,
     length: 54,
     cruiseSpeed: 128,
@@ -123,7 +123,7 @@ export const TRAFFIC_VEHICLE_SPECS: Record<TrafficVehicleKind, TrafficVehicleSpe
   },
   ambulance: {
     kind: 'ambulance',
-    spriteKey: 'traffic_van_delivery',
+    spriteKey: 'traffic_ambulance',
     width: 28,
     length: 62,
     cruiseSpeed: 120,
@@ -456,6 +456,8 @@ export interface LanePoint {
   ty: number; // unit forward tangent Y
   angle: number; // vehicle heading angle (0 = North)
   w: number; // full road width at this sample
+  /** Signed lateral offset (+ = right of road centerline in travel frame) used for pavement-bound checks. */
+  laneOffsetPx?: number;
 }
 
 export type TurnDirection = 'straight' | 'left' | 'right';
@@ -813,6 +815,9 @@ export function sampleLaneAtS(lane: TrafficLane, s: number): LanePoint {
     ty,
     angle: tangentToVehicleAngle(tx, ty),
     w: a.w + (b.w - a.w) * t,
+    ...(a.laneOffsetPx !== undefined && b.laneOffsetPx !== undefined
+      ? { laneOffsetPx: a.laneOffsetPx + (b.laneOffsetPx - a.laneOffsetPx) * t }
+      : {}),
   };
 }
 
@@ -1234,6 +1239,7 @@ export function buildTrafficLaneGraph(
             ty: dy,
             angle: tangentToVehicleAngle(dx, dy),
             w: curr.w,
+            laneOffsetPx: laneOff,
           });
         }
 
@@ -4223,33 +4229,52 @@ export function evaluateTrafficOvertake(input: TrafficOvertakeInput): TrafficOve
   }
 
   // Keep vehicle strictly within paved road width when swinging left
-  const laneOffFromCenter = lane.oneWay ? 0 : clamp(pose.w * 0.25, 16, 44);
+  const laneOffFromCenter =
+    pose.laneOffsetPx ?? (lane.oneWay ? 0 : clamp(pose.w * 0.25, 16, 44));
   const leftPavementLimit = laneOffFromCenter + pose.w * 0.5 - egoHalfW - 7;
   if (leftPavementLimit < 22) {
     return mergeReturn('no_road_room');
   }
 
   const rawDesired = leftmostBlockerEdge - egoHalfW - 10;
-  if (rawDesired < -leftPavementLimit) {
+  const minSafePassLat = leftmostBlockerEdge - egoHalfW - 4;
+  if (minSafePassLat < -leftPavementLimit) {
     return mergeReturn('no_road_room');
   }
   const desiredLat = clamp(rawDesired, -leftPavementLimit, -16);
 
   // Verify oncoming corridor clearance (longer safety margin than emergency vehicles)
   let rightmostOncomingEdge = -Infinity;
+  let minOncomingAlong = Infinity;
   for (const inc of oncomingHits) {
     const overlaps =
       desiredLat - egoHalfW - 5 < inc.rightEdge && desiredLat + egoHalfW + 5 > inc.leftEdge;
-    if (overlaps && inc.rightEdge > rightmostOncomingEdge) {
-      rightmostOncomingEdge = inc.rightEdge;
+    if (overlaps) {
+      if (inc.rightEdge > rightmostOncomingEdge) {
+        rightmostOncomingEdge = inc.rightEdge;
+      }
+      if (inc.along < minOncomingAlong) {
+        minOncomingAlong = inc.along;
+      }
     }
   }
 
   if (rightmostOncomingEdge > -Infinity) {
-    // If already mid-pass beside the blocker and there's a wide center gap, finish clearing cleanly
+    // If already mid-pass beside the blocker and there's a wide center gap (or oncoming is still far), finish clearing cleanly
     const centerGap = leftmostBlockerEdge - rightmostOncomingEdge;
-    if (alreadyOvertaking && currentLateralOffset <= -10 && minBlockerAlong < egoHalfL + 30 && centerGap >= egoWidth + 6) {
-      const centerLat = clamp((leftmostBlockerEdge + rightmostOncomingEdge) * 0.5, -leftPavementLimit, -12);
+    if (
+      alreadyOvertaking &&
+      currentLateralOffset <= -10 &&
+      minBlockerAlong < egoHalfL + 30 &&
+      (centerGap >= egoWidth + 6 ||
+        (currentLateralOffset <= leftmostBlockerEdge - egoHalfW * 0.4 &&
+          minBlockerAlong < egoHalfL + 15 &&
+          minOncomingAlong > egoHalfL + 140))
+    ) {
+      const centerLat =
+        centerGap >= egoWidth + 6
+          ? clamp((leftmostBlockerEdge + rightmostOncomingEdge) * 0.5, -leftPavementLimit, -12)
+          : desiredLat;
       return {
         active: true,
         targetLateralOffset: centerLat,
@@ -4277,6 +4302,154 @@ export function evaluateTrafficOvertake(input: TrafficOvertakeInput): TrafficOve
     passSpeedCap: Math.min(Math.max(egoCruiseSpeed * 1.12, 85), 125),
     turnSignal: currentLateralOffset > desiredLat + 5 ? 'left' : 'none',
     reason: 'passing_clear',
+  };
+}
+
+export interface OvertakePullOutInput {
+  currentLateralOffset: number;
+  targetLateralOffset: number;
+  currentSpeed: number;
+  baseTargetSpeed: number;
+  passSpeedCap: number | null;
+  passGap: number;
+  passLeadSpeed: number;
+  currentLaneGap: number;
+  currentLaneLeadSpeed: number;
+  rearGap: number;
+  emergencyActive: boolean;
+  isHeavy: boolean;
+  hasTrailer: boolean;
+  decel: number;
+}
+
+export interface OvertakePullOutPlan {
+  targetSpeed: number;
+  baseLatRate: number;
+  maxSlope: number;
+  maxYawTiltRad: number;
+  isReversingToClear: boolean;
+}
+
+/**
+ * Computes coordinated longitudinal speed (including brief reverse-for-room when
+ * stopped too close behind a stalled vehicle) and lateral steering slope so an
+ * overtaking vehicle reliably clears into the passing lane instead of stalling
+ * against the blocker's rear bumper.
+ */
+export function evaluateOvertakePullOutManeuver(input: OvertakePullOutInput): OvertakePullOutPlan {
+  const {
+    currentLateralOffset,
+    targetLateralOffset,
+    currentSpeed,
+    baseTargetSpeed,
+    passSpeedCap,
+    passGap,
+    passLeadSpeed,
+    currentLaneGap,
+    currentLaneLeadSpeed,
+    rearGap,
+    emergencyActive,
+    isHeavy,
+    hasTrailer,
+    decel,
+  } = input;
+
+  const passFollowBuffer = 16;
+  let passCorridorCap = Infinity;
+  if (passGap < 190) {
+    const passStopDist = Math.max(0, passGap - passFollowBuffer);
+    const passStopSpeed =
+      passStopDist <= 4 ? 0 : Math.sqrt(2 * Math.max(40, decel) * (passStopDist - 4));
+    passCorridorCap = Math.max(0, Math.min(passStopSpeed, passLeadSpeed + passGap * 0.55));
+  }
+
+  const desiredCruisePass =
+    passSpeedCap !== null
+      ? Math.min(Math.max(baseTargetSpeed, passSpeedCap), passSpeedCap)
+      : baseTargetSpeed;
+  const nominalPassSpeed = Math.min(desiredCruisePass, passCorridorCap);
+
+  const latRemaining = currentLateralOffset - targetLateralOffset;
+  if (latRemaining <= 3 || currentLaneGap >= 56) {
+    return {
+      targetSpeed: nominalPassSpeed,
+      baseLatRate: emergencyActive ? 74 : 58,
+      maxSlope: emergencyActive ? 1.15 : isHeavy ? 0.95 : 1.25,
+      maxYawTiltRad: 0.44,
+      isReversingToClear: false,
+    };
+  }
+
+  const pullSlope = emergencyActive ? 1.32 : isHeavy ? 1.05 : 1.35;
+  const baseLatRate = emergencyActive ? 78 : 62;
+  const maxYawTiltRad = emergencyActive ? 0.56 : 0.54;
+  const neededFwd = Math.max(2, (latRemaining - 5) / pullSlope);
+  const noseBuffer = 7;
+  const requiredGap = neededFwd + noseBuffer;
+
+  const alreadyReversing = currentSpeed < -2;
+  if (
+    passGap >= 38 &&
+    !hasTrailer &&
+    currentLaneLeadSpeed < 24 &&
+    rearGap > 11 &&
+    (currentLaneGap < requiredGap || (alreadyReversing && currentLaneGap < requiredGap + 4))
+  ) {
+    const reverseSpeed = -Math.min(28, Math.max(12, (rearGap - 8.5) * 2.2));
+    return {
+      targetSpeed: reverseSpeed,
+      baseLatRate,
+      maxSlope: pullSlope,
+      maxYawTiltRad,
+      isReversingToClear: true,
+    };
+  }
+
+  if (currentLaneLeadSpeed >= 24) {
+    const movingPullCap = Math.max(44, currentLaneLeadSpeed + 22);
+    return {
+      targetSpeed: Math.min(nominalPassSpeed, movingPullCap),
+      baseLatRate,
+      maxSlope: pullSlope,
+      maxYawTiltRad,
+      isReversingToClear: false,
+    };
+  }
+
+  if (currentLaneGap >= requiredGap) {
+    const slopeMatchedCap = baseLatRate / pullSlope;
+    const pullOutCap =
+      currentLaneGap < 44
+        ? Math.min(slopeMatchedCap, Math.max(24, currentLaneGap * 1.15))
+        : nominalPassSpeed;
+    return {
+      targetSpeed: Math.min(nominalPassSpeed, pullOutCap),
+      baseLatRate,
+      maxSlope: pullSlope,
+      maxYawTiltRad,
+      isReversingToClear: false,
+    };
+  }
+
+  // Boxed in from behind or articulated trailer close to blocker: try tight low-speed steering cut
+  const tightSlope = isHeavy ? 1.25 : 1.75;
+  const tightRequired = Math.max(2, (latRemaining - 7) / tightSlope) + 4.5;
+  if (currentLaneGap >= tightRequired) {
+    return {
+      targetSpeed: Math.min(nominalPassSpeed, 26),
+      baseLatRate,
+      maxSlope: tightSlope,
+      maxYawTiltRad: 0.58,
+      isReversingToClear: false,
+    };
+  }
+
+  return {
+    targetSpeed: 0,
+    baseLatRate,
+    maxSlope: tightSlope,
+    maxYawTiltRad,
+    isReversingToClear: false,
   };
 }
 
