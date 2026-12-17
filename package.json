@@ -18,7 +18,8 @@
     "test:smoke:damage": "node scripts/smoke-damage.mjs",
     "test:smoke:trailers": "node scripts/smoke-trailers.mjs",
     "test:smoke:progression": "node scripts/smoke-progression.mjs",
-    "test:smoke:signals": "node scripts/smoke-traffic-lights.mjs"
+    "test:smoke:signals": "node scripts/smoke-traffic-lights.mjs",
+    "map:enrich": "node scripts/enrich-rigworld.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

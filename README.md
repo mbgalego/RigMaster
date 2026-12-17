@@ -11,6 +11,7 @@ Simulador de condução pesada em **2D Top-Down** (Phaser 4 + Matter.js + React 
 - **Combustível & Estações de Serviço**: consumo por distância, alerta persistente de reserva (`≤ 20%`), deslize natural ao esgotar o depósito e abastecimento interativo nas bombas (`F` ou toque/clique).
 - **Ciclo de Dia & Iluminação WebGL**: períodos (`Amanhecer`, `Dia`, `Entardecer`, `Noite`), ciclo 24h opcional, faróis (`off` / `médios` / `máximos`), luzes de travagem/marcha-atrás e emissores dinâmicos no mapa.
 - **Progressão de Cartas & Hubs**: exames práticos (`C`, `C+E`, `H`, `X`) com avaliação de danos/colisões e zonas portuárias/industriais com meteorologia dinâmica.
+- **Mapa Rico (v22)**: 18 povoações novas (6 mini-cidades + 12 aldeias) com hospitais, polícia e bombeiros espalhados pelo mapa, 3 autoestradas 2x2 (A1 Central, A2 Norte-Sul, A3 Ártica), 13 viadutos novos, ligações curvas entre povoações e sinalização de trânsito nos cruzamentos, entradas de povoação e autoestradas. Gerado por `npm run map:enrich` (`scripts/enrich-rigworld.mjs`, determinístico e idempotente).
 - **Editor Integrado**: editor completo em tempo real para estradas vetoriais (splines Hermite, largura por secção, twist, sentido único, piso, viadutos, colar/fundir pontas e edição isolada), objetos/compostos e importação/exportação JSON.
 
 ---

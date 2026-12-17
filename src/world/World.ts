@@ -43,7 +43,7 @@ export class World {
 
   // --- Draft autosave (localStorage) — protege as edições do editor ---
   private static readonly DRAFT_KEY = 'rigmaster_world_draft';
-  private static readonly OFFICIAL_VERSION = 21;
+  private static readonly OFFICIAL_VERSION = 22;
   private lastSavedVersion = -1;
 
   /** Snapshot do mundo no início da sessão de editor (para o botão Cancelar). */
@@ -360,9 +360,10 @@ export class World {
               Array.isArray(r?.points) &&
               r.points.some((p) => Number(p?.x) < 0 || Number(p?.y) < 0 || Number(p?.x) > 13400 || Number(p?.y) > 10300);
             const isFerryOrIslandRoad =
-              (draftVer < 21 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasEastIrregular || !hasNorthCordilheira || !hasNorthEastSavanna) &&
+              (draftVer < 22 || !hasAllFerryBerths || !hasIslandRoads || !hasMegaIslandRoads || !hasEastIrregular || !hasNorthCordilheira || !hasNorthEastSavanna) &&
               typeof r?.id === 'string' &&
-              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_') || r.id.startsWith('rd_east_') || r.id.startsWith('rd_north_') || r.id.startsWith('rd_savanna_'));
+              (r.id.startsWith('rd_ferry_') || r.id.startsWith('rd_island_') || r.id.startsWith('rd_isl_') || r.id.startsWith('rd_cont_') || r.id.startsWith('rd_east_') || r.id.startsWith('rd_north_') || r.id.startsWith('rd_savanna_') ||
+              r.id.startsWith('rd_mr_'));
             if ((touchesExpansion || isFerryOrIslandRoad) && !existingRoadIds.has(r.id)) {
               workingRoads.push(r);
               existingRoadIds.add(r.id);
@@ -427,7 +428,8 @@ export class World {
                   o.id.startsWith('wo_town_') ||
                   o.id.startsWith('wo_cordilheira_') ||
                   o.id.startsWith('wo_north_') ||
-                  o.id.startsWith('wo_savana_')));
+                  o.id.startsWith('wo_savana_') ||
+                  o.id.startsWith('wo_mr_')));
             const officialHubId = typeof o?.params?.hubId === 'string' ? o.params.hubId : null;
             const isMissingOfficialHubSign =
               o?.type === 'hub_sign' &&

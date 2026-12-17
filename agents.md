@@ -125,7 +125,14 @@ Como o gerador externo de imagens produz fundos opacos, todos os sprites com rec
 
 ## 2. Histórico de Versões & Changelog
 
-### **v2.34.9 (Estado Atual — `rigworld.json` v21)**
+### **Mapa Rico — Aldeias, Mini-Cidades, Autoestradas & Viadutos (`rigworld.json` v22, branch `feat/mapa-rico-aldeias-autoestradas`)**
+- **Gerador determinístico e idempotente `scripts/enrich-rigworld.mjs` (`npm run map:enrich`)**: acrescenta conteúdo com prefixos `rd_mr_`/`wo_mr_` sem alterar estradas/objetos existentes; correr outra vez regenera o mesmo resultado. `World.OFFICIAL_VERSION = 22` e a migração de rascunhos funde os novos IDs em drafts antigos.
+- **18 povoações novas (6 mini-cidades + 12 aldeias, 439 edifícios)**: Vila do Istmo, Vila do Planalto, Vila do Cabo Leste, Vila do Oásis Norte, Vila da Enseada e Vila da Lagoa (mini-cidades com semáforos) e aldeias do Pinhal Alto, Três Estradas, Floresta Sul, Istmo Sul, Pedreira Oeste, Passo Ártico, Lago Gelado, Dunas, Rio Sul, Petróleo Sul, Safari e Cordilheira. Ruas paralelas/transversais curvas em calçada, casas/prédios, igreja, escola, câmara, supermercado, restaurante, praça com fonte, candeeiros, passadeiras e árvores.
+- **Serviços de emergência espalhados**: +5 hospitais, +10 esquadras de polícia e +11 quartéis de bombeiros (totais no mapa: 7/12/13), integrados no trânsito IA (patrulhas, ambulâncias INEM, carros PSP e viaturas de bombeiros com lugares reservados).
+- **3 autoestradas 2x2 (`lanesPerDir: 2`, largura 240, guardas metálicas)**: A1 Central (ilha → pedreira → planalto → cabo leste), A2 Norte-Sul (floresta → pedreira → deserto) e A3 Ártica (neve). O continente leste continua **sem autoestradas** (povoações de passagem obrigatória). **13 viadutos novos `layer: 1`** em troços elevados das autoestradas e ligações, com rampas automáticas.
+- **Ligações curvas novas** entre povoações e nós de acesso às autoestradas (sem retas longas), e **471 sinais novos** no sítio certo (STOP/cedência em cruzamentos secundários, limite 30 + peões nas povoações, 80 nas ligações, 120 + via com prioridade nas AE, curva perigosa, estacionamento junto a serviços), com `params.approachAngle` e berma direita para o `TrafficMath`.
+
+### **v2.34.9 (`rigworld.json` v21)**
 - **Grupo 8 Concluído (11 / 11) — Sedes `east_cove` / `ribeira` & Atrelados `flatbed_pipes` / `silo_bulk` / `container_hazmat` (`SpriteRegistry.ts`, `Trailer.ts`, `WorldObjects.ts`, `TEXTURE_CHECKLIST.md`)**:
   - Processadas e convertidas em WebP transparente as **5 últimas texturas do Grupo 8** (`buildings/hub_hq_east_cove.webp`, `buildings/hub_hq_ribeira.webp`, `vehicles/trailers/flatbed_pipes.webp`, `vehicles/trailers/silo_bulk.webp`, `vehicles/trailers/container_hazmat.webp`), fechando o inventário de atrelados top-down (`21/21`) e o Grupo 8 (`11/11`) em `TEXTURE_CHECKLIST.md` (Progresso Global `94 / 118`).
   - Registadas em Tier-2 em `SpriteRegistry.ts` (`63` críticos base `< 65`), ligadas em `SpriteRegistry.getBuildingKey()` para `StaticWorldChunks`/`WorldObjects.ts` e carregadas automaticamente em `Trailer.ts` via `SpriteRegistry.getTrailerKey()` com `refreshTextures()` pós-boot e fallback vetorial preservado.
